@@ -51,8 +51,9 @@ const P = {
   arnur1:   { id: '0e6931', v: 'ARNUR 1', desc: 'Каркас тёмный графит, деревянные ламели, прямоугольное отверстие', dims: ['40', '40', '75'] },
   arnur2:   { id: '0e692f', v: 'ARNUR 2', desc: 'Каркас тёмный графит, деревянные ламели, круглое отверстие', dims: ['40', '40', '75'] },
 
-  sw:  { id: '53b709', v: 'SW',  desc: '1 секция', dims: ['42', '42', '73,5'] },
-  sw2: { id: '53b70a', v: 'SW2', desc: '2 секции', dims: ['74,6', '41,4', '73,3'] },
+  // SW и SW2 — 3D-рендеры 29.11.2026 (СЗ0049), на сайт поставлены 30.11
+  sw:  { id: '53b709', v: 'SW',  desc: '1 секция', dims: ['42', '42', '73,5'], trim: 60, imgs: ['https://media.matkasym.com/products/sw-3d/1795981448144-01.png'] },
+  sw2: { id: '53b70a', v: 'SW2', desc: '2 секции', dims: ['74,6', '41,4', '73,3'], trim: 60, imgs: ['https://media.matkasym.com/products/sw2-3d/1795981466305-01.png'] },
   sw3: { id: '53b70b', v: 'SW3', desc: '3 секции, 180 л, сталь 1,2 мм', dims: ['104,3', '41,4', '73,5'] },
   gw:  { id: '53b701', v: 'GW',  desc: '1 секция, круглая', dims: ['Ø 38', '', '83'] },
   gw2: { id: '53b702', v: 'GW2', desc: '2 секции', dims: ['59,2', '38,3', '84,6'] },
@@ -61,9 +62,9 @@ const P = {
   gwr2: { id: '53b705', v: 'GWR2', desc: '2 секции, с крышкой', dims: ['73', '37', '105'] },
   gwr3: { id: '53b706', v: 'GWR3', desc: '3 секции', dims: ['96', '42', '108'] },
   g2: { id: '53b6fe', v: 'G2', desc: '2 секции: пластик, бумага', dims: ['62', '35', '86'] },
-  // G3 и G4 — 3D-рендеры 28.11.2026 (ДУ0079 / ДУ0080 v.2), размеры по моделям
-  g3: { id: '53b6ff', v: 'G3', desc: '3 секции: бумага, пластик, органика', dims: ['100', '40', '95'], trim: 60, imgs: ['https://media.matkasym.com/products/g3-3d/1795855613036-01.png'] },
-  g4: { id: '53b700', v: 'G4', desc: '4 секции: стекло, бумага, пластик, органика', dims: ['132', '40', '95'], trim: 60, imgs: ['https://media.matkasym.com/products/g4-3d/1795855643794-01.png'] },
+  // G3 и G4 — 3D-рендеры 29.11.2026 (гладкие края) (ДУ0079 / ДУ0080 v.2), размеры по моделям
+  g3: { id: '53b6ff', v: 'G3', desc: '3 секции: бумага, пластик, органика', dims: ['100', '40', '95'], trim: 60, imgs: ['https://media.matkasym.com/products/g3-3d/1795981418492-01.png'] },
+  g4: { id: '53b700', v: 'G4', desc: '4 секции: стекло, бумага, пластик, органика', dims: ['132', '40', '95'], trim: 60, imgs: ['https://media.matkasym.com/products/g4-3d/1795981433905-01.png'] },
   karakol2: { id: '53b70f', v: 'Karakol 2', desc: '2 секции', dims: ['105', '30', '89'] },
   karakol3: { id: '53b710', v: 'Karakol 3', desc: '3 секции', dims: ['105', '30', '89'] },
   karakol4: { id: '53b711', v: 'Karakol 4', desc: '4 секции', dims: ['137', '30', '89'] },
@@ -128,6 +129,7 @@ const BIN_SVG = (() => {
   const sharp = require('sharp');
   const IMG = path.join(OUT, 'img'); fs.mkdirSync(IMG, { recursive: true });
   const local = {};
+  const rel = f => path.relative(OUT, f).split(path.sep).join('/');  // путь от HTML: работает и на Windows
   async function localImg(url, w, thr = 8) {
     const key = `${url}|${w}|${thr}`; if (local[key]) return local[key];
     const r = await fetch(url); if (!r.ok) throw new Error('не скачать ' + url);
@@ -145,7 +147,7 @@ const BIN_SVG = (() => {
       .extend({ top: 12, bottom: 12, left: 12, right: 12, background: '#fff' })
       .resize({ width: w, withoutEnlargement: true })  // как c_limit у Cloudinary: ограничена только ширина
       .jpeg({ quality: 95, chromaSubsampling: '4:4:4', mozjpeg: true }).toFile(file);  // без прореживания цвета: зелёный и жёлтый не «плывут»
-    return (local[key] = file);
+    return (local[key] = rel(file));
   }
   const isCloud = u => u.includes('res.cloudinary.com');
   const M = {};
@@ -201,8 +203,8 @@ const BIN_SVG = (() => {
     <div class="band" style="grid-template-columns:1fr 1fr;height:100mm">${gwrRoom.map(u => `<div><img src="${u}" alt=""></div>`).join('')}</div>`));
   // Серия G — свой лист, урны строками сверху вниз (28.11.2026): слева крупное фото с размерами,
   // справа подпись и цена, у G3/G4 ещё кадр рендера с открытой крышкой. Урны широкие и низкие — в строку на всю ширину
-  const gLid = { g3: await localImg('https://media.matkasym.com/products/g3-3d/1795855613036-05.png', 1200, 60),
-                 g4: await localImg('https://media.matkasym.com/products/g4-3d/1795855643794-05.png', 1200, 60) };
+  const gLid = { g3: await localImg('https://media.matkasym.com/products/g3-3d/1795981418492-05.png', 1200, 60),
+                 g4: await localImg('https://media.matkasym.com/products/g4-3d/1795981433905-05.png', 1200, 60) };
   // Только ведро: правая треть кадра «ведро вынуто» G4, белое вокруг обрезается
   const bucketOnly = await (async () => {
     const r = await fetch('https://media.matkasym.com/products/g4-3d/1795855643794-07.png'); const buf = Buffer.from(await r.arrayBuffer());
@@ -211,7 +213,7 @@ const BIN_SVG = (() => {
     const part = await sharp(buf).extract({ left: Math.round(W * 0.74), top: 0, width: Math.round(W * 0.26), height: H }).flatten({ background: '#fff' }).png().toBuffer();
     await sharp(part).trim({ background: '#fff', threshold: 60 }).extend({ top: 12, bottom: 12, left: 12, right: 12, background: '#fff' })
       .jpeg({ quality: 95, chromaSubsampling: '4:4:4' }).toFile(file);
-    return file;
+    return rel(file);
   })();
   const gRow = k => { const m = M[k], d = m.dims || [];
     return `<div class="grow">

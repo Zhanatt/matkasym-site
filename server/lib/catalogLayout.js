@@ -8,7 +8,7 @@ const { FONT_CSS, LIGHT_META } = require('./catalogFonts');
 const SITE = 'https://matkasym-site.onrender.com';
 const CLOUD = 'https://res.cloudinary.com/dnbg21ef8/image/upload';
 const LOGO = `${CLOUD}/matkasym/catalog-assets/logo-main.jpg`;
-const CHROME = process.env.CHROME_BIN || '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
+const CHROME = process.env.CHROME_BIN || (process.platform === 'win32' ? 'C:/Program Files/Google/Chrome/Application/chrome.exe' : '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome');
 
 const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 const money = n => n > 0 ? `${n.toLocaleString('ru-RU').replace(/\s|,/g, ' ')} сом` : 'индивидуальный';
@@ -246,7 +246,7 @@ const wrapHtml = (title, pages, extraCss = '') => `<!doctype html><html lang="ru
 
 const renderPdf = (htmlFile, pdf) => execFileSync(CHROME, [...(process.env.CI ? ['--no-sandbox'] : []),
   '--headless=new', '--disable-gpu', '--no-pdf-header-footer', '--virtual-time-budget=120000',
-  `--print-to-pdf=${pdf}`, `file://${htmlFile}`], { stdio: 'ignore', timeout: 300000 });
+  `--print-to-pdf=${pdf}`, require('url').pathToFileURL(htmlFile).href], { stdio: 'ignore', timeout: 300000 });
 
 // Сжатие фото для телефона. Без перевода в RGB Ghostscript пишет пустой ICC-профиль: на iPhone (PDFKit)
 // фото пропадают («invalid image ColorSpace»). Ссылки и закладки ставить ПОСЛЕ сжатия.

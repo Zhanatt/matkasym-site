@@ -64,6 +64,7 @@ const P = {
   nurjolMini: { id: '6a1d3ddea7d1feff7774904a', v: 'NURJOL mini', desc: 'Ландшафтный светильник-столбик', dims: ['20', '20', '80'], scaleH: 100 },
   nurjol:     { id: '6a1d3af4a7d1feff777485bb', v: 'Nurjol Standart', desc: 'Парковый фонарь', dims: ['40', '20', '300'] },
   burkut:     { id: '6a1d55f1654da1cc132f5a32', v: 'Bürküt',      desc: 'Фонарь с двумя светильниками', dims: ['250', '30', '600'], scaleH: 600 },
+  fan:        { id: '6b0c80b74e1786195ef19f4a', v: 'FAN',         desc: 'Две консоли со светильниками, LED-подсветка столба', dims: ['88', '25', '300'] }, // СЗ0402, рендеры 29.11.2026
   skeitPark:  { id: '6ae5c8112600514b6a809ffa', v: 'Skeit Park',  desc: 'Силуэт скейтбордиста, металл 5 мм, антрацит', dims: ['250', '30', '800'] },
   velo5:      { id: '6aa12ee03c2e09e2836f3fd9', v: 'Velopark 5',  desc: 'Арочная, на 5 мест', dims: ['160', '39', '47,5'] },
   velo7:      { id: '6a7ef672a47d9fa5e2190020', v: 'Velopark 7',  desc: 'Арочная двусторонняя, на 8 мест', dims: ['210', '75', '60'], photo: 'https://res.cloudinary.com/dnbg21ef8/image/upload/v1793447135/matkasym/mazza-seyil/velopark-7.png' }, // фото от пользователя 31.10.2026
@@ -76,7 +77,7 @@ const BLOCKS = {
   back1:   { fixed: true, sec: '02', name: 'Со спинкой', kind: 'Парковые скамейки', lead: 'Металлический каркас с порошковой покраской и деревянные ламели.', keys: ['seyil', 'jyluu', 'yngai'] },
   back2:   { fixed: true, sec: '02', name: 'Серия Skameyka', kind: 'Скамейки со спинкой', lead: 'Классические скамейки длиной от 120 до 170 см для дворов, школ и офисов, с подлокотниками — удобно вставать пожилым людям.', keys: ['kichine', 'salttyk'] },
   roof:    { fixed: true, photoH: 100, sec: '03', name: 'С навесом', kind: 'Скамейки с навесом', lead: 'Навес даёт тень летом и укрывает от дождя — для дворов, парков и остановок.', keys: ['esAluu'] },
-  light:   { sec: '04', name: 'Освещение', kind: 'Уличные светильники', lead: 'Парковые фонари в одном стиле со скамейками — от 3 до 8 метров.', keys: ['nurjol', 'burkut', 'skeitPark'] },
+  light:   { sec: '04', name: 'Освещение', kind: 'Уличные светильники', lead: 'Парковые фонари в одном стиле со скамейками — от 3 до 8 метров.', keys: ['nurjol', 'fan', 'burkut', 'skeitPark'] },
   bike1:   { sec: '05', name: 'Велопарковки', kind: 'Открытые', lead: 'Крепятся анкерами к бетону или асфальту, порошковая покраска в любой цвет RAL.', keys: ['velo5', 'velo7'] },
   bike2:   { sec: '05', name: 'Модульные и одиночные', kind: 'Велопарковки', lead: 'Модульная BP velopark под заказ и одиночная стойка KOOPSUZBIKE — та же, что стоит в велостанции, продаётся отдельно.', keys: ['bp', 'stoika'] },
 };
@@ -357,6 +358,18 @@ h2 { font-family:Montserrat, Helvetica, sans-serif; font-weight:600; font-size:1
     if (!d.images?.length) throw new Error('нет фото ' + p.v);
     M[k] = { ...p, key: k, photo: p.photo || d.images[0], price: p.price ?? (d.price || 0), doc: d };
   }
+  // 30.11.2026: у Seyil, Skeit Park и FAN главное фото — 3D-рендер в R2 (Cloudinary отключён, R2 не трансформирует).
+  // Белые поля и тень обрезаем локально (порог 60), в HTML — путь от файла страницы. cut/room такие пути не меняют
+  const sharpR = require('sharp');
+  for (const m of Object.values(M)) {
+    if (m.photo.includes('res.cloudinary.com')) continue;
+    const r = await fetch(m.photo); if (!r.ok) throw new Error(`не скачать ${m.photo}: ${r.status}`);
+    const name = `r2-${m.key}.jpg`;
+    await sharpR(Buffer.from(await r.arrayBuffer())).flatten({ background: '#fff' }).trim({ background: '#fff', threshold: 60 })
+      .extend({ top: 12, bottom: 12, left: 12, right: 12, background: '#fff' }).resize({ height: 1600, withoutEnlargement: true })
+      .jpeg({ quality: 92, chromaSubsampling: '4:4:4' }).toFile(path.join(OUT, name));
+    m.photo = name; m.local = true;
+  }
   const B = {};
   for (const [k, b] of Object.entries(BLOCKS)) B[k] = { ...b, items: b.keys.map(x => M[x]) };
   // Фонари — в одном масштабе по реальной высоте (scaleH — только для масштаба, если высоты в базе нет;
@@ -378,7 +391,7 @@ h2 { font-family:Montserrat, Helvetica, sans-serif; font-weight:600; font-size:1
     const r = await fetch(url); if (!r.ok) throw new Error(`не скачать ${url}: ${r.status}`);
     let img = sharpL(Buffer.from(await r.arrayBuffer()));
     if (cropWest < 1) { const { width, height } = await img.metadata(); img = sharpL(await img.extract({ left: 0, top: 0, width: Math.round(width * cropWest), height }).toBuffer()); }
-    const file = path.join(OUT, name); await img.resize({ width: w, withoutEnlargement: true }).flatten({ background: '#fff' }).jpeg({ quality: 90 }).toFile(file); return file;
+    const file = path.join(OUT, name); await img.resize({ width: w, withoutEnlargement: true }).flatten({ background: '#fff' }).jpeg({ quality: 90 }).toFile(file); return name;
   };
   const COVER = [room(pic('esAluu', 2), 1300), room(pic('jyluu', 1), 1300), room(pic('nurjol', 1), 1300), await localRoom(pic('salttyk', 2), 'cover-salttyk.jpg', 1300)];
   pages.push(page(`
@@ -399,7 +412,7 @@ h2 { font-family:Montserrat, Helvetica, sans-serif; font-weight:600; font-size:1
     </div>
     <div>${SECTIONS.map(s => `<div class="toc-row"><span class="n">${s.n}</span>
       <span class="t">${s.title}<span class="m">${s.note}</span></span><span class="p">${String(TOC_PAGES[s.n]).padStart(2, '0')}</span></div>`).join('')}</div>
-    <div class="intro-photo"><img src="${room(pic('seyil', 1), 1800)}" alt=""></div>`));
+    <div class="intro-photo"><img src="${room('https://res.cloudinary.com/dnbg21ef8/image/upload/v1787561287/n2qeqhapwjntzupii9jb.png', 1800)}" alt=""></div>`));
 
   // 3. Подбор по месту установки — каждая модель ровно в одной карточке
   const IDX = Object.fromEntries(Object.entries(M).map(([k, m]) => [k, { n: m.v, img: cut(m.photo, 240), price: priceText(m), page: k === 'kbike' ? PAGE_KOOPSUZ : k === 'nurjolMini' ? PAGE_NURJOL_MINI : TOC_PAGES[sec[k]] }]));
@@ -410,7 +423,7 @@ h2 { font-family:Montserrat, Helvetica, sans-serif; font-weight:600; font-size:1
     ['Двор жилого комплекса', 'Для мам с колясками и пожилых жильцов', ['jyluu']],
     ['Набережная и зоны отдыха', 'Скамейки без спинки и с навесом от солнца', ['jyrgalDem', 'yngai', 'esAluu']],
     ['Школа, вуз, офис', 'Компактные скамейки у входа и во дворе', ['kichine', 'salttyk']],
-    ['Аллеи и дорожки', 'Свет в одном стиле со скамейками', ['nurjolMini', 'nurjol', 'burkut']],
+    ['Аллеи и дорожки', 'Свет в одном стиле со скамейками', ['nurjolMini', 'nurjol', 'fan', 'burkut']],
     ['Площадка и скейт-парк', 'Фонарь со спортивным силуэтом', ['skeitPark']],
     ['Подъезд и детская площадка', 'Компактные велопарковки и станция ремонта', ['velo5', 'velo7', 'velosto']],
     ['ТЦ, АЗС, бизнес-центр', 'Велопарковки с фирменным видом и велостанция', ['bp', 'stoika', 'kbike']],
@@ -477,11 +490,11 @@ h2 { font-family:Montserrat, Helvetica, sans-serif; font-weight:600; font-size:1
   // Фото без фона и обрезаны по силуэту; ширина каждой колонки = ширине фонаря при общей высоте h,
   // h — максимальная, при которой три фонаря помещаются в ширину полосы (178 мм минус промежутки)
   const sharp = require('sharp');
-  const lampUrl = m => m.photo.replace('/upload/', '/upload/e_background_removal/b_white/e_trim:20/f_jpg,q_auto:good,h_1600,c_limit/');
+  const lampUrl = m => m.local ? m.photo : m.photo.replace('/upload/', '/upload/e_background_removal/b_white/e_trim:20/f_jpg,q_auto:good,h_1600,c_limit/');
   const lamps = [];
   for (const m of B.light.items) {
-    let buf;
-    for (let i = 0; i < 25; i++) { const r = await fetch(lampUrl(m)); if (r.ok && /image/.test(r.headers.get('content-type') || '')) { buf = Buffer.from(await r.arrayBuffer()); break; } await new Promise(z => setTimeout(z, 3000)); }
+    let buf = m.local ? fs.readFileSync(path.join(OUT, m.photo)) : null;
+    for (let i = 0; !buf && i < 25; i++) { const r = await fetch(lampUrl(m)); if (r.ok && /image/.test(r.headers.get('content-type') || '')) { buf = Buffer.from(await r.arrayBuffer()); break; } await new Promise(z => setTimeout(z, 3000)); }
     if (!buf) throw new Error('не удалось убрать фон у ' + m.v);
     const { width, height } = await sharp(buf).metadata();
     lamps.push({ m, r: width / height });
@@ -656,9 +669,9 @@ h2 { font-family:Montserrat, Helvetica, sans-serif; font-weight:600; font-size:1
   const htmlFile = path.join(OUT, 'mazza-seyil.html');
   fs.writeFileSync(htmlFile, html);
   const pdf = path.join(OUT, 'Каталог MAZZA SEYIL.pdf');
-  execFileSync(process.env.CHROME_BIN || '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome', [...(process.env.CI ? ['--no-sandbox'] : []),
+  execFileSync(process.env.CHROME_BIN || (process.platform === 'win32' ? 'C:/Program Files/Google/Chrome/Application/chrome.exe' : '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'), [...(process.env.CI ? ['--no-sandbox'] : []),
     '--headless=new', '--disable-gpu', '--no-pdf-header-footer', '--virtual-time-budget=90000',
-    `--print-to-pdf=${pdf}`, `file://${htmlFile}`], { stdio: 'ignore', timeout: 240000 });
+    `--print-to-pdf=${pdf}`, require('url').pathToFileURL(htmlFile).href], { stdio: 'ignore', timeout: 240000 });
   console.log('PDF:', pdf, `(${pageNo} стр.)`);
   if (process.argv.includes('--upload')) {
     require('dotenv').config({ path: path.join(__dirname, '..', '.env') });
