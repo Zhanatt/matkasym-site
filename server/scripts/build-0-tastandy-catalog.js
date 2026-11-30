@@ -274,15 +274,23 @@ const BIN_SVG = (() => {
     [['Объём', '≈ 700 л'], ['Материал', 'лист и сварная сетка'], ['Ширина', '98 см'], ['Глубина', '87 см'], ['Высота', '187 см'],
      ['Крыша', 'с кронштейном для фонаря'], ['Дверца', 'с ушком под замок'], ['Цвет', 'красный или зелёный'], ['Вес', '≈ 32 кг']],
     await shotsOf('eco2', [1, 4, 7, 9]), ['Круглая горловина', 'Дверца для выгрузки', 'Фонарь на крыше', 'Листок «Желим Plastic»']));
+  // Лента-уголок «НОВИНКА» в верхнем левом углу листа (30.11.2026, по образцу пользователя вместо плашки на фото)
+  const NEW_RIBBON = `<svg class="ribbon" viewBox="0 0 30 30" xmlns="http://www.w3.org/2000/svg">
+    <defs><linearGradient id="rb" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#f0353f"/><stop offset="1" stop-color="#c3121e"/></linearGradient></defs>
+    <path d="M0 0 H27 L0 27 Z" fill="url(#rb)"/>
+    <path d="M27 0 L30 1.2 L28.2 1.2 Z" fill="#7d0b12"/><path d="M0 27 L1.2 30 L1.2 28.2 Z" fill="#7d0b12"/>
+    <text x="0" y="0" transform="translate(9.6 9.6) rotate(-45)" text-anchor="middle" dominant-baseline="middle"
+      font-family="Montserrat, Helvetica, sans-serif" font-weight="700" font-size="2.6" letter-spacing=".3" fill="#fff">НОВИНКА</text>
+  </svg><style>.ribbon{position:absolute;top:0;left:0;width:30mm;height:30mm;z-index:5}</style>`;
   // 04. Урна для батареек — новинка
   const kb = M.kubat;
   body.push(add(['kubat'], `${S('04')}${head('Металл · Новинка', 'Урна для батареек TAZA KUBAT', 'Отдельный сбор использованных батареек: в офисах, школах, магазинах и на АЗС. Батарейки уходят на утилизацию, а не на свалку.')}
     <div class="split">
-      <div class="s-photo dim" data-w="Ø 37" data-d="" data-h="57"><img src="${kb.src}" alt=""><span class="new-badge">Новинка</span></div>
+      <div class="s-photo dim" data-w="Ø 37" data-d="" data-h="57"><img src="${kb.src}" alt=""></div>
       <div><dl class="dl"><dt>Объём</dt><dd>30 л, съёмное ведро</dd><dt>Материал</dt><dd>металл</dd><dt>Диаметр</dt><dd>37 см</dd><dt>Высота</dt><dd>57 см</dd><dt>Крышка</dt><dd>клапан-качелька</dd><dt>Цвет</dt><dd>жёлтый и чёрный</dd><dt>Вес</dt><dd>≈ 8 кг</dd><dt>Цена</dt><dd>${tag(kb.price)}</dd></dl></div>
     </div>
     <div class="swatches" style="--n:4">${kubatShots.map((u, i) => `<figure><img src="${u}" alt=""><figcaption>${['Надпись «Для батареек»', 'Клапан-качелька закрывается сам', 'Съёмное ведро 30 л', 'Ручки для переноски'][i]}</figcaption></figure>`).join('')}</div>
-    <style>.s-photo{position:relative}.new-badge{position:absolute;top:2mm;right:2mm;background:#e10523;color:#fff;font-weight:700;font-size:9pt;letter-spacing:.12em;text-transform:uppercase;padding:1.6mm 3.2mm;border-radius:1.5mm}</style>`));
+    ${NEW_RIBBON}`));
 
   // 05. Пластик
   body.push(add(['pl20', 'pl40', 'pl50', 'pl80', 'b120', 'b120p', 'b240', 'b240p'], `${S('05')}
@@ -332,7 +340,7 @@ const BIN_SVG = (() => {
     <div class="intro"><h2>${NAME}</h2>
       <p>Урны, сортировочные станции и контейнеры MATKASYM для улиц, дворов и общественных пространств. ${Object.keys(pageOf).length} моделей, от пластиковой урны на 20 литров до контейнера на 1100. Что куда поставить — на странице 03.</p></div>
     <div>${SECTIONS.map(tocRow).join('')}</div>
-    <div class="fill"><img src="${pic('gw3', 7, 1800)}" alt=""></div>`);
+    <div class="fill"><img src="${await localImg('https://media.matkasym.com/products/g3-3d/1795855613036-01.png', 1800, 60)}" alt="" style="object-fit:contain"></div>`);
   const line = ([label, keys]) => { const ms = keys.map(k => M[k]); const prices = ms.map(m => m.price).filter(x => x > 0);
     const price = prices.length ? `${keys.length > 1 ? 'от ' : ''}${L.money(Math.min(...prices))}` : L.money(0);
     return `<li><span class="pp-img"><img src="${ms[0].thumb}" alt=""></span><span class="pp-n"><b>${esc(label)}</b><i>${price}</i></span><span class="pp-p">${pageOf[keys[0]]}</span></li>`; };
