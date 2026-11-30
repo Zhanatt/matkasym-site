@@ -122,9 +122,13 @@ h2 { font-family:Montserrat, Helvetica, sans-serif; font-weight:700; font-size:2
   // 28.11.2026: карточку «ALA-TOO парта, стул» удалили 20.11 — лист 02 теперь «Парта двухместная» (MKS-SD-202),
   // решение пользователя. Её фото новые: Cloudinary отключён и новых ресайзов не делает (401),
   // поэтому качаем оригиналы и ужимаем локально (sharp) рядом с HTML.
-  const duo = await col.findOne({ set: 'bilim-kelechek', sku: 'MKS-SD-202' });
+  // 30.11.2026: на листе 02 — «Парта двухместная 1200*450*18» (MKS-BK-002) и «Стул 1200*450*18» (сказал пользователь).
+  // Это модель с горами Ала-Тоо и волнами; фото комплекта от пользователя лежит в R2.
+  const desk = await col.findOne({ set: 'bilim-kelechek', sku: 'MKS-BK-002' });
+  const chair = await col.findOne({ set: 'bilim-kelechek', name: 'Стул 1200*450*18' });
   const i1r = await col.findOne({ set: 'bilim-kelechek', sku: 'MKS-BK-004' });
-  if (!duo || !i1r) throw new Error('нет MKS-SD-202 или MKS-BK-004');
+  if (!desk || !chair || !i1r) throw new Error('нет MKS-BK-002, «Стул 1200*450*18» или MKS-BK-004');
+  const DESK_PHOTO = 'https://media.matkasym.com/products/bilim-kelechek/parta-1200-ala-too-1796011083286.jpg';
   const sharp = require('sharp');
   const localJpg = async (url, name, w, h) => {
     const r = await fetch(url); if (!r.ok) throw new Error(`не скачать ${url}: ${r.status}`);
@@ -133,8 +137,9 @@ h2 { font-family:Montserrat, Helvetica, sans-serif; font-weight:700; font-size:2
       .flatten({ background: '#fff' }).jpeg({ quality: 86 }).toFile(file);
     return file;
   };
-  const duoHero = await localJpg(duo.images[1], 'duo-hero.jpg', 2000);    // парта спереди в классе
-  const duoRoom = await localJpg(duo.images[0], 'duo-room.jpg', 1200, 900); // класс с учениками, 4:3
+  const deskHero = await localJpg(DESK_PHOTO, 'desk-hero.jpg', 2000);          // парта и два стула
+  const chairPic = await localJpg(chair.images[0], 'chair.jpg', 1200);         // стул отдельно
+  const fmt = n => `${n.toLocaleString('ru-RU').replace(/\s|,/g, ' ')} сом`;
   const dims = s => String(s || '').split(/[x×*]/i).map(v => v.trim()).join(' × ');
 
   const pages = [];
@@ -152,14 +157,15 @@ h2 { font-family:Montserrat, Helvetica, sans-serif; font-weight:700; font-size:2
     rows: [['Форма', 'треугольная'], ['Опоры', 'на колёсах'], ['Столешница', 'оранжевая / белая'], ['Стул', 'оранжевый / белый'], ['Группа', '6 парт — шестиугольник']],
   }));
 
-  // 3. Парта двухместная (вместо удалённой ALA-TOO)
+  // 3. Парта двухместная 1200×450 + 2 стула (модель с горами Ала-Тоо)
   pages.push(productPage({
     n: '02', kind: 'Школьная парта', title: 'Парта двухместная',
-    lead: 'Двухместная парта и два стула для классов. Металлический каркас, перфорированная передняя панель и полка под столешницей.',
-    hero: duoHero, second: duoRoom,
-    price: duo.price || duo.priceWholesale, priceLabel: duo.price ? 'розничная цена' : 'оптовая цена',
-    rows: [['Комплект', 'парта + 2 стула'], ['Каркас', 'металлический, серый'], ['Столешница', 'голубая'], ['Сиденье', 'пластиковое, голубое']],
-  }).replace('<div class="second">', '<div class="second second--photo">'));
+    lead: 'Двухместная парта и два стула. На передней панели вырезан силуэт гор Ала-Тоо и волны, сбоку — крючки для рюкзаков.',
+    hero: deskHero, second: chairPic,
+    price: (desk.price || 0) + 2 * (chair.price || 0), priceLabel: 'розничная цена, парта + 2 стула',
+    rows: [['Столешница', '120 × 45 см, под дерево'], ['Каркас', 'металлический, оранжевый'], ['Передняя панель', 'белая, горы и волны'],
+      ['Стул', 'белый перфорированный пластик'], ['Парта', fmt(desk.price || 0)], ['Стул, 1 шт.', fmt(chair.price || 0)]],
+  }));
 
   // 4. Стол I 1 R + как заказать
   pages.push(productPage({
