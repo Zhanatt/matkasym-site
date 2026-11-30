@@ -83,6 +83,15 @@ async function checkApproval(c, task, list) {
   }
 
   const { problems, message } = buildFromTasks(order, moved);
+  // Возврат незаполненных карточек временно выключен (просьба пользователя 30.11.2026):
+  // задача остаётся в «Завершённых», сообщение на утверждение не отправляется.
+  // Включить обратно — env TECHLIST_BOUNCE=1.
+  if (problems.length && process.env.TECHLIST_BOUNCE !== '1') {
+    await TechlistApproval.create({ taskId: String(task.id), kind: 'approval', moveId: String(move.id), message: `без проверки (возврат выключен): ${problems.join('; ')}` });
+    status.lastChange = { at: new Date().toISOString(), task: task.id, skipped: problems };
+    console.log(`[rnd-auto-assign] задача ${task.id}: данных не хватает (${problems.join('; ')}), возврат выключен — оставили в «${APPROVAL_STAGE_TITLE}»`);
+    return 'skipped';
+  }
   if (problems.length) {
     await TechlistApproval.create({ taskId: String(task.id), kind: 'bounce', moveId: String(move.id), message: problems.join('; ') });
     await call(c, 'tasks.task.update', { taskId: task.id, fields: { STAGE_ID: STAGES.processing } });
