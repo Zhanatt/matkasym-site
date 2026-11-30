@@ -43,8 +43,8 @@ const SECTIONS = [
   { n: '05', title: 'Велопарковки', note: 'От стойки на одно место до велостанции на 20' },
   { n: '06', title: 'Индивидуальные заказы', note: 'Малые архитектурные формы по вашему проекту' },
 ];
-const TOC_PAGES = { '01': 4, '02': 5, '03': 8, '04': 9, '05': 11, '06': 13 };
-const PAGE_KOOPSUZ = 12, PAGE_NURJOL_MINI = 10; // отдельные полосы KOOPSUZBIKE и NURJOL mini
+const TOC_PAGES = { '01': 4, '02': 5, '03': 8, '04': 9, '05': 12, '06': 14 };
+const PAGE_KOOPSUZ = 13, PAGE_NURJOL_MINI = 11, PAGE_LIGHT2 = 10; // отдельные полосы KOOPSUZBIKE, NURJOL mini и (30.11.2026) «Освещение · новые модели»
 const PAGE_PURPOSE = 3;
 
 // id товара → подпись в каталоге, короткое описание, размеры [ширина, глубина, высота] в см
@@ -65,6 +65,11 @@ const P = {
   nurjol:     { id: '6a1d3af4a7d1feff777485bb', v: 'Nurjol Standart', desc: 'Парковый фонарь', dims: ['40', '20', '300'] },
   burkut:     { id: '6a1d55f1654da1cc132f5a32', v: 'Bürküt',      desc: 'Фонарь с двумя светильниками', dims: ['250', '30', '600'], scaleH: 600 },
   fan:        { id: '6b0c80b74e1786195ef19f4a', v: 'FAN',         desc: 'Две консоли со светильниками, LED-подсветка столба', dims: ['88', '25', '300'] }, // СЗ0402, рендеры 29.11.2026
+  // 30.11.2026 — новые фонари по картинкам пользователя, высота «до 4 м», цена индивидуальная
+  kanat:      { id: '6b0cefe84ef6d2b7277f75fa', v: 'Kanat',       desc: 'Высота до 4 м · две консоли по 2 LED-модуля', dims: ['', '', ''], scaleH: 400 },
+  koshKol:    { id: '6b0cefeb4ef6d2b7277f7605', v: 'Kosh Kol',    desc: 'Высота до 4 м · две консоли с LED-матрицей', dims: ['', '', ''], scaleH: 400 },
+  butak:      { id: '6b0cefed4ef6d2b7277f7610', v: 'Butak',       desc: 'Высота до 4 м · наклонная консоль со светильником', dims: ['', '', ''], scaleH: 400 },
+  chagylgan:  { id: '6b0cefef4ef6d2b7277f761b', v: 'Chagylgan',   desc: 'Высота до 4 м · зигзаг с LED-модулем', dims: ['', '', ''], scaleH: 400 },
   skeitPark:  { id: '6ae5c8112600514b6a809ffa', v: 'Skeit Park',  desc: 'Силуэт скейтбордиста, металл 5 мм, антрацит', dims: ['250', '30', '800'] },
   velo5:      { id: '6aa12ee03c2e09e2836f3fd9', v: 'Velopark 5',  desc: 'Арочная, на 5 мест', dims: ['160', '39', '47,5'] },
   velo7:      { id: '6a7ef672a47d9fa5e2190020', v: 'Velopark 7',  desc: 'Арочная двусторонняя, на 8 мест', dims: ['210', '75', '60'], photo: 'https://res.cloudinary.com/dnbg21ef8/image/upload/v1793447135/matkasym/mazza-seyil/velopark-7.png' }, // фото от пользователя 31.10.2026
@@ -78,6 +83,7 @@ const BLOCKS = {
   back2:   { fixed: true, sec: '02', name: 'Серия Skameyka', kind: 'Скамейки со спинкой', lead: 'Классические скамейки длиной от 120 до 170 см для дворов, школ и офисов, с подлокотниками — удобно вставать пожилым людям.', keys: ['kichine', 'salttyk'] },
   roof:    { fixed: true, photoH: 100, sec: '03', name: 'С навесом', kind: 'Скамейки с навесом', lead: 'Навес даёт тень летом и укрывает от дождя — для дворов, парков и остановок.', keys: ['esAluu'] },
   light:   { sec: '04', name: 'Освещение', kind: 'Уличные светильники', lead: 'Парковые фонари в одном стиле со скамейками — от 3 до 8 метров.', keys: ['nurjol', 'fan', 'burkut', 'skeitPark'] },
+  light2:  { sec: '04', name: 'Новые модели', kind: 'Уличные светильники', lead: 'Фонари из квадратного профиля — строгие линии для современных площадей, аллей и бизнес-центров. Высота до 4 метров.', keys: ['kanat', 'koshKol', 'butak', 'chagylgan'] },
   bike1:   { sec: '05', name: 'Велопарковки', kind: 'Открытые', lead: 'Крепятся анкерами к бетону или асфальту, порошковая покраска в любой цвет RAL.', keys: ['velo5', 'velo7'] },
   bike2:   { sec: '05', name: 'Модульные и одиночные', kind: 'Велопарковки', lead: 'Модульная BP velopark под заказ и одиночная стойка KOOPSUZBIKE — та же, что стоит в велостанции, продаётся отдельно.', keys: ['bp', 'stoika'] },
 };
@@ -415,16 +421,16 @@ h2 { font-family:Montserrat, Helvetica, sans-serif; font-weight:600; font-size:1
     <div class="intro-photo"><img src="${room('https://res.cloudinary.com/dnbg21ef8/image/upload/v1787561287/n2qeqhapwjntzupii9jb.png', 1800)}" alt=""></div>`));
 
   // 3. Подбор по месту установки — каждая модель ровно в одной карточке
-  const IDX = Object.fromEntries(Object.entries(M).map(([k, m]) => [k, { n: m.v, img: cut(m.photo, 240), price: priceText(m), page: k === 'kbike' ? PAGE_KOOPSUZ : k === 'nurjolMini' ? PAGE_NURJOL_MINI : TOC_PAGES[sec[k]] }]));
+  const IDX = Object.fromEntries(Object.entries(M).map(([k, m]) => [k, { n: m.v, img: cut(m.photo, 240), price: priceText(m), page: k === 'kbike' ? PAGE_KOOPSUZ : k === 'nurjolMini' ? PAGE_NURJOL_MINI : B.light2.keys.includes(k) ? PAGE_LIGHT2 : TOC_PAGES[sec[k]] }]));
   IDX.velosto = { n: 'ВелоСТО', img: room(VELOSTO, 240), price: 'от 24 300 сом', page: PAGE_KOOPSUZ };
   IDX.custom = { n: 'По проекту', svg: BENCH_SVG, price: money(0), page: TOC_PAGES['06'] };
   const PLACES = [
     ['Парк и сквер', 'Длинные скамейки и круглая вокруг дерева', ['seyil', 'jyrgalPark', 'ailana']],
-    ['Двор жилого комплекса', 'Для мам с колясками и пожилых жильцов', ['jyluu']],
+    ['Двор жилого комплекса', 'Для мам с колясками и пожилых жильцов', ['jyluu', 'butak', 'kanat']],
     ['Набережная и зоны отдыха', 'Скамейки без спинки и с навесом от солнца', ['jyrgalDem', 'yngai', 'esAluu']],
-    ['Школа, вуз, офис', 'Компактные скамейки у входа и во дворе', ['kichine', 'salttyk']],
-    ['Аллеи и дорожки', 'Свет в одном стиле со скамейками', ['nurjolMini', 'nurjol', 'fan', 'burkut']],
-    ['Площадка и скейт-парк', 'Фонарь со спортивным силуэтом', ['skeitPark']],
+    ['Школа, вуз, офис', 'Компактные скамейки у входа и во дворе', ['kichine', 'salttyk', 'koshKol']],
+    ['Аллеи и дорожки', 'Свет в одном стиле со скамейками', ['nurjolMini', 'nurjol', 'burkut']],
+    ['Площадка и скейт-парк', 'Фонари со спортивным силуэтом и строгой формы', ['skeitPark', 'chagylgan', 'fan']],
     ['Подъезд и детская площадка', 'Компактные велопарковки и станция ремонта', ['velo5', 'velo7', 'velosto']],
     ['ТЦ, АЗС, бизнес-центр', 'Велопарковки с фирменным видом и велостанция', ['bp', 'stoika', 'kbike']],
     ['Большой объект', 'Своя форма, размер и цвет — по вашему проекту', ['custom']],
@@ -491,8 +497,9 @@ h2 { font-family:Montserrat, Helvetica, sans-serif; font-weight:600; font-size:1
   // h — максимальная, при которой три фонаря помещаются в ширину полосы (178 мм минус промежутки)
   const sharp = require('sharp');
   const lampUrl = m => m.local ? m.photo : m.photo.replace('/upload/', '/upload/e_background_removal/b_white/e_trim:20/f_jpg,q_auto:good,h_1600,c_limit/');
+  const lampPage = async (bl, first) => {
   const lamps = [];
-  for (const m of B.light.items) {
+  for (const m of bl.items) {
     let buf = m.local ? fs.readFileSync(path.join(OUT, m.photo)) : null;
     for (let i = 0; !buf && i < 25; i++) { const r = await fetch(lampUrl(m)); if (r.ok && /image/.test(r.headers.get('content-type') || '')) { buf = Buffer.from(await r.arrayBuffer()); break; } await new Promise(z => setTimeout(z, 3000)); }
     if (!buf) throw new Error('не удалось убрать фон у ' + m.v);
@@ -501,11 +508,14 @@ h2 { font-family:Montserrat, Helvetica, sans-serif; font-weight:600; font-size:1
   }
   const GAP = 8, LH = Math.min(178, (178 - GAP * (lamps.length - 1)) / lamps.reduce((a, x) => a + x.r, 0));
   const hText = m => m.dims[2] ? `Высота ${+m.dims[2] / 100} м` : '';
-  pages.push(page(`${secHead('04')}${head(B.light)}
+  pages.push(page(`${first ? secHead('04') : ''}${head(bl)}
     <div class="lamps" style="gap:${GAP}mm">${lamps.map(({ m, r }) => `<div class="lamp" style="width:${(r * LH).toFixed(1)}mm">
       <div class="lamp-img" style="height:${LH.toFixed(1)}mm"><img src="${lampUrl(m)}" alt=""></div>
       <div class="m-name">${esc(m.v)}</div><div class="m-desc">${esc([hText(m), m.desc].filter(Boolean).join(' · '))}</div>
       <div class="lamp-price">${tag(m.price)}</div></div>`).join('')}</div>`));
+  };
+  await lampPage(B.light, true);
+  await lampPage(B.light2, false); // 30.11.2026: новые модели — свой лист
   // 9. NURJOL mini — отдельной полосой, крупно, чтобы маленький светильник не терялся рядом с 8-метровым
   const nm = M.nurjolMini;
   pages.push(page(`
