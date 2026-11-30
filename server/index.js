@@ -25,6 +25,9 @@ app.use('/api/admin/drawings', require('./routes/drawings')); // чертежи 
 // «Правки сайта» дизайнеров через Claude (GitHub Actions) — ДО /api/admin
 const siteChanges = require('./routes/siteChanges');
 app.use('/api/admin/site-changes', siteChanges.admin);
+// Короткие ссылки со счётчиком переходов (био Instagram) — ДО /api/admin
+const shortLinks = require('./routes/shortLinks');
+app.use('/api/admin/links', shortLinks.admin);
 app.use('/api/site-changes', siteChanges.hook);       // отчёты воркфлоу, по секрету
 app.use('/api/admin',    require('./routes/admin'));
 app.use('/api/auth',     require('./routes/auth'));
@@ -40,6 +43,8 @@ app.use('/api/admin/social', require('./routes/social')); // автопубли�
 // Не под /api: чем короче путь, тем лучше — длинный URL стикер не принимает.
 // Обязательно ДО отдачи React-сборки, иначе /w/* съест SPA-фолбэк.
 app.use('/w', require('./routes/wa'));
+// /go/home → Instagram: короткая ссылка для био, считает переходы. Тоже ДО SPA-фолбэка.
+app.use('/go', shortLinks.go);
 
 // Health check
 app.get('/api/health', (req, res) => res.json({ status: 'OK', time: new Date() }));

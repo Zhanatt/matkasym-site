@@ -45,6 +45,7 @@ import AdminVideoSchedule from './pages/admin/AdminVideoSchedule';
 import AdminVideoReport from './pages/admin/AdminVideoReport';
 import AdminVideoReportDetail from './pages/admin/AdminVideoReportDetail';
 import AdminShopRequests  from './pages/admin/AdminShopRequests';
+import AdminLinks         from './pages/admin/AdminLinks';
 
 /**
  * Продакт матрица — всё, что живёт под /admin.
@@ -84,6 +85,7 @@ export default function AdminRoutes() {
         <Route path="history" element={<AdminHistory />} />
         <Route path="drawings" element={<AdminDrawings />} />
         <Route path="site-changes" element={<AdminSiteChanges />} />
+        <Route path="links" element={<AdminLinks />} />
         <Route element={<AdminSalesLayout />}>
           <Route path="sales-chart"          element={<AdminSalesChart />} />
           <Route path="sales-chart/:setSlug" element={<AdminSetSalesChart />} />
