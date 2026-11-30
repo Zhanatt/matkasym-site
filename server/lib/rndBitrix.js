@@ -47,4 +47,18 @@ const approveUrl = taskId => `${SITE_URL}/techlist/approve/${taskId}?k=${sign(ta
 const reworkUrl  = taskId => `${SITE_URL}/techlist/rework/${taskId}?k=${sign(taskId)}`;
 const taskUrl = taskId => `${PORTAL}/workgroups/group/${GROUP_ID}/tasks/task/view/${taskId}/`;
 
-module.exports = { PORTAL, SITE_URL, GROUP_ID, STAGES, APPROVAL_STAGE_TITLE, BEFORE_APPROVAL_TITLES, client, call, sign, checkSign, approveUrl, reworkUrl, taskUrl };
+// Теги карточки R&D — видны прямо на канбане и по ним удобно искать (решение 30.11.2026):
+// «Менеджер: Айчүрөк», «Клиент: Левел», «Техлист: Жанат» (кто составил техлист),
+// «Конструктор: Шернияз» (кто взял карточку на этапах 3D моделирование и дальше).
+const shortName = full => String(full || '').trim().split(/\s+/).pop() || '';
+const shortClient = c => String(c || '').replace(/[«»"]/g, '').replace(/^(ОсОО|ОАО|ЗАО|ИП)\s+/i, '')
+  .replace(/^(СК|Строительная (компания|фирма))\s+/i, '').trim();
+const roleTags = ({ manager, client, techlist }) => [
+  manager && `Менеджер: ${shortName(manager)}`,
+  client && `Клиент: ${shortClient(client)}`,
+  techlist && `Техлист: ${shortName(techlist)}`,
+].filter(Boolean);
+// Этапы, на которых карточку берёт конструктор: 3D моделирование, Чертёж, Норма расхода, Образец, Передали на производство
+const CONSTRUCTOR_STAGES = new Set(['2287', '2289', '2291', '2293', '2295']);
+
+module.exports = { shortName, shortClient, roleTags, CONSTRUCTOR_STAGES, PORTAL, SITE_URL, GROUP_ID, STAGES, APPROVAL_STAGE_TITLE, BEFORE_APPROVAL_TITLES, client, call, sign, checkSign, approveUrl, reworkUrl, taskUrl };

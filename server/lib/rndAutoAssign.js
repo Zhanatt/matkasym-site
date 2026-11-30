@@ -19,7 +19,7 @@
  * задачи за двое суток, а пока сервер не спит — ещё и каждую минуту.
  */
 const axios = require('axios');
-const { STAGES, APPROVAL_STAGE_TITLE, BEFORE_APPROVAL_TITLES, reworkUrl } = require('./rndBitrix');
+const { STAGES, APPROVAL_STAGE_TITLE, BEFORE_APPROVAL_TITLES, reworkUrl, CONSTRUCTOR_STAGES, shortName } = require('./rndBitrix');
 const { buildFromTasks } = require('./techlistMessage');
 
 const GROUP_ID = process.env.TECHLIST_GROUP_ID || '31';
@@ -155,7 +155,16 @@ async function checkTask(c, task) {
   if (reassign && reassign.id > move.id) return null; // после переноса ответственного уже меняли
   const mover = String(move.user?.id || '');
   if (!mover || mover === String(task.responsibleId)) return null;
-  await call(c, 'tasks.task.update', { taskId: task.id, fields: { RESPONSIBLE_ID: mover } });
+  const fields = { RESPONSIBLE_ID: mover };
+  if (CONSTRUCTOR_STAGES.has(String(task.stageId))) {
+    // Конструктор взял карточку — дописываем тег «Конструктор: Имя» (прежние теги не теряем:
+    // TAGS в Битриксе заменяется целиком). Несколько конструкторов на разных этапах — все остаются в тегах.
+    const { result } = await call(c, 'tasks.task.get', { taskId: task.id, select: ['ID', 'TAGS'] });
+    const tags = Object.values(result.task?.tags || {}).map(x => x.title || x);
+    const tag = `Конструктор: ${shortName(move.user?.name || '') || mover}`;
+    if (!tags.includes(tag)) fields.TAGS = [...tags, tag];
+  }
+  await call(c, 'tasks.task.update', { taskId: task.id, fields });
   status.lastChange = { at: new Date().toISOString(), task: task.id, to: mover };
   console.log(`[rnd-auto-assign] задача ${task.id} «${task.title}»: ${move.value?.to} → ответственный ${move.user.name} ${move.user.lastName || ''}`);
   return mover;
