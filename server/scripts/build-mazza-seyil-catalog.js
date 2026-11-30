@@ -411,6 +411,7 @@ h2 { font-family:Montserrat, Helvetica, sans-serif; font-weight:600; font-size:1
   const groups = SECTIONS.filter(s => s.n !== '06').map(s => [s, Object.keys(M).filter(k => sec[k] === s.n)]);
   const tbl = groups.map(([s, keys]) => `<tr class="g"><td colspan="5">${esc(s.title)}</td></tr>` + keys.map(k => { const m = M[k], d = m.dims;
     return `<tr><td class="b">${esc(m.v)}</td><td class="c">${d[0] || '—'}</td><td class="c">${d[1] || '—'}</td><td class="c">${d[2] || '—'}</td><td class="r">${priceText(m)}</td></tr>`; }).join('')).join('');
+  // 30.11.2026: на вступлении — рендер новой Seyil (старое фото у здания — прежний дизайн скамейки)
   pages.push(page(`
     <div class="intro">
       <h2>MAZZA SEYIL</h2>
@@ -418,7 +419,7 @@ h2 { font-family:Montserrat, Helvetica, sans-serif; font-weight:600; font-size:1
     </div>
     <div>${SECTIONS.map(s => `<div class="toc-row"><span class="n">${s.n}</span>
       <span class="t">${s.title}<span class="m">${s.note}</span></span><span class="p">${String(TOC_PAGES[s.n]).padStart(2, '0')}</span></div>`).join('')}</div>
-    <div class="intro-photo"><img src="${room('https://res.cloudinary.com/dnbg21ef8/image/upload/v1787561287/n2qeqhapwjntzupii9jb.png', 1800)}" alt=""></div>`));
+    <div class="intro-photo"><img src="${M.seyil.photo}" alt="" style="object-fit:contain"></div>`));
 
   // 3. Подбор по месту установки — каждая модель ровно в одной карточке
   const IDX = Object.fromEntries(Object.entries(M).map(([k, m]) => [k, { n: m.v, img: cut(m.photo, 240), price: priceText(m), page: k === 'kbike' ? PAGE_KOOPSUZ : k === 'nurjolMini' ? PAGE_NURJOL_MINI : B.light2.keys.includes(k) ? PAGE_LIGHT2 : TOC_PAGES[sec[k]] }]));
