@@ -158,14 +158,16 @@ function buildPrompt(change) {
     return refs.length ? `\n(Приложены файлы: ${refs.join('; ')} — открой их инструментом Read.)` : '';
   };
   const lines = [
-    'Ты вносишь правку во внешний вид сайта MATKASYM («Продакт матрица», React 18 + Vite, папка client/).',
+    'Ты вносишь правку в сайт MATKASYM («Продакт матрица»: React 18 + Vite в client/, сервер Express + MongoDB/Mongoose в server/).',
     'Задачу поставил дизайнер компании, правку потом проверит и примет владелец сайта.',
     '',
     'ПРАВИЛА:',
     '- Если есть папка docs/knowledge/ — там знания о проекте (начни с README.md): договорённости, устройство данных, прошлые ошибки. Сверяйся с ними.',
-    '- Меняй только файлы в client/src/ и client/public/. Сервер (server/), базу, цены, права доступа, роли, авторизацию и API не трогай.',
+    '- Меняй файлы в client/src/ и client/public/. Если для задачи нужно хранить данные или новый адрес на сервере — можно менять и сервер: server/models/ (модели базы, новые коллекции), server/routes/ (API), server/lib/ (общие модули) и подключение маршрутов в server/index.js. Новые файлы там создавать можно.',
+    '- СЕРВЕР — ОСТОРОЖНО. Предпросмотр правки работает на БОЕВОЙ базе ещё до утверждения. Поэтому в серверном коде нельзя: удалять записи (deleteOne/deleteMany/findByIdAndDelete…), drop, bulkWrite, process.env, fs/child_process, запуск программ, eval — строка с этим откатывает весь файл. Существующие поля и коллекции не переименовывай и не удаляй — только добавляй. Админские маршруты закрывай теми же middleware, что соседние (server/middleware/auth.js); публичные — только если задача этого требует (например, переход по ссылке). Нельзя трогать авторизацию и пользователей (routes/auth.js, models/User.js, middleware/), систему правок (siteChanges, siteOps, ClaudeToken, SiteChange), хранилища и почту/Telegram (lib/atlas, storage, cloudinary, mailer, telegram, tgWebApp) и server/scripts/. Фоновые задачи (setInterval, cron) не добавляй.',
+    '- Если менял сервер — в итоге отдельной строкой «Сервер: …» простыми словами: что теперь хранится в базе и какие появились адреса.',
     '- Исключение — вёрстка PDF-каталогов. Каталоги брендов: client/src/pages/admin/catalogPrint.js, kyzmatPrint.js, brandPdfGroups.js. Каталоги сетов SHAAR: server/scripts/build-<сет>-catalog.js (сеты: uzak-koldon, mazza-seyil, onoy-sakta, 0-tastandy, bilim-kelechek, bekem-fasad, kooz-koopsuzduk, bekem-tosmo), общая вёрстка — server/lib/catalogLayout.js и catalogFonts.js. В этих серверных файлах меняй только HTML/CSS и оформление: никаких новых запросов и записи в базу, process.env, запуска программ, удаления файлов — иначе правка в файле будет отменена. Новые файлы на сервере не создавай.',
-    '- Нельзя менять client/src/api/, client/src/context/, client/src/constants/roles.js, package.json, конфиги сборки — такие правки будут автоматически отменены.',
+    '- Нельзя менять client/src/api/ (сам клиент axios; вызовы нового API пиши прямо в страницах/компонентах через него), client/src/context/, client/src/constants/roles.js, package.json, конфиги сборки — такие правки будут автоматически отменены.',
     '- Не добавляй npm-пакеты. Не удаляй функциональность, о которой не просили.',
     '- Делай ровно то, что просят, в стиле существующего кода. Если просьба неясна — выбери самое разумное толкование и напиши об этом в итоге.',
     '- Модалки — порталом в document.body (см. CLAUDE.md).',
@@ -526,13 +528,23 @@ async function handleTelegramCallback(cb) {
 }
 
 // Напоминание владельцу о правке на утверждении — то же сообщение с кнопками
+// Серверные файлы правки, кроме вёрстки PDF-каталогов — владелец должен посмотреть код
+const serverFiles = files => (files || []).filter(f => /^server\//.test(f)
+  && !/^server\/(scripts\/build-[a-z0-9-]+-catalog\.js|lib\/catalog(Layout|Fonts)\.js)$/.test(f));
+
 async function notifyOwnersReady(change) {
   const head = `🎨 <b>Правка сайта №${change.number}</b> · ${esc(change.title)}`;
   const last = [...change.messages].reverse().find(m => m.kind === 'bot');
   const summary = last?.text ? `\n\n${tgText(last.text)}` : '';
   const preview = change.previewReadyAt ? '✅ Предпросмотр готов.' : 'Предпросмотр ещё собирается.';
-  await tellOwners(`${head}\nОт: ${esc(change.authorName)}${summary}${opsSummary(change.dataOps)}\n\n⏳ Ждёт вашего утверждения. ${preview}`,
-    [['👀 Предпросмотр', change.previewUrl], ['Открыть', adminLink(change._id)]], decideRow(change));
+  const server = serverFiles(change.files);
+  const serverNote = server.length
+    ? `\n\n⚠️ <b>Затронут сервер</b> (${server.length}): ${server.map(f => esc(f.replace(/^server\//, ''))).join(', ')}. Посмотрите код перед утверждением — «Код» ниже.`
+    : '';
+  const buttons = [['👀 Предпросмотр', change.previewUrl], ['Открыть', adminLink(change._id)]];
+  if (server.length && change.prUrl) buttons.push(['🧾 Код', `${change.prUrl}/files`]);
+  await tellOwners(`${head}\nОт: ${esc(change.authorName)}${summary}${opsSummary(change.dataOps)}${serverNote}\n\n⏳ Ждёт вашего утверждения. ${preview}`,
+    buttons, decideRow(change));
 }
 
-module.exports = { pushRelease, notifyOwnersReady, approveChange, rejectChange, handleTelegramCallback, approverName, status, checkPreview, checkDeployed, checkAllDeployed, SITE_CHANGE_ROLES, checkSecret, dispatch, buildPrompt, notify, previewUrl, saveToken, readToken, tokenInfo, setTokenAccount, fileToText, opsSummary, MODEL, modelLabel, tgText, removeToken, setTokenError };
+module.exports = { serverFiles, pushRelease, notifyOwnersReady, approveChange, rejectChange, handleTelegramCallback, approverName, status, checkPreview, checkDeployed, checkAllDeployed, SITE_CHANGE_ROLES, checkSecret, dispatch, buildPrompt, notify, previewUrl, saveToken, readToken, tokenInfo, setTokenAccount, fileToText, opsSummary, MODEL, modelLabel, tgText, removeToken, setTokenError };

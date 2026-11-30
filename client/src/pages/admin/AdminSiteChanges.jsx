@@ -399,6 +399,14 @@ function StatusCard({ d, isOwner, busy, act }) {
         : <div style={{ color: C.muted }}><span className="sc-dots">●●●</span> Предпросмотр собирается (3–7 минут)… <a href={d.previewUrl} target="_blank" rel="noreferrer" style={{ fontSize: 12, color: C.muted }}>попробовать открыть</a></div>)}
       {(d.pdfs || []).map((p, i) => <div key={i}>📄 {p.url ? <a href={p.url} target="_blank" rel="noreferrer" style={{ fontWeight: 700 }}>{p.title} — пробный PDF</a> : <>{p.title}: не собрался <span style={{ fontSize: 12, color: C.muted }}>({p.error})</span></>}</div>)}
       <OpsCard ops={d.dataOps} title="Изменения в каталоге — внесутся только после утверждения" />
+      {(() => {
+        // Серверный код (кроме вёрстки PDF-каталогов): предпросмотр уже на боевой базе — владельцу смотреть код
+        const srv = (d.files || []).filter(f => /^server\//.test(f) && !/^server\/(scripts\/build-[a-z0-9-]+-catalog\.js|lib\/catalog(Layout|Fonts)\.js)$/.test(f));
+        return !!srv.length && <div style={{ fontSize: 13, color: C.amber, marginTop: 6 }}>
+          ⚠️ Затронут сервер: {srv.map(f => f.replace(/^server\//, '')).join(', ')}.
+          {isOwner && d.prUrl ? <> Посмотрите <a href={`${d.prUrl}/files`} target="_blank" rel="noreferrer" style={{ color: C.amber, fontWeight: 700 }}>код</a> перед утверждением.</> : ' Владелец посмотрит код перед утверждением.'}
+        </div>;
+      })()}
       {!!d.reverted?.length && <div style={{ fontSize: 12, color: C.amber, marginTop: 6 }}>Отменены изменения в файлах, которые трогать нельзя: {d.reverted.join(', ')}</div>}
       <div style={{ fontSize: 13, color: C.muted, marginTop: 6 }}>Что-то не так — напишите ниже, Claude доработает эту же правку.</div>
       <div style={{ display: 'flex', gap: 8, marginTop: 10, flexWrap: 'wrap' }}>

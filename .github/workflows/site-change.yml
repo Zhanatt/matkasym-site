@@ -104,6 +104,11 @@ jobs:
         working-directory: client
         run: npm ci --include=dev
 
+      # Для проверки серверного кода (если Claude его тронет): модули должны загружаться
+      - name: Зависимости сервера
+        working-directory: server
+        run: npm ci --omit=dev
+
       - name: Установить Claude Code
         run: npm i -g @anthropic-ai/claude-code
 
@@ -131,7 +136,7 @@ jobs:
         working-directory: client
         run: |
           (cd .. && node .github/site-change/bot.mjs stage "🛠 Claude закончил правку. Проверяю, что сайт собирается без ошибок")
-          if npm run build > /tmp/build.log 2>&1; then echo "ok=true" >> "$GITHUB_OUTPUT"
+          if npm run build > /tmp/build.log 2>&1 && (cd .. && node .github/site-change/bot.mjs servercheck >> /tmp/build.log 2>&1); then echo "ok=true" >> "$GITHUB_OUTPUT"
           else tail -60 /tmp/build.log; echo "ok=false" >> "$GITHUB_OUTPUT"; fi
 
       - name: Claude чинит сборку
@@ -139,7 +144,7 @@ jobs:
         run: |
           node .github/site-change/bot.mjs stage "🔧 Сборка не прошла — Claude исправляет ошибку"
           {
-            echo "После твоих правок упала сборка сайта (npm run build в папке client/). Исправь ошибку, не меняя смысл правки и соблюдая те же правила. Конец вывода сборки:"
+            echo "После твоих правок упала сборка сайта (npm run build в папке client/) или проверка серверного кода (node --check / загрузка модуля). Исправь ошибку, не меняя смысл правки и соблюдая те же правила. Конец вывода сборки:"
             tail -80 /tmp/build.log
             echo; echo "Исходная задача:"; cat /tmp/task.md
           } > /tmp/fix.md
@@ -156,7 +161,7 @@ jobs:
         if: steps.build1.outputs.ok == 'false'
         working-directory: client
         run: |
-          if npm run build > /tmp/build.log 2>&1; then echo "ok=true" >> "$GITHUB_OUTPUT"
+          if npm run build > /tmp/build.log 2>&1 && (cd .. && node .github/site-change/bot.mjs servercheck >> /tmp/build.log 2>&1); then echo "ok=true" >> "$GITHUB_OUTPUT"
           else tail -60 /tmp/build.log; echo "ok=false" >> "$GITHUB_OUTPUT"; fi
 
       - id: claude

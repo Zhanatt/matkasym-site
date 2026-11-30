@@ -42,6 +42,16 @@ const CATALOG = /^server\/(scripts\/build-[a-z0-9-]+-catalog\.js|lib\/catalog(La
 // откатывает весь файл
 const DANGER = /\b(delete(One|Many)|update(One|Many)|insert(One|Many)?|findOneAnd\w+|findByIdAnd\w+|replaceOne|bulkWrite|drop\w*|\.save\(|\.create\(|destroy|child_process|exec(File)?(Sync)?\(|spawn|process\.env|unlink|rmSync|rmdir)\b/;
 
+// Серверный код (с 30.11.2026): модели базы, API, общие модули и подключение маршрутов в index.js.
+// Новые файлы можно. Правка идёт через PR, владелец смотрит код до «Принять».
+const SERVER = /^server\/(index\.js|(routes|models|lib)\/[A-Za-z0-9_-]+\.js)$/;
+// Безопасность и сама система правок — никогда
+const SERVER_FORBIDDEN = /^server\/(routes\/(auth|siteChanges)\.js|lib\/(siteChanges|siteOps|atlas|storage|cloudinary|mailer|telegram|tgWebApp)\.js|models\/(User|ClaudeToken|LoginLog|Audit|SiteChange)\.js)$/;
+// Предпросмотр PR работает на БОЕВОЙ базе ещё до утверждения — массовое удаление, сброс
+// коллекций, запуск программ, секреты и файлы на диске откатывают весь файл
+const SERVER_DANGER = /\b(delete(One|Many)|find(One|ById)AndDelete|findOneAndRemove|deleteModel|drop\w*|bulkWrite|child_process|exec(File)?(Sync)?|spawn\w*|process\.env|unlink\w*|rmSync|rmdir\w*|writeFile\w*|eval|Function)\b|require\(\s*['"`](node:)?(fs|fs\/promises|child_process|vm|worker_threads|os|cluster)['"`]\s*\)|import\(/;
+const isServer = f => SERVER.test(f) && !SERVER_FORBIDDEN.test(f);
+
 const cmd = process.argv[2];
 
 if (cmd === 'task') {
@@ -110,7 +120,11 @@ if (cmd === 'task') {
   const existed = f => { try { sh(`git cat-file -e ${base}:"${f}"`); return true; } catch { return false; } };
   const risky = f => sh(`git diff --cached -U0 ${base} -- "${f}"`).split('\n')
     .filter(l => l.startsWith('+') && !l.startsWith('+++')).some(l => DANGER.test(l));
-  const bad = files.filter(f => CATALOG.test(f) ? !existed(f) || risky(f) : !ALLOWED.test(f) || FORBIDDEN.test(f));
+  const riskyServer = f => sh(`git diff --cached -U0 ${base} -- "${f}"`).split('\n')
+    .filter(l => l.startsWith('+') && !l.startsWith('+++')).some(l => SERVER_DANGER.test(l));
+  const bad = files.filter(f => CATALOG.test(f) ? !existed(f) || risky(f)
+    : isServer(f) ? riskyServer(f)
+    : !ALLOWED.test(f) || FORBIDDEN.test(f));
   for (const f of bad) {
     // Вернуть файл к состоянию main; новый — удалить
     try { sh(`git cat-file -e ${base}:"${f}"`); sh(`git checkout ${base} -- "${f}"`); }
@@ -122,6 +136,25 @@ if (cmd === 'task') {
   out('changed', String(left.length));
   out('files', JSON.stringify(left));
   console.log('изменено:', left, '\nотменено:', bad);
+} else if (cmd === 'servercheck') {
+  // Изменённый серверный код: синтаксис каждого файла + сервер загружает все модули маршрутов и моделей
+  const base = sh('git merge-base HEAD origin/main');
+  const files = sh(`git diff --name-only ${base}`).split('\n').filter(f => f && SERVER.test(f) && fs.existsSync(f));
+  out('server', files.length ? 'true' : 'false');
+  const errs = [];
+  for (const f of files) {
+    try { execSync(`node --check "${f}"`, { stdio: 'pipe' }); }
+    catch (e) { errs.push(`${f}:\n${String(e.stderr || e.message).slice(0, 1500)}`); }
+  }
+  if (!errs.length && files.length) {
+    // require без запуска: models/routes/lib грузятся, index.js не трогаем (он слушает порт и подключает базу)
+    for (const f of files.filter(f => !/index\.js$/.test(f))) {
+      try { execSync(`node -e "require('./${f}'); process.exit(0)"`, { stdio: 'pipe', timeout: 30_000 }); }
+      catch (e) { errs.push(`${f}:\n${String(e.stderr || e.message).slice(0, 1500)}`); }
+    }
+  }
+  if (errs.length) { console.log(errs.join('\n\n')); process.exit(1); }
+  console.log('серверные файлы:', files.length ? files : 'не менялись');
 } else if (cmd === 'understand') {
   // Итог шага понимания: ПОНЯЛ → дальше правка; ВОПРОС/ОТВЕТ → в чат, ждём дизайнера
   let j = {};
