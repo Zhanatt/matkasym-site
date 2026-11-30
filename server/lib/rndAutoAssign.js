@@ -139,7 +139,22 @@ async function checkRework(c, task, list) {
   return 'restored';
 }
 
+// Задачи разработчиков без техлиста (сами создали себе карточку: постановщик = ответственный, нет тегов
+// «Техлист: …» / «ТЛ-…») — постановщиком по умолчанию ставим руководителя, Каныметова Адилета
+// (решение пользователя 30.11.2026). Если постановщик уже другой человек — не трогаем.
+const DEV_DEFAULT_CREATOR = process.env.RND_DEFAULT_CREATOR || '88337';
+async function checkDevTask(c, task) {
+  const tags = Object.values(task.tags || {}).map(x => x.title || x);
+  if (tags.some(x => /^Техлист: |^ТЛ-/.test(x))) return null;
+  const creator = String(task.createdBy || ''), resp = String(task.responsibleId || '');
+  if (!creator || creator !== resp || creator === DEV_DEFAULT_CREATOR) return null;
+  await call(c, 'tasks.task.update', { taskId: task.id, fields: { CREATED_BY: DEV_DEFAULT_CREATOR } });
+  console.log(`[rnd-auto-assign] задача ${task.id} «${task.title}»: без техлиста — постановщик Каныметов Адилет`);
+  return 'creator';
+}
+
 async function checkTask(c, task) {
+  try { await checkDevTask(c, task); } catch (e) { console.error('[rnd-auto-assign] постановщик', task.id, e.message); }
   const stage = String(task.stageId);
   const isApproval = stage === STAGES.approval;
   const isEarly = stage === STAGES.request || stage === STAGES.processing;
@@ -179,7 +194,7 @@ async function sweepOnce() {
   for (;;) {
     const data = await call(c, 'tasks.task.list', {
       filter: { GROUP_ID, '>=CHANGED_DATE': since.toISOString() },
-      select: ['ID', 'TITLE', 'STAGE_ID', 'RESPONSIBLE_ID'],
+      select: ['ID', 'TITLE', 'STAGE_ID', 'RESPONSIBLE_ID', 'CREATED_BY', 'TAGS'],
       start,
     });
     for (const t of data.result.tasks || []) {
