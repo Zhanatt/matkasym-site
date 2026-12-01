@@ -53,9 +53,32 @@ const orderTag = t => Object.values(t.tags || {}).map(x => x.title).find(x => /^
 const PRE_APPROVAL = new Set([STAGES.request, STAGES.processing, STAGES.approval]);
 
 async function loadFull(c, id) {
-  const { result } = await call(c, 'tasks.task.get', { taskId: id, select: ['ID', 'TITLE', 'DESCRIPTION', 'TAGS', 'STAGE_ID', 'GROUP_ID', 'UF_TL_CATEGORY', 'UF_TL_CLIENT', 'UF_TL_MANAGER', 'UF_TL_PRODUCT', 'UF_TL_PARAMS', 'UF_TL_QTY', 'UF_TL_PRICE'] });
+  const { result } = await call(c, 'tasks.task.get', { taskId: id, select: ['ID', 'TITLE', 'DESCRIPTION', 'TAGS', 'STAGE_ID', 'GROUP_ID', 'CREATED_BY', 'RESPONSIBLE_ID', 'UF_TL_CATEGORY', 'UF_TL_CLIENT', 'UF_TL_MANAGER', 'UF_TL_PRODUCT', 'UF_TL_PARAMS', 'UF_TL_QTY', 'UF_TL_PRICE'] });
   const files = (await call(c, 'task.item.getfiles', { TASKID: id })).result || [];
   return { ...result.task, files };
+}
+
+// Техлист завершён (перенесли в «Завершённые техлисты») — PDF сразу уходит менеджеру
+// (решение пользователя 01.12.2026). У вебхука есть только права на задачи, личные сообщения
+// он писать не может — поэтому пишем в чат задачи с упоминанием менеджера и PDF во вложении:
+// упоминание приходит менеджеру уведомлением. Менеджер = постановщик задачи (так ставим карточки
+// R&D), если постановщик и ответственный совпадают — ищем по полю «Менеджер» в справочнике ниже.
+const MANAGER_IDS = { 'Айчүрөк': '4431', 'Абдил': '88257', 'Саламат': '6539', 'Муктарали': '16799', 'Айзат': '80535' };
+async function sendToManager(c, t) {
+  const files = (t.files || []).filter(f => /\.pdf$/i.test(f.NAME || '') && /техлист|techlist/i.test(f.NAME || ''));
+  const manager = String(t.ufTlManager || '').trim();
+  let id = String(t.createdBy || '');
+  if (!id || id === String(t.responsibleId || '')) {
+    const key = Object.keys(MANAGER_IDS).find(k => manager.includes(k));
+    id = key ? MANAGER_IDS[key] : '';
+  }
+  const who = id ? `[USER=${id}]${manager || 'Менеджер'}[/USER]` : (manager || 'Менеджер');
+  const text = `${who}, техлист готов — «${t.title}».\n`
+    + (files.length ? 'PDF техлиста — во вложении.' : '⚠️ PDF техлиста к задаче не приложен.');
+  const fields = { POST_MESSAGE: text };
+  if (files.length) fields.UF_FORUM_MESSAGE_DOC = files.map(f => `n${f.FILE_ID}`);
+  await call(c, 'task.commentitem.add', { TASKID: t.id, fields });
+  console.log(`[rnd-auto-assign] задача ${t.id}: техлист отправлен менеджеру ${manager || id || '—'} (${files.length} PDF)`);
 }
 
 async function checkApproval(c, task, list) {
@@ -83,6 +106,7 @@ async function checkApproval(c, task, list) {
   }
 
   const { problems, message } = buildFromTasks(order, moved);
+  try { await sendToManager(c, moved); } catch (e) { console.error('[rnd-auto-assign] отправка менеджеру', task.id, e.message); }
   // Возврат незаполненных карточек временно выключен (просьба пользователя 30.11.2026):
   // задача остаётся в «Завершённых», сообщение на утверждение не отправляется.
   // Включить обратно — env TECHLIST_BOUNCE=1.
