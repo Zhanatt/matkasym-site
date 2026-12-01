@@ -19,7 +19,7 @@
  * задачи за двое суток, а пока сервер не спит — ещё и каждую минуту.
  */
 const axios = require('axios');
-const { STAGES, APPROVAL_STAGE_TITLE, BEFORE_APPROVAL_TITLES, reworkUrl, CONSTRUCTOR_STAGES, shortName } = require('./rndBitrix');
+const { STAGES, APPROVAL_STAGE_TITLE, BEFORE_APPROVAL_TITLES, reworkUrl, taskUrl, CONSTRUCTOR_STAGES, shortName } = require('./rndBitrix');
 const { buildFromTasks } = require('./techlistMessage');
 
 const GROUP_ID = process.env.TECHLIST_GROUP_ID || '31';
@@ -59,11 +59,33 @@ async function loadFull(c, id) {
 }
 
 // Техлист завершён (перенесли в «Завершённые техлисты») — PDF сразу уходит менеджеру
-// (решение пользователя 01.12.2026). У вебхука есть только права на задачи, личные сообщения
-// он писать не может — поэтому пишем в чат задачи с упоминанием менеджера и PDF во вложении:
-// упоминание приходит менеджеру уведомлением. Менеджер = постановщик задачи (так ставим карточки
-// R&D), если постановщик и ответственный совпадают — ищем по полю «Менеджер» в справочнике ниже.
+// В ЛИЧНЫЕ СООБЩЕНИЯ (решение пользователя 01.12.2026). Сообщение идёт от владельца вебхука.
+// ЛС: im.dialog.get → папка чата im.disk.folder.get → PDF задачи скачиваем (disk.file.get) и
+// загружаем в папку чата (disk.folder.uploadfile) → im.disk.file.commit с текстом.
+// Нужны права вебхука «im» и «disk». Пока их нет (или что-то не вышло) — запасной вариант:
+// комментарий в чате задачи с упоминанием менеджера и PDF во вложении.
+// Менеджер = постановщик задачи (так ставим карточки R&D); если постановщик = ответственный —
+// ищем по полю «Менеджер» в справочнике ниже.
 const MANAGER_IDS = { 'Айчүрөк': '4431', 'Абдил': '88257', 'Саламат': '6539', 'Муктарали': '16799', 'Айзат': '80535' };
+
+async function sendPdfDirect(c, userId, files, text) {
+  const dlg = (await call(c, 'im.dialog.get', { DIALOG_ID: userId })).result;
+  const chatId = dlg?.id || dlg?.chat_id;
+  if (!chatId) throw new Error('im.dialog.get: нет id чата');
+  const folder = (await call(c, 'im.disk.folder.get', { CHAT_ID: chatId })).result;
+  const ids = [];
+  for (const f of files) {
+    const info = (await call(c, 'disk.file.get', { id: f.FILE_ID })).result;
+    const { data } = await axios.get(info.DOWNLOAD_URL, { responseType: 'arraybuffer', timeout: 120000 });
+    const up = (await call(c, 'disk.folder.uploadfile', {
+      id: folder.ID, data: { NAME: f.NAME }, fileContent: [f.NAME, Buffer.from(data).toString('base64')], generateUniqueName: true,
+    })).result;
+    ids.push(up.ID);
+  }
+  if (ids.length) await call(c, 'im.disk.file.commit', { CHAT_ID: chatId, FILE_ID: ids, MESSAGE: text });
+  else await call(c, 'im.message.add', { DIALOG_ID: userId, MESSAGE: text });
+}
+
 async function sendToManager(c, t) {
   const files = (t.files || []).filter(f => /\.pdf$/i.test(f.NAME || '') && /техлист|techlist/i.test(f.NAME || ''));
   const manager = String(t.ufTlManager || '').trim();
@@ -72,13 +94,25 @@ async function sendToManager(c, t) {
     const key = Object.keys(MANAGER_IDS).find(k => manager.includes(k));
     id = key ? MANAGER_IDS[key] : '';
   }
+  const first = (manager.split(/\s+/).pop() || '').trim();
+  const dmText = `${first ? first + ', т' : 'Т'}ехлист готов — «${t.title}».\nКарточка: ${taskUrl(t.id)}`
+    + (files.length ? '' : '\n⚠️ PDF техлиста к задаче не приложен.');
+  if (id) {
+    try {
+      await sendPdfDirect(c, id, files, dmText);
+      console.log(`[rnd-auto-assign] задача ${t.id}: техлист отправлен менеджеру в ЛС (${manager || id}, ${files.length} PDF)`);
+      return 'dm';
+    } catch (e) {
+      console.error(`[rnd-auto-assign] задача ${t.id}: ЛС менеджеру не ушло (${e.message}) — пишу в чат задачи`);
+    }
+  }
   const who = id ? `[USER=${id}]${manager || 'Менеджер'}[/USER]` : (manager || 'Менеджер');
-  const text = `${who}, техлист готов — «${t.title}».\n`
-    + (files.length ? 'PDF техлиста — во вложении.' : '⚠️ PDF техлиста к задаче не приложен.');
-  const fields = { POST_MESSAGE: text };
+  const fields = { POST_MESSAGE: `${who}, техлист готов — «${t.title}».\n`
+    + (files.length ? 'PDF техлиста — во вложении.' : '⚠️ PDF техлиста к задаче не приложен.') };
   if (files.length) fields.UF_FORUM_MESSAGE_DOC = files.map(f => `n${f.FILE_ID}`);
   await call(c, 'task.commentitem.add', { TASKID: t.id, fields });
-  console.log(`[rnd-auto-assign] задача ${t.id}: техлист отправлен менеджеру ${manager || id || '—'} (${files.length} PDF)`);
+  console.log(`[rnd-auto-assign] задача ${t.id}: техлист отправлен менеджеру в чат задачи ${manager || id || '—'} (${files.length} PDF)`);
+  return 'comment';
 }
 
 async function checkApproval(c, task, list) {
@@ -253,4 +287,4 @@ function start() {
   setInterval(sweep, 60 * 1000).unref();
 }
 
-module.exports = { sweep, start, checkTask, status };
+module.exports = { sweep, start, checkTask, status, sendToManager, loadFull, client };
