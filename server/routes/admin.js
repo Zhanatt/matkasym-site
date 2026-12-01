@@ -812,6 +812,25 @@ async function dropUnusedImages(removed, productId) {
   }
 }
 
+// Фото товара — в наше хранилище R2 (media.matkasym.com), а не в Cloudinary.
+// Сервер только подписывает ссылку, файл браузер кладёт сам (PUT): на Render 512 МБ памяти.
+// В базу ничего не пишем — ссылка попадёт в product.images, когда форму сохранят.
+const PRODUCT_IMAGE_TYPES = { 'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp', 'image/gif': 'gif', 'image/avif': 'avif' };
+router.post('/product-images/upload-url', editor, async (req, res) => {
+  try {
+    const storage = require('../lib/storage');
+    if (!storage.isConfigured()) return res.status(503).json({ error: 'Хранилище фото не настроено' });
+    const type = String(req.body?.type || '').toLowerCase();
+    const ext = PRODUCT_IMAGE_TYPES[type];
+    if (!ext) return res.status(400).json({ error: 'Можно загружать только фото (JPG, PNG, WEBP, GIF, AVIF)' });
+    if (Number(req.body?.size) > 30 * 1024 * 1024) return res.status(400).json({ error: 'Фото больше 30 МБ' });
+    const key = `products/${Date.now()}-${Math.random().toString(36).slice(2, 8)}.${ext}`;
+    res.json(await storage.signPut(key, type, 900));
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
 // Производитель — значок на фото в каталоге сета (IKEA / MATKASYM / Китай).
 // Меняют только владелец и дизайнеры; ставится сразу всем вариантам карточки.
 const canSetMaker = u => ['owner', 'designer'].includes(u?.role);

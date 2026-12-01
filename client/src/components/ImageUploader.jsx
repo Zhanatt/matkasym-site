@@ -1,62 +1,52 @@
+import { useEffect, useRef, useState } from 'react';
+import axios from 'axios';
+import api from '../api';
 import './ImageUploader.css';
 import { cloudinaryOpt } from '../utils/drive';
 
-const CLOUD_NAME    = 'dnbg21ef8';
-const UPLOAD_PRESET = 'Matkasym';
+const ACCEPT = 'image/jpeg,image/png,image/webp,image/gif,image/avif';
+const MAX_FILES = 10;
+
+// Превью: сначала уменьшенная копия Cloudinary, а если она не открылась
+// (Cloudinary перестал отдавать трансформации) — исходный файл по той же ссылке.
+function Thumb({ url }) {
+  const [src, setSrc] = useState(() => cloudinaryOpt(url, 200));
+  useEffect(() => { setSrc(cloudinaryOpt(url, 200)); }, [url]);
+  return <img src={src} alt="" onError={() => { if (src !== url) setSrc(url); }} />;
+}
 
 export default function ImageUploader({ images = [], onChange }) {
-  const openWidget = () => {
-    const batch = []; // собираем все загруженные URL в одну сессию
-    window.cloudinary.openUploadWidget(
-      {
-        cloudName:    CLOUD_NAME,
-        uploadPreset: UPLOAD_PRESET,
-        sources:      ['local', 'url', 'camera'],
-        multiple:     true,
-        maxFiles:     10,
-        language:     'ru',
-        text: {
-          ru: {
-            or:            'или',
-            back:          'Назад',
-            advanced:      'Дополнительно',
-            close:         'Закрыть',
-            no_results:    'Нет результатов',
-            upload_error:  'Ошибка загрузки',
-            dropzone:      { title: 'Перетащите фото сюда' },
-            local:         { browse:  'Выбрать файл', dd_title_single: 'Перетащите файл', dd_title_multi: 'Перетащите файлы' },
-          },
-        },
-        styles: {
-          palette: {
-            window:      '#FFFFFF',
-            windowBorder:'#E8E8E8',
-            tabIcon:     '#E10523',
-            menuIcons:   '#7D96A0',
-            textDark:    '#000000',
-            textLight:   '#FFFFFF',
-            link:        '#E10523',
-            action:      '#E10523',
-            inactiveTabIcon: '#999999',
-            error:       '#F44235',
-            inProgress:  '#7D96A0',
-            complete:    '#2D7A3A',
-            sourceBg:    '#FAFAFA',
-          },
-          fonts: { default: null, "'Inter', sans-serif": { url: 'https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700&display=swap', active: true } },
-        },
-      },
-      (error, result) => {
-        if (error) return;
-        if (result.event === 'success') {
-          batch.push(result.info.secure_url);
-        }
-        // queues-end — все файлы обработаны, добавляем разом
-        if (result.event === 'queues-end' && batch.length > 0) {
-          onChange([...images, ...batch]);
-        }
-      }
-    );
+  const inputRef = useRef(null);
+  const [uploading, setUploading] = useState(0);
+  const [error, setError] = useState('');
+
+  // Загрузка идёт асинхронно — берём актуальный список фото, а не тот, что был на момент клика
+  const latest = useRef(images);
+  latest.current = images;
+
+  // Фото кладём в наше хранилище (media.matkasym.com): сервер выдаёт подписанную
+  // ссылку, браузер отправляет файл прямо туда. В товар ссылка попадёт при «Сохранить».
+  const uploadOne = async (file) => {
+    const { data } = await api.post('/admin/product-images/upload-url', { type: file.type, size: file.size });
+    await axios.put(data.uploadUrl, file, { headers: { 'Content-Type': file.type } });
+    return data.url;
+  };
+
+  const onFiles = async (e) => {
+    const files = [...(e.target.files || [])].slice(0, MAX_FILES);
+    e.target.value = '';
+    if (!files.length) return;
+    setError('');
+    setUploading(files.length);
+    const done = [];
+    const failed = [];
+    for (const f of files) {
+      try { done.push(await uploadOne(f)); }
+      catch (err) { failed.push(`${f.name}: ${err.response?.data?.error || err.message}`); }
+      setUploading(n => n - 1);
+    }
+    if (done.length) onChange([...latest.current, ...done]);
+    if (failed.length) setError(`Не загрузилось: ${failed.join('; ')}`);
   };
 
   // Крестик убирает фото ТОЛЬКО из формы. Ассет в Cloudinary сносит сервер и только
@@ -79,7 +69,7 @@ export default function ImageUploader({ images = [], onChange }) {
       <div className="img-uploader__grid">
         {images.map((url, i) => (
           <div key={url} className="img-uploader__item">
-            <img src={cloudinaryOpt(url, 200)} alt="" />
+            <Thumb url={url} />
             {i === 0 && <span className="img-uploader__main-badge">Главное</span>}
             <div className="img-uploader__actions">
               {i > 0 && (
@@ -90,12 +80,20 @@ export default function ImageUploader({ images = [], onChange }) {
           </div>
         ))}
 
-        <button type="button" className="img-uploader__add" onClick={openWidget}>
+        {Array.from({ length: uploading }, (_, i) => (
+          <div key={`up-${i}`} className="img-uploader__item">
+            <div className="img-uploader__spinner" />
+          </div>
+        ))}
+
+        <button type="button" className="img-uploader__add" onClick={() => inputRef.current?.click()} disabled={uploading > 0}>
           <span>+</span>
-          <span>Добавить фото</span>
+          <span>{uploading > 0 ? 'Загрузка…' : 'Добавить фото'}</span>
         </button>
+        <input ref={inputRef} type="file" accept={ACCEPT} multiple hidden onChange={onFiles} />
       </div>
 
+      {error && <p className="img-uploader__error">{error}</p>}
       {images.length > 0 && (
         <p className="img-uploader__hint">Первое фото — главное. Нажми ★ чтобы поменять порядок.</p>
       )}
