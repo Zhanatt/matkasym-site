@@ -1433,8 +1433,10 @@ const MAKER_TABS = [
 // Значок проставлен у немногих, поэтому без него производителя угадываем:
 // привозной товар (IKEA, Китай и т.д.) — КРОСС ТОВАРЫ, свой — MATKASYM.
 // Тестовые продажи (test_sale) — отдельно, во вкладке TEST, кто бы их ни делал.
+// Явный значок MATKASYM важнее поставщика: товар делаем сами, хоть деталь и с IKEA.
 function makerOf(p) {
   if (p.productStatus === 'test_sale') return 'test';
+  if (p.maker === 'matkasym') return 'matkasym';
   const company = (p.supplier?.company || '').trim();
   if (company || p.isSupplied) return 'cross';
   if (p.maker && p.maker !== 'matkasym') return 'cross';
@@ -1495,12 +1497,28 @@ function SetCatalogPanel({ brandKey, setSlug, onClose, accentOverride, titleOver
   const defaultMode = RETAIL_BRANDS.has(brandKey) ? 'retail' : 'retail';
   const [priceMode, setPriceMode]         = useState(defaultMode);
   const [products,  setProducts]          = useState([]);
-  // Производитель ставится всем вариантам карточки сразу — значок у них общий
+  // Производитель ставится всем вариантам карточки сразу — значок у них общий.
+  // Выбранное запоминаем: снимок из памяти вкладки и дозагрузка сета, ушедшая
+  // до клика, принесли бы старый значок, и карточка вернулась бы во вкладку
+  // «КРОСС ТОВАРЫ», хотя в базе уже MATKASYM.
+  const makerOverrides = useRef({});
+  const withMakers = list => list.map(p => {
+    const m = makerOverrides.current[String(p._id)];
+    return m === undefined || p.maker === m ? p : { ...p, maker: m };
+  });
   const setMaker = async (variants, maker) => {
     const ids = new Set(variants.map(v => String(v._id)));
     try {
       await adminSetProductMaker([...ids], maker);
+      ids.forEach(id => { makerOverrides.current[id] = maker; });
       setProducts(prev => prev.map(p => (ids.has(String(p._id)) ? { ...p, maker } : p)));
+      try {
+        Object.keys(sessionStorage).filter(k => k.startsWith('setCache:')).forEach(k => {
+          const list = JSON.parse(sessionStorage.getItem(k) || '[]');
+          if (!list.some(p => ids.has(String(p._id)))) return;
+          sessionStorage.setItem(k, JSON.stringify(withMakers(list)));
+        });
+      } catch { /* снимок не обновился — свежая загрузка всё равно поправит */ }
     } catch (err) {
       alert(err.response?.data?.error || 'Не удалось сохранить производителя');
     }
@@ -1569,7 +1587,7 @@ function SetCatalogPanel({ brandKey, setSlug, onClose, accentOverride, titleOver
     let shownFromCache = false;
     try {
       const cached = sessionStorage.getItem(cacheKey);
-      if (cached) { setProducts(JSON.parse(cached)); shownFromCache = true; }
+      if (cached) { setProducts(withMakers(JSON.parse(cached))); shownFromCache = true; }
     } catch { /* снимок битый — грузим как обычно */ }
     setLoading(!shownFromCache);
 
@@ -1577,7 +1595,7 @@ function SetCatalogPanel({ brandKey, setSlug, onClose, accentOverride, titleOver
       try {
         const first = await adminGetProducts({ ...base, brief: 1, setView: 1, page: 1, limit: FIRST_CHUNK, country });
         if (cancelled) return;
-        const shown = first.data.products || [];
+        const shown = withMakers(first.data.products || []);
         setProducts(shown);
         setLoading(false);
 
@@ -1585,8 +1603,9 @@ function SetCatalogPanel({ brandKey, setSlug, onClose, accentOverride, titleOver
           setLoadingMore(true);
           const full = await adminGetProducts({ ...base, brief: 1, setView: 1, page: 1, limit: FULL_LIMIT, country });
           if (cancelled) return;
-          setProducts(full.data.products || []);
-          remember(full.data.products || []);
+          const all = withMakers(full.data.products || []);
+          setProducts(all);
+          remember(all);
           setLoadingMore(false);
         } else {
           remember(shown);
@@ -1637,24 +1656,38 @@ function SetCatalogPanel({ brandKey, setSlug, onClose, accentOverride, titleOver
     });
   }, [products, words]);
 
+  // Ключ карточки: варианты с одним ключом склеиваются в одну карточку (см. models)
+  const cardKeyOf = (p) => {
+    const tubeSize = isTubeItem(p) ? tubeSizeOf(p) : '';
+    return !mergesVariants || !mergeable(p) ? p.name
+      : tubeSize && tubeSize !== 'Размер не указан' ? `${p.category}|tube|${tubeSize}`
+      : `${p.category || ''}|${variantKey(p.name)}`;
+  };
+
+  // Производитель — общий для всей карточки, чтобы она не разъезжалась по
+  // вкладкам: хоть у одного варианта значок MATKASYM — карточка в MATKASYM
+  // (значок важнее поставщика), иначе решает первый вариант.
+  const makerByCard = useMemo(() => {
+    const byKey = {};
+    searchedProducts.forEach(p => {
+      const key = cardKeyOf(p);
+      const m = makerOf(p);
+      if (!byKey[key] || (m === 'matkasym' && p.maker === 'matkasym' && byKey[key] !== 'test')) byKey[key] = m;
+    });
+    return byKey;
+  }, [searchedProducts, mergesVariants]);
+
   // Сколько карточек (моделей) у каждого производителя — для цифр на вкладках
   const makerCounts = useMemo(() => {
-    const byName = {};
-    searchedProducts.forEach(p => { if (!byName[p.name]) byName[p.name] = makerOf(p); });
     const counts = {};
-    Object.values(byName).forEach(m => { counts[m] = (counts[m] || 0) + 1; });
+    Object.values(makerByCard).forEach(m => { counts[m] = (counts[m] || 0) + 1; });
     return counts;
-  }, [searchedProducts]);
+  }, [makerByCard]);
 
   const shownProducts = useMemo(() => {
     if (!showMakerTabs) return searchedProducts;
-    // Производитель общий у всех вариантов карточки — решаем по первому
-    // варианту, как и счётчик, чтобы карточка не разъезжалась по вкладкам
-    const byName = {};
-    searchedProducts.forEach(p => { if (!byName[p.name]) byName[p.name] = makerOf(p); });
-    const names = new Set(Object.keys(byName).filter(n => byName[n] === makerTab));
-    return searchedProducts.filter(p => names.has(p.name));
-  }, [searchedProducts, showMakerTabs, makerTab]);
+    return searchedProducts.filter(p => makerByCard[cardKeyOf(p)] === makerTab);
+  }, [searchedProducts, showMakerTabs, makerTab, makerByCard]);
 
   // Переключили вкладку — к началу списка, иначе остаёмся посреди пустоты
   useEffect(() => { scrollRef.current?.scrollTo({ top: 0 }); }, [makerTab]);
@@ -1665,10 +1698,7 @@ function SetCatalogPanel({ brandKey, setSlug, onClose, accentOverride, titleOver
   const models = useMemo(() => {
     const grouped = {};
     shownProducts.forEach(p => {
-      const tubeSize = isTubeItem(p) ? tubeSizeOf(p) : '';
-      const key = !mergesVariants || !mergeable(p) ? p.name
-        : tubeSize && tubeSize !== 'Размер не указан' ? `${p.category}|tube|${tubeSize}`
-        : `${p.category || ''}|${variantKey(p.name)}`;
+      const key = cardKeyOf(p);
       if (!grouped[key]) grouped[key] = [];
       grouped[key].push(p);
     });
