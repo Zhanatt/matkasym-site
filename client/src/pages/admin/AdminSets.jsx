@@ -1497,12 +1497,28 @@ function SetCatalogPanel({ brandKey, setSlug, onClose, accentOverride, titleOver
   const defaultMode = RETAIL_BRANDS.has(brandKey) ? 'retail' : 'retail';
   const [priceMode, setPriceMode]         = useState(defaultMode);
   const [products,  setProducts]          = useState([]);
-  // Производитель ставится всем вариантам карточки сразу — значок у них общий
+  // Производитель ставится всем вариантам карточки сразу — значок у них общий.
+  // Выбранное запоминаем: снимок из памяти вкладки и дозагрузка сета, ушедшая
+  // до клика, принесли бы старый значок, и карточка вернулась бы во вкладку
+  // «КРОСС ТОВАРЫ», хотя в базе уже MATKASYM.
+  const makerOverrides = useRef({});
+  const withMakers = list => list.map(p => {
+    const m = makerOverrides.current[String(p._id)];
+    return m === undefined || p.maker === m ? p : { ...p, maker: m };
+  });
   const setMaker = async (variants, maker) => {
     const ids = new Set(variants.map(v => String(v._id)));
     try {
       await adminSetProductMaker([...ids], maker);
+      ids.forEach(id => { makerOverrides.current[id] = maker; });
       setProducts(prev => prev.map(p => (ids.has(String(p._id)) ? { ...p, maker } : p)));
+      try {
+        Object.keys(sessionStorage).filter(k => k.startsWith('setCache:')).forEach(k => {
+          const list = JSON.parse(sessionStorage.getItem(k) || '[]');
+          if (!list.some(p => ids.has(String(p._id)))) return;
+          sessionStorage.setItem(k, JSON.stringify(withMakers(list)));
+        });
+      } catch { /* снимок не обновился — свежая загрузка всё равно поправит */ }
     } catch (err) {
       alert(err.response?.data?.error || 'Не удалось сохранить производителя');
     }
@@ -1571,7 +1587,7 @@ function SetCatalogPanel({ brandKey, setSlug, onClose, accentOverride, titleOver
     let shownFromCache = false;
     try {
       const cached = sessionStorage.getItem(cacheKey);
-      if (cached) { setProducts(JSON.parse(cached)); shownFromCache = true; }
+      if (cached) { setProducts(withMakers(JSON.parse(cached))); shownFromCache = true; }
     } catch { /* снимок битый — грузим как обычно */ }
     setLoading(!shownFromCache);
 
@@ -1579,7 +1595,7 @@ function SetCatalogPanel({ brandKey, setSlug, onClose, accentOverride, titleOver
       try {
         const first = await adminGetProducts({ ...base, brief: 1, setView: 1, page: 1, limit: FIRST_CHUNK, country });
         if (cancelled) return;
-        const shown = first.data.products || [];
+        const shown = withMakers(first.data.products || []);
         setProducts(shown);
         setLoading(false);
 
@@ -1587,8 +1603,9 @@ function SetCatalogPanel({ brandKey, setSlug, onClose, accentOverride, titleOver
           setLoadingMore(true);
           const full = await adminGetProducts({ ...base, brief: 1, setView: 1, page: 1, limit: FULL_LIMIT, country });
           if (cancelled) return;
-          setProducts(full.data.products || []);
-          remember(full.data.products || []);
+          const all = withMakers(full.data.products || []);
+          setProducts(all);
+          remember(all);
           setLoadingMore(false);
         } else {
           remember(shown);
