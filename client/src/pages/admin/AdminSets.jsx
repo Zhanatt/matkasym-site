@@ -1433,8 +1433,10 @@ const MAKER_TABS = [
 // Значок проставлен у немногих, поэтому без него производителя угадываем:
 // привозной товар (IKEA, Китай и т.д.) — КРОСС ТОВАРЫ, свой — MATKASYM.
 // Тестовые продажи (test_sale) — отдельно, во вкладке TEST, кто бы их ни делал.
+// Явный значок MATKASYM важнее поставщика: товар делаем сами, хоть деталь и с IKEA.
 function makerOf(p) {
   if (p.productStatus === 'test_sale') return 'test';
+  if (p.maker === 'matkasym') return 'matkasym';
   const company = (p.supplier?.company || '').trim();
   if (company || p.isSupplied) return 'cross';
   if (p.maker && p.maker !== 'matkasym') return 'cross';

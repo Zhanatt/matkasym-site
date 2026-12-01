@@ -490,13 +490,19 @@ router.get('/set-layouts', async (req, res) => {
 });
 
 // Свой товар MATKASYM — то же правило, что makerOf в AdminSets.jsx: не тестовая
-// продажа, без поставщика и не помечен чужим производителем. Сет, где таких нет
-// ни одного, в списке помечается «CROSS».
+// продажа, без поставщика и не помечен чужим производителем — либо явно помечен
+// значком MATKASYM (он важнее поставщика). Сет, где таких нет ни одного, в списке
+// помечается «CROSS».
 const OWN_PRODUCT = { $and: [
   { $ne: ['$productStatus', 'test_sale'] },
-  { $eq: [{ $trim: { input: { $ifNull: ['$supplier.company', ''] } } }, ''] },
-  { $ne: [{ $ifNull: ['$isSupplied', false] }, true] },
-  { $in: [{ $ifNull: ['$maker', ''] }, ['', 'matkasym']] },
+  { $or: [
+    { $eq: [{ $ifNull: ['$maker', ''] }, 'matkasym'] },
+    { $and: [
+      { $eq: [{ $trim: { input: { $ifNull: ['$supplier.company', ''] } } }, ''] },
+      { $ne: [{ $ifNull: ['$isSupplied', false] }, true] },
+      { $eq: [{ $ifNull: ['$maker', ''] }, ''] },
+    ] },
+  ] },
 ] };
 
 // Категории каждого сета бренда — для списка под названием сета на странице
