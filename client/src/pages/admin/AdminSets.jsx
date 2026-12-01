@@ -1639,24 +1639,38 @@ function SetCatalogPanel({ brandKey, setSlug, onClose, accentOverride, titleOver
     });
   }, [products, words]);
 
+  // Ключ карточки: варианты с одним ключом склеиваются в одну карточку (см. models)
+  const cardKeyOf = (p) => {
+    const tubeSize = isTubeItem(p) ? tubeSizeOf(p) : '';
+    return !mergesVariants || !mergeable(p) ? p.name
+      : tubeSize && tubeSize !== 'Размер не указан' ? `${p.category}|tube|${tubeSize}`
+      : `${p.category || ''}|${variantKey(p.name)}`;
+  };
+
+  // Производитель — общий для всей карточки, чтобы она не разъезжалась по
+  // вкладкам: хоть у одного варианта значок MATKASYM — карточка в MATKASYM
+  // (значок важнее поставщика), иначе решает первый вариант.
+  const makerByCard = useMemo(() => {
+    const byKey = {};
+    searchedProducts.forEach(p => {
+      const key = cardKeyOf(p);
+      const m = makerOf(p);
+      if (!byKey[key] || (m === 'matkasym' && p.maker === 'matkasym' && byKey[key] !== 'test')) byKey[key] = m;
+    });
+    return byKey;
+  }, [searchedProducts, mergesVariants]);
+
   // Сколько карточек (моделей) у каждого производителя — для цифр на вкладках
   const makerCounts = useMemo(() => {
-    const byName = {};
-    searchedProducts.forEach(p => { if (!byName[p.name]) byName[p.name] = makerOf(p); });
     const counts = {};
-    Object.values(byName).forEach(m => { counts[m] = (counts[m] || 0) + 1; });
+    Object.values(makerByCard).forEach(m => { counts[m] = (counts[m] || 0) + 1; });
     return counts;
-  }, [searchedProducts]);
+  }, [makerByCard]);
 
   const shownProducts = useMemo(() => {
     if (!showMakerTabs) return searchedProducts;
-    // Производитель общий у всех вариантов карточки — решаем по первому
-    // варианту, как и счётчик, чтобы карточка не разъезжалась по вкладкам
-    const byName = {};
-    searchedProducts.forEach(p => { if (!byName[p.name]) byName[p.name] = makerOf(p); });
-    const names = new Set(Object.keys(byName).filter(n => byName[n] === makerTab));
-    return searchedProducts.filter(p => names.has(p.name));
-  }, [searchedProducts, showMakerTabs, makerTab]);
+    return searchedProducts.filter(p => makerByCard[cardKeyOf(p)] === makerTab);
+  }, [searchedProducts, showMakerTabs, makerTab, makerByCard]);
 
   // Переключили вкладку — к началу списка, иначе остаёмся посреди пустоты
   useEffect(() => { scrollRef.current?.scrollTo({ top: 0 }); }, [makerTab]);
@@ -1667,10 +1681,7 @@ function SetCatalogPanel({ brandKey, setSlug, onClose, accentOverride, titleOver
   const models = useMemo(() => {
     const grouped = {};
     shownProducts.forEach(p => {
-      const tubeSize = isTubeItem(p) ? tubeSizeOf(p) : '';
-      const key = !mergesVariants || !mergeable(p) ? p.name
-        : tubeSize && tubeSize !== 'Размер не указан' ? `${p.category}|tube|${tubeSize}`
-        : `${p.category || ''}|${variantKey(p.name)}`;
+      const key = cardKeyOf(p);
       if (!grouped[key]) grouped[key] = [];
       grouped[key].push(p);
     });
