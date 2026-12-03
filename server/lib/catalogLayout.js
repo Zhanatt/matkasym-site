@@ -15,9 +15,12 @@ const money = n => n > 0 ? `${n.toLocaleString('ru-RU').replace(/\s|,/g, ' ')} �
 const tag = n => `<span class="tag">${money(n)}</span>`;
 const fromTag = n => `<span class="tag">от ${money(n)}</span>`;
 // studio — вырезанный по белому фону кадр, room — кадр как есть, nobg — фон убирает Cloudinary
-const studio = (url, w, flip) => url.replace('/upload/', `/upload/${flip ? 'a_hflip/' : ''}b_white/e_trim:10/f_jpg,q_auto:good,w_${w},c_limit/`);
-const nobg = (url, w) => url.replace('/upload/', `/upload/e_background_removal/b_white/e_trim:10/f_jpg,q_auto:good,w_${w},c_limit/`);
-const room = (url, w) => url.replace('/upload/', `/upload/f_jpg,q_auto:good,w_${w},c_limit/`);
+// Фото из R2 трансформаций не знают — берём готовый размер (lib/media.js); фон у карточек уже белый
+const r2 = (url, w) => require('./media').sized(url, w);
+const isCld = url => String(url).includes('res.cloudinary.com');
+const studio = (url, w, flip) => !isCld(url) ? r2(url, w) : url.replace('/upload/', `/upload/${flip ? 'a_hflip/' : ''}b_white/e_trim:10/f_jpg,q_auto:good,w_${w},c_limit/`);
+const nobg = (url, w) => !isCld(url) ? r2(url, w) : url.replace('/upload/', `/upload/e_background_removal/b_white/e_trim:10/f_jpg,q_auto:good,w_${w},c_limit/`);
+const room = (url, w) => !isCld(url) ? r2(url, w) : url.replace('/upload/', `/upload/f_jpg,q_auto:good,w_${w},c_limit/`);
 
 // Cloudinary убирает фон асинхронно: без прогрева Chrome получит ошибку вместо картинки
 async function warm(urls) {

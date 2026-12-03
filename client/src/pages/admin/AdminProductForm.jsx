@@ -7,6 +7,7 @@ import {
   adminGetCustomCategories, adminCreateCustomCategory,
   adminGetFacets,
   adminGetSuppliers, adminCreateSupplier,
+  uploadMedia,
 } from '../../api/index';
 import ImageUploader  from '../../components/ImageUploader';
 import SelectWithAdd  from '../../components/SelectWithAdd';
@@ -117,8 +118,6 @@ const colorLabelOf = value => COLOR_OPTIONS.find(c => c.value === value)?.label 
 const COLOR_SPEC_KEY = 'Цвет';
 const isColorKey = k => /^цвет$/i.test(String(k || '').trim());
 
-const CLOUD_NAME    = 'dnbg21ef8';
-const UPLOAD_PRESET = 'Matkasym';
 
 const EMPTY = {
   isKit: false, kitType: 'dependent', kitParts: [],
@@ -156,14 +155,9 @@ function TZBlock({ label, accent, fields, data, onChange }) {
     if (!file) return;
     setUploading(true);
     try {
-      const fd = new FormData();
-      fd.append('file', file);
-      fd.append('upload_preset', UPLOAD_PRESET);
-      fd.append('folder', 'matkasym-tz');
-      const r = await fetch(`https://api.cloudinary.com/v1_1/${CLOUD_NAME}/auto/upload`, { method: 'POST', body: fd });
-      const json = await r.json();
-      if (json.secure_url) {
-        onChange({ ...data, files: [...(data.files || []), { name: file.name, url: json.secure_url }] });
+      const [up] = await uploadMedia([file], 'tz');
+      if (up?.url) {
+        onChange({ ...data, files: [...(data.files || []), { name: file.name, url: up.url }] });
       }
     } catch (err) {
       console.error('TZ file upload error:', err);

@@ -21,6 +21,7 @@ app.use(cookieParser());
 
 // Routes
 app.use('/api/brands',   require('./routes/brands'));
+app.use('/api/media',    require('./routes/mediaPublic')); // фото из R2 под Instagram (поля до 4:5 / 9:16)
 app.use('/api/admin/drawings', require('./routes/drawings')); // чертежи PDF (сайт + бот)
 // «Правки сайта» дизайнеров через Claude (GitHub Actions) — ДО /api/admin
 const siteChanges = require('./routes/siteChanges');

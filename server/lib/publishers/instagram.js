@@ -18,6 +18,12 @@ const GRAPH = 'https://graph.facebook.com/v21.0';
 // fl_progressive:none), а f_jpg меняет формат, но НЕ расширение в ссылке — Meta
 // получала image/jpeg по адресу с .png и спотыкалась.
 function fitForInstagram(url, postType) {
+  // Фото из R2: обрезки на лету у хранилища нет — готовит наш сервер (routes/mediaPublic.js)
+  const key = require('../storage').keyFromUrl(url);
+  if (key && /^img\/.+\/full\.jpg$/.test(key)) {
+    const site = (process.env.SITE_URL || 'https://matkasym-site.onrender.com').replace(/\/+$/, '');
+    return `${site}/api/media/ig/${postType === 'story' ? 'story' : 'post'}/${key}`;
+  }
   if (!url.includes('res.cloudinary.com') || !url.includes('/image/upload/')) return url;
   const t = postType === 'story'
     ? 'f_jpg,fl_progressive:none,q_auto,c_pad,b_auto,ar_9:16,w_1080'

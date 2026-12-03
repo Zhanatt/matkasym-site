@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { adminCreateTechRequest } from '../../api';
+import { adminCreateTechRequest, uploadMedia } from '../../api';
 import { LEGAL_STATUSES, SYMBOL_TYPES, PRIORITIES, needsCompany } from '../../config/techRequest';
 import { cloudinaryOpt } from '../../utils/drive';
 
@@ -75,18 +75,11 @@ export default function AdminTechRequestForm() {
     const files = Array.from(e.target.files);
     if (!files.length) return;
     setUploading(true);
-    const urls = [];
-    for (const file of files) {
-      const fd = new FormData();
-      fd.append('file', file);
-      fd.append('upload_preset', 'matkasym_unsigned');
-      try {
-        const res = await fetch('https://api.cloudinary.com/v1_1/dnbg21ef8/auto/upload', { method: 'POST', body: fd });
-        const data = await res.json();
-        if (data.secure_url) urls.push(data.secure_url);
-      } catch (err) {
-        console.error('Upload error:', err);
-      }
+    let urls = [];
+    try {
+      urls = (await uploadMedia(files, 'tech-requests')).map(f => f.url);
+    } catch (err) {
+      console.error('Upload error:', err);
     }
     setSpecMedia(prev => [...prev, ...urls]);
     setUploading(false);

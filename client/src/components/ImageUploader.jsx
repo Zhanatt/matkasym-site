@@ -1,65 +1,30 @@
 import './ImageUploader.css';
+import { useRef, useState } from 'react';
 import { cloudinaryOpt } from '../utils/drive';
+import { uploadMedia } from '../api';
 
-const CLOUD_NAME    = 'dnbg21ef8';
-const UPLOAD_PRESET = 'Matkasym';
+// Фото грузятся в R2 через сервер (POST /admin/media): он сам нарежет превью.
+// Раньше здесь был виджет Cloudinary — аккаунт отключён 24.11.2026.
+export default function ImageUploader({ images = [], onChange, folder = 'products' }) {
+  const inputRef = useRef(null);
+  const [busy, setBusy] = useState('');
+  const [error, setError] = useState('');
 
-export default function ImageUploader({ images = [], onChange }) {
-  const openWidget = () => {
-    const batch = []; // собираем все загруженные URL в одну сессию
-    window.cloudinary.openUploadWidget(
-      {
-        cloudName:    CLOUD_NAME,
-        uploadPreset: UPLOAD_PRESET,
-        sources:      ['local', 'url', 'camera'],
-        multiple:     true,
-        maxFiles:     10,
-        language:     'ru',
-        text: {
-          ru: {
-            or:            'или',
-            back:          'Назад',
-            advanced:      'Дополнительно',
-            close:         'Закрыть',
-            no_results:    'Нет результатов',
-            upload_error:  'Ошибка загрузки',
-            dropzone:      { title: 'Перетащите фото сюда' },
-            local:         { browse:  'Выбрать файл', dd_title_single: 'Перетащите файл', dd_title_multi: 'Перетащите файлы' },
-          },
-        },
-        styles: {
-          palette: {
-            window:      '#FFFFFF',
-            windowBorder:'#E8E8E8',
-            tabIcon:     '#E10523',
-            menuIcons:   '#7D96A0',
-            textDark:    '#000000',
-            textLight:   '#FFFFFF',
-            link:        '#E10523',
-            action:      '#E10523',
-            inactiveTabIcon: '#999999',
-            error:       '#F44235',
-            inProgress:  '#7D96A0',
-            complete:    '#2D7A3A',
-            sourceBg:    '#FAFAFA',
-          },
-          fonts: { default: null, "'Inter', sans-serif": { url: 'https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700&display=swap', active: true } },
-        },
-      },
-      (error, result) => {
-        if (error) return;
-        if (result.event === 'success') {
-          batch.push(result.info.secure_url);
-        }
-        // queues-end — все файлы обработаны, добавляем разом
-        if (result.event === 'queues-end' && batch.length > 0) {
-          onChange([...images, ...batch]);
-        }
-      }
-    );
+  const onFiles = async (e) => {
+    const files = [...e.target.files];
+    e.target.value = '';
+    if (!files.length) return;
+    setError('');
+    setBusy(`0 / ${files.length}`);
+    try {
+      const done = await uploadMedia(files, folder, (n, total) => setBusy(`${n} / ${total}`));
+      onChange([...images, ...done.filter(f => f.kind === 'image').map(f => f.url)]);
+    } catch (err) {
+      setError(err.response?.data?.error || err.message || 'Ошибка загрузки');
+    } finally { setBusy(''); }
   };
 
-  // Крестик убирает фото ТОЛЬКО из формы. Ассет в Cloudinary сносит сервер и только
+  // Крестик убирает фото ТОЛЬКО из формы. Файл в хранилище сносит сервер и только
   // после успешного сохранения товара (PATCH /admin/products/:id).
   // Раньше удаляли здесь же, до сохранения: если форму закрывали не сохранив, файла
   // в Cloudinary уже не было, а ссылка оставалась в товаре — битые фото на сайте и
@@ -90,11 +55,13 @@ export default function ImageUploader({ images = [], onChange }) {
           </div>
         ))}
 
-        <button type="button" className="img-uploader__add" onClick={openWidget}>
-          <span>+</span>
-          <span>Добавить фото</span>
+        <button type="button" className="img-uploader__add" onClick={() => inputRef.current?.click()} disabled={!!busy}>
+          <span>{busy ? '…' : '+'}</span>
+          <span>{busy ? `Загрузка ${busy}` : 'Добавить фото'}</span>
         </button>
+        <input ref={inputRef} type="file" accept="image/*" multiple hidden onChange={onFiles} />
       </div>
+      {error && <p className="img-uploader__hint" style={{ color: '#d32f2f' }}>Не загрузилось: {error}</p>}
 
       {images.length > 0 && (
         <p className="img-uploader__hint">Первое фото — главное. Нажми ★ чтобы поменять порядок.</p>

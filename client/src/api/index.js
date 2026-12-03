@@ -9,6 +9,23 @@ api.interceptors.request.use(cfg => {
   return cfg;
 });
 
+// Загрузка фото/файлов в R2 (замена виджета Cloudinary). files — FileList или массив File.
+// Возвращает [{ url, kind: 'image'|'file', name }] в порядке выбора.
+export const uploadMedia = async (files, folder = 'products', onProgress) => {
+  const list = [...(files || [])];
+  const out = [];
+  // По 4 файла за запрос: фото с телефона по 5 МБ, сервер на Render — 512 МБ памяти
+  for (let i = 0; i < list.length; i += 4) {
+    const fd = new FormData();
+    list.slice(i, i + 4).forEach(f => fd.append('files', f));
+    fd.append('folder', folder);
+    const { data } = await api.post('/admin/media', fd, { timeout: 180000 });
+    out.push(...data.files);
+    onProgress?.(out.length, list.length);
+  }
+  return out;
+};
+
 // Auth
 export const register       = (data) => api.post('/auth/register', data);
 export const login          = (data) => api.post('/auth/login', data);

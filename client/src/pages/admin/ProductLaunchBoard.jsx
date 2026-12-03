@@ -10,13 +10,12 @@ import {
   adminCreateLaunchProduct,
   adminGetLaunchDesigners,
   adminGetProducts,
+  uploadMedia,
 } from '../../api';
 import { useAuth } from '../../context/AuthContext';
 import { cloudinaryOpt } from '../../utils/drive';
 import { printRequests } from './requestsPrint';
 
-const CLOUD  = 'dnbg21ef8';
-const PRESET = 'Matkasym';
 const NO_PHOTO = '/logos/no-photo.png';
 
 // Этапы запуска товара. Порядок = движение слева направо.
@@ -97,15 +96,11 @@ const inputStyle = {
 };
 const labelStyle = { display: 'block', fontSize: 12.5, fontWeight: 700, color: '#374151', marginBottom: 6 };
 
-async function uploadToCloudinary(file, folder = 'matkasym/product-launch') {
-  const fd = new FormData();
-  fd.append('file', file);
-  fd.append('upload_preset', PRESET);
-  fd.append('folder', folder);
-  const res = await fetch(`https://api.cloudinary.com/v1_1/${CLOUD}/image/upload`, { method: 'POST', body: fd });
-  const data = await res.json();
-  if (!data.secure_url) throw new Error(data.error?.message || 'Не удалось загрузить файл');
-  return data.secure_url;
+// Имя осталось историческим: файлы давно идут в R2 через сервер (POST /admin/media)
+async function uploadToCloudinary(file, folder = 'product-launch') {
+  const [up] = await uploadMedia([file], String(folder).replace(/^matkasym\//, ''));
+  if (!up?.url) throw new Error('Не удалось загрузить файл');
+  return up.url;
 }
 
 export default function ProductLaunchBoard({ onCountChange }) {

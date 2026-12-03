@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import { useAuth } from '../../context/AuthContext';
 import { cloudinaryOpt } from '../../utils/drive';
 import { signOf } from '../../utils/price';
@@ -6,6 +6,7 @@ import {
   adminGetMySets,
   adminGetAllSetProducts,
   adminSubmitReview,
+  uploadMedia,
 } from '../../api/index';
 
 const SET_NAMES = {
@@ -171,37 +172,21 @@ export default function AdminProductReview() {
     discontinue: ['Низкий спрос', 'Брак/дефект', 'Есть замена лучше'],
   };
 
-  // Cloudinary upload widget
-  const CLOUD_NAME = 'dnbg21ef8';
-  const UPLOAD_PRESET = 'Matkasym';
-
-  const openPhotoWidget = () => {
-    const batch = [];
-    window.cloudinary.openUploadWidget(
-      {
-        cloudName: CLOUD_NAME,
-        uploadPreset: UPLOAD_PRESET,
-        sources: ['local', 'camera'],
-        multiple: true,
-        maxFiles: 3,
-        language: 'ru',
-        styles: {
-          palette: {
-            window: '#FFFFFF', windowBorder: '#E8E8E8', tabIcon: '#E10523',
-            link: '#E10523', action: '#E10523', complete: '#2D7A3A',
-          },
-        },
-      },
-      (error, result) => {
-        if (error) return;
-        if (result.event === 'success') {
-          batch.push(result.info.secure_url);
-        }
-        if (result.event === 'queues-end' && batch.length > 0) {
-          setSuggestionPhotos(prev => [...prev, ...batch]);
-        }
-      }
-    );
+  // Фото к предложению — в R2 через сервер (виджет Cloudinary отключён вместе с аккаунтом)
+  const photoInputRef = useRef(null);
+  const [photoBusy, setPhotoBusy] = useState(false);
+  const openPhotoWidget = () => photoInputRef.current?.click();
+  const onPhotoFiles = async (e) => {
+    const files = [...e.target.files].slice(0, 3);
+    e.target.value = '';
+    if (!files.length) return;
+    setPhotoBusy(true);
+    try {
+      const done = await uploadMedia(files, 'reviews');
+      setSuggestionPhotos(prev => [...prev, ...done.filter(f => f.kind === 'image').map(f => f.url)]);
+    } catch (err) {
+      console.error('Загрузка фото:', err);
+    } finally { setPhotoBusy(false); }
   };
 
   const removePhoto = (idx) => {
@@ -883,14 +868,16 @@ export default function AdminProductReview() {
                     <button
                       type="button"
                       onClick={openPhotoWidget}
+                      disabled={photoBusy}
                       style={{
                         padding: '8px 14px', fontSize: 12, fontWeight: 600,
                         background: '#e0f2fe', color: '#0284c7', border: 'none', borderRadius: 8,
                         cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 6,
                       }}
                     >
-                      📎 {suggestionPhotos.length > 0 ? 'Добавить ещё' : 'Прикрепить фото'}
+                      📎 {photoBusy ? 'Загрузка…' : suggestionPhotos.length > 0 ? 'Добавить ещё' : 'Прикрепить фото'}
                     </button>
+                    <input ref={photoInputRef} type="file" accept="image/*" multiple hidden onChange={onPhotoFiles} />
                   </div>
                 )}
 
