@@ -20,6 +20,20 @@ function makerOf(p) {
   return 'matkasym';
 }
 
+// Пустое окно под каталог с надписью «собираем» — каталог потом запишется в него же.
+// null, если браузер всё же заблокировал: тогда печать попробует открыть окно сама.
+function openPrintWindow() {
+  const win = window.open('', '_blank');
+  if (!win) return null;
+  try {
+    win.document.write('<!doctype html><meta charset="utf-8"><title>Каталог</title>'
+      + '<body style="font:16px system-ui,sans-serif;color:#555;display:flex;align-items:center;'
+      + 'justify-content:center;height:100vh;margin:0">⏳ Собираем каталог…</body>');
+    win.document.close();
+  } catch { /* окно всё равно пригодится */ }
+  return win;
+}
+
 export default function BrandPdfButton({ brandKey, sets = [], brandLabel = 'Каталог', currency = 'сом', priceMode }) {
   const [loading,   setLoading]   = useState(false);
   const [progress,  setProgress]  = useState(0);
@@ -66,6 +80,9 @@ export default function BrandPdfButton({ brandKey, sets = [], brandLabel = 'Ка
     const ready = currency !== 'сом' || makerFilter !== 'all' ? null
       : onlyPicked ? (priceType === 'price' ? readyPdfFor(onlyPicked, brandKey) : null)
       : !picked ? brandReadyPdf(brandKey, priceType) : null;
+    // Собирать будем в браузере — окно открываем сразу, пока идёт клик:
+    // после загрузки товаров браузер уже считает его всплывающим и блокирует.
+    let win = ready ? null : openPrintWindow();
     if (ready) {
       setLoading(true); setProgress(60);
       const done = await downloadReady(ready, () => setUpdating(true));
@@ -75,7 +92,12 @@ export default function BrandPdfButton({ brandKey, sets = [], brandLabel = 'Ка
         setTimeout(() => { setLoading(false); setProgress(0); }, 600);
         return;
       }
+      win = openPrintWindow();
     }
+    const fail = msg => {
+      if (win && !win.closed) win.close();
+      alert(msg);
+    };
     setLoading(true);
     setProgress(5);
 
@@ -105,7 +127,7 @@ export default function BrandPdfButton({ brandKey, sets = [], brandLabel = 'Ка
         allProducts);
 
       if (picked && picked.size === 0) {
-        alert('Не выбран ни один сет');
+        fail('Не выбран ни один сет');
         clearInterval(timerRef.current);
         setLoading(false);
         setProgress(0);
@@ -113,7 +135,7 @@ export default function BrandPdfButton({ brandKey, sets = [], brandLabel = 'Ка
       }
 
       if (availableProducts.length === 0) {
-        alert(makerFilter !== 'all'
+        fail(makerFilter !== 'all'
           ? `Нечего выгружать: в отмеченных сетах нет ${makerFilter === 'cross' ? 'кросс-товаров' : 'товаров MATKASYM'} с остатком`
           : 'Нечего выгружать: в каталог идут товары с остатком, детали комплектов в него не входят');
         clearInterval(timerRef.current);
@@ -126,7 +148,7 @@ export default function BrandPdfButton({ brandKey, sets = [], brandLabel = 'Ка
       const pdfGroups = brandPdfGroups(availableProducts, sets, layouts, { withRest: !picked });
 
       if (pdfGroups.length === 0) {
-        alert('Нет товаров для выгрузки');
+        fail('Нет товаров для выгрузки');
         clearInterval(timerRef.current);
         setLoading(false);
         setProgress(0);
@@ -136,14 +158,17 @@ export default function BrandPdfButton({ brandKey, sets = [], brandLabel = 'Ка
       const brand = brandKey === 'matkasym-kyzmat' ? 'kyzmat'
                   : brandKey === 'matkasym-shaar' ? 'shaar' : 'home';
 
-      if (isKyzmat) await printKyzmatCatalog(pdfGroups, priceType);
-      else await printCatalog(pdfGroups, brandLabel, priceType, brand, currency);
+      if (isKyzmat) await printKyzmatCatalog(pdfGroups, priceType, { win });
+      else await printCatalog(pdfGroups, brandLabel, priceType, brand, currency, { win });
 
       clearInterval(timerRef.current);
       setProgress(100);
     } catch (e) {
       console.error('Brand PDF error:', e);
-      alert('Ошибка при создании PDF');
+      // Настоящая причина вместо общего «Ошибка при создании PDF»
+      const reason = e?.response?.data?.message || e?.response?.data?.error
+        || (e?.response ? `сервер ответил ${e.response.status}` : '') || e?.message || String(e);
+      fail(`Ошибка при создании PDF: ${reason}`);
       clearInterval(timerRef.current);
     } finally {
       setTimeout(() => { setLoading(false); setProgress(0); }, 600);
