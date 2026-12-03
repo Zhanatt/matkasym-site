@@ -22,11 +22,17 @@ const GUTTER   = 58;                    // средник
 const HEAD_TOP = 16.2;                  // верх логотипа
 const HEAD_RULE_Y = 33.8;               // линейка под шапкой
 const CARD_TOP = 49.5;                  // верх первой карточки
-const CARD_PITCH = 393.7;               // шаг между рядами карточек
-const IMG_H    = 222;                   // кадр снимка
-const ROWS_PER_PAGE = 2;
+// С 03.12.2026 на листе 8 товаров (2 × 4), а не 4 (2 × 2): попросили, чтобы
+// каталог на печать выходил плотнее. Ряд стал вдвое ниже — обычная карточка
+// компактная (.grid > .card ниже). Особые блоки — серия, линейка, лист pdfPage —
+// остались прежнего размера: серия занимает два ряда, линейка и лист — все четыре.
+const CARD_PITCH = 393.7 / 2;           // шаг между рядами карточек
+const IMG_H    = 222;                   // кадр снимка (карточки в листе pdfPage)
+const ROWS_PER_PAGE = 4;
 const COLS_PER_PAGE = 2;
 const PER_PAGE = ROWS_PER_PAGE * COLS_PER_PAGE;
+const SERIES_ROWS = 2;                  // серия — полполосы, как раньше
+const OLD_PER_PAGE = 4;                 // столько влезало на лист до 8-штучной сетки
 
 // ── Цвета макета ──────────────────────────────────────────────────────────────
 const RED  = '#E30521';                 // плашка цены и знак
@@ -268,7 +274,7 @@ function cardHtml(product, priceType, currency) {
   const paintHex = /^#[0-9a-f]{6}$/i.test(String(product.color || '').trim()) ? product.color.trim() : '';
 
   return `
-    <div class="card">
+    <div class="card${variants.length > 2 ? ' card--variants' : ''}">
       <div class="shot">${img
         ? `<img src="${esc(img)}" alt="">`
         : paintHex
@@ -593,7 +599,7 @@ function collectPages(products) {
   return out.flatMap(p => {
     if (!p?.__page) return [p];
     const items = byKey.get(p.__page);
-    if (items.length <= PER_PAGE) return items;          // и так влезают на лист
+    if (items.length <= OLD_PER_PAGE) return items;      // и так влезают на лист
     return [{ __pageBlock: { items: items.slice(0, COLS_PER_PAGE * 4), hero: items[0] } }];
   });
 }
@@ -606,8 +612,8 @@ function pageBlockHtml({ items }, priceType, currency) {
       ${items.map((p, i) => {
         const html = cardHtml(p, priceType, currency);
         // Последняя без пары — во всю ширину: фото слева крупно, текст справа
-        return rows > ROWS_PER_PAGE && i === items.length - 1 && items.length % COLS_PER_PAGE
-          ? html.replace('class="card"', 'class="card card--wide"') : html;
+        return rows > OLD_PER_PAGE / COLS_PER_PAGE && i === items.length - 1 && items.length % COLS_PER_PAGE
+          ? html.replace('class="card', 'class="card card--wide') : html;
       }).join('')}
     </div>`;
 }
@@ -874,12 +880,33 @@ html, body {
 .row .k { flex: 1 1 auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .row .v { flex: 0 0 auto; font-weight: 500; text-align: right; white-space: nowrap; }
 
+/* ── Обычная карточка в сетке 2 × 4 ──────────────────────────────────────── */
+/* Ряд вдвое ниже прежнего: кадр меньше, название мельче, две строки
+   характеристик. Только для карточек прямо в сетке — карточки листа pdfPage,
+   серии и линейки сохраняют свой размер. */
+.grid > .card .shot { height: 94pt; margin-top: 4pt; }
+.grid > .card .swatches { height: 11pt; margin-top: 3pt; gap: 2pt; }
+.grid > .card .sw { width: 11pt; height: 11pt; border-width: 0.6pt; }
+.grid > .card .head { margin-top: 3pt; padding-bottom: 5pt; border-bottom-width: 1pt; gap: 6pt; }
+.grid > .card .kicker { font-size: 6.5pt; }
+.grid > .card .name { font-size: 11.5pt; }
+.grid > .card .plabel { font-size: 6pt; }
+.grid > .card .pill { width: 58pt; height: 15pt; line-height: 15pt; font-size: 9pt; }
+.grid > .card .specs { margin-top: 3pt; }
+.grid > .card .row { height: 14pt; font-size: 8.5pt; gap: 8pt; }
+.grid > .card .specs .row:nth-child(n+3) { display: none; }
+/* Варианты с ценами («MINI 7-9 — 480 сом») не прячем: до четырёх строк,
+   кадр за это ниже */
+.grid > .card--variants .shot { height: 66pt; }
+.grid > .card--variants .specs .row:nth-child(-n+4) { display: flex; }
+
 /* ── Серия: блок на весь ряд ─────────────────────────────────────────────── */
 /* Слева главная модель: крупный снимок, под ним её подпись с ценой и общие
    характеристики серии. Справа название серии и остальные модели по две. */
 .series {
   grid-column: 1 / -1;
-  height: ${CARD_PITCH}pt;
+  grid-row: span ${SERIES_ROWS};
+  height: ${CARD_PITCH * SERIES_ROWS}pt;
   overflow: hidden;
   display: grid;
   grid-template-columns: ${COL_W}pt ${COL_W}pt;
@@ -941,8 +968,8 @@ html, body {
 /* ── Линейка размеров: вся полоса ────────────────────────────────────────── */
 .range {
   grid-column: 1 / -1;
-  grid-row: span 2;
-  height: ${CARD_PITCH * 2}pt;
+  grid-row: span ${ROWS_PER_PAGE};
+  height: ${CARD_PITCH * ROWS_PER_PAGE}pt;
   overflow: hidden;
   display: flex;
   flex-direction: column;
@@ -1047,7 +1074,7 @@ function buildPages(groups, setName, priceType, currency, headFromGroups) {
     i = j;
   }
 
-  // Серия занимает целый ряд (две ячейки) и встаёт с начала ряда: если ряд уже
+  // Серия занимает полполосы (два ряда по две ячейки) и встаёт с начала ряда: если ряд уже
   // начат карточкой, его вторая ячейка остаётся пустой.
   const pages = [];
   let cards = [], used = 0, section = '';
@@ -1085,7 +1112,8 @@ function buildPages(groups, setName, priceType, currency, headFromGroups) {
     if (fam && family && fam !== family && used && sec === section) flush();
     if (fam) family = fam;
     // Линейка — целая полоса: начинается с новой страницы
-    const span = product?.__rangeBlock || product?.__pageBlock ? PER_PAGE : product?.__seriesBlock ? COLS_PER_PAGE : 1;
+    const span = product?.__rangeBlock || product?.__pageBlock ? PER_PAGE
+      : product?.__seriesBlock ? COLS_PER_PAGE * SERIES_ROWS : 1;
     if (span === PER_PAGE && used) flush();
     if (span > 1 && used % COLS_PER_PAGE) { cards.push(null); used++; }
     if (used + span > PER_PAGE) flush();
