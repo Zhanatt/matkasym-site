@@ -113,7 +113,9 @@ export default function BrandPdfButton({ brandKey, sets = [], brandLabel = 'Ка
       }
 
       if (availableProducts.length === 0) {
-        alert('Нечего выгружать: в каталог идут товары с остатком, детали комплектов в него не входят');
+        alert(makerFilter !== 'all'
+          ? `Нечего выгружать: в отмеченных сетах нет ${makerFilter === 'cross' ? 'кросс-товаров' : 'товаров MATKASYM'} с остатком`
+          : 'Нечего выгружать: в каталог идут товары с остатком, детали комплектов в него не входят');
         clearInterval(timerRef.current);
         setLoading(false);
         setProgress(0);
