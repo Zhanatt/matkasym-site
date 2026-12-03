@@ -12,7 +12,7 @@ const SITE_URL = process.env.SITE_URL || 'https://matkasym-site.onrender.com';
 
 const Product  = require('../models/Product');
 const StockLog = require('../models/StockLog');
-const { uploadRawBuffer } = require('./cloudinary');
+const { uploadRawBuffer } = require('./media');
 const { sendBufferStockAlerts, sendTelegramMessage } = require('./telegram');
 const { zoneOf } = require('./bufferZones');
 const {

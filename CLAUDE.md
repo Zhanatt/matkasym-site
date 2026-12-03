@@ -9,7 +9,7 @@
 - **Frontend:** React + Vite, развёрнут на Render
 - **Backend:** Node.js + Express
 - **База данных:** MongoDB Atlas (НЕ локальная!)
-- **Изображения:** Cloudinary
+- **Изображения:** Cloudflare R2 (media.matkasym.com, `server/lib/media.js`); Cloudinary отключён 24.11.2026, старые ссылки переносит `server/scripts/migrate-photos-r2.js`
 
 ## ВАЖНО: База данных
 

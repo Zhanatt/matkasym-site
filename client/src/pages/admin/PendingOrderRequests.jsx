@@ -7,14 +7,13 @@ import {
   adminUpdateProductRequest,
   adminDeleteProductRequest,
   adminGetProducts,
+  uploadMedia,
 } from '../../api';
 import { useAuth } from '../../context/AuthContext';
 import { cloudinaryOpt } from '../../utils/drive';
 import { printRequests } from './requestsPrint';
 import SearchSelect from '../../components/SearchSelect';
 
-const CLOUD = 'dnbg21ef8';
-const PRESET = 'Matkasym';
 const NO_PHOTO = '/logos/no-photo.png';
 
 const TYPE_META = {
@@ -274,18 +273,10 @@ export default function PendingOrderRequests({ onCountChange }) {
     const files = Array.from(e.target.files || []);
     if (!files.length) return;
     setUpload(true); setError('');
-    for (const file of files) {
-      try {
-        const fd = new FormData();
-        fd.append('file', file);
-        fd.append('upload_preset', PRESET);
-        fd.append('folder', 'matkasym/product-requests');
-        const res = await fetch(`https://api.cloudinary.com/v1_1/${CLOUD}/image/upload`, { method: 'POST', body: fd });
-        const data = await res.json();
-        if (data.secure_url) setPhotos(prev => [...prev, data.secure_url]);
-        else setError(data.error?.message || 'Не удалось загрузить фото');
-      } catch { setError('Ошибка загрузки фото'); }
-    }
+    try {
+      const done = await uploadMedia(files, 'product-requests');
+      setPhotos(prev => [...prev, ...done.filter(f => f.kind === 'image').map(f => f.url)]);
+    } catch (err) { setError(err.response?.data?.error || 'Ошибка загрузки фото'); }
     setUpload(false);
     e.target.value = '';
   };
@@ -543,15 +534,11 @@ export default function PendingOrderRequests({ onCountChange }) {
                     onChange={async e => {
                       const files = [...(e.target.files || [])];
                       e.target.value = '';
-                      for (const f of files) {
-                        const fd = new FormData();
-                        fd.append('file', f); fd.append('upload_preset', PRESET);
-                        try {
-                          const res = await fetch(`https://api.cloudinary.com/v1_1/${CLOUD}/image/upload`, { method: 'POST', body: fd });
-                          const j = await res.json();
-                          if (j.secure_url) setEdit(s => ({ ...s, photos: [...s.photos, j.secure_url] }));
-                        } catch (_) { alert('Не удалось загрузить фото'); }
-                      }
+                      try {
+                        const done = await uploadMedia(files, 'product-requests');
+                        const urls = done.filter(f => f.kind === 'image').map(f => f.url);
+                        setEdit(s => ({ ...s, photos: [...s.photos, ...urls] }));
+                      } catch (_) { alert('Не удалось загрузить фото'); }
                     }} />
                 </label>
               </div>

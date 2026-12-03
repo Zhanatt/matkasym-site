@@ -28,7 +28,9 @@ const { applyPartStatuses, recalcKit } = require('../lib/kits');
 // и редактор состава, поэтому дилерская цена нужна здесь наравне с оптовой.
 const KIT_PART_FIELDS = 'name fullName price priceWholesale priceDealer stock images';
 const cloudinary   = require('../lib/cloudinary');
-const { uploadRawBuffer, publicIdFromUrl } = cloudinary;
+const { publicIdFromUrl } = cloudinary;
+const media        = require('../lib/media');
+const { uploadRawBuffer } = media;
 const { sendBufferStockAlerts, sendTelegramMessage, sendTelegramPhoto } = require('../lib/telegram');
 const { ZONES, zoneOf, zoneFilter } = require('../lib/bufferZones');
 const {
@@ -796,15 +798,17 @@ router.post('/products', editor, async (req, res) => {
 async function dropUnusedImages(removed, productId) {
   const Publication = require('../models/Publication');
   for (const url of removed) {
-    if (!String(url).includes('cloudinary.com')) continue;
-    const publicId = publicIdFromUrl(url);
+    const isR2 = media.isR2Image(url) || require('../lib/storage').isOurUrl(url);
+    if (!isR2 && !String(url).includes('cloudinary.com')) continue;
+    const publicId = isR2 ? url : publicIdFromUrl(url);
     if (!publicId) continue;
     try {
       const usedElsewhere = await Product.countDocuments({ _id: { $ne: productId }, images: url });
       if (usedElsewhere) continue;
       const inQueue = await Publication.countDocuments({ images: url, status: { $ne: 'done' } });
       if (inQueue) continue;
-      await cloudinary.uploader.destroy(publicId);
+      if (isR2) await media.removeMedia(url);
+      else await cloudinary.uploader.destroy(publicId);
     } catch (e) {
       // Не роняем сохранение товара из-за уборки мусора — максимум останется лишний файл.
       console.error('[Cloudinary] не удалось удалить', publicId, e.message);
@@ -997,6 +1001,7 @@ router.delete('/products/:id', editor, async (req, res) => {
 router.delete('/images', editor, async (req, res) => {
   try {
     const { url } = req.body;
+    if (require('../lib/storage').isOurUrl(url)) return res.json({ ok: true, result: await media.removeMedia(url) });
     if (!url || !url.includes('cloudinary.com'))
       return res.status(400).json({ error: 'Не Cloudinary URL' });
     const match = url.match(/\/upload\/(?:v\d+\/)?(.+?)(\.[^.]+)?$/);
@@ -1733,6 +1738,8 @@ router.get('/products/:id/techsheet/:fileIdx', protect, viewer, async (req, res)
     const idx = Number(req.params.fileIdx);
     if (idx < 0 || idx >= files.length) return res.status(404).json({ error: 'Файл не найден' });
     const file = files[idx];
+    // Файл уже в R2 — открывается напрямую, никакого архива не нужно
+    if (require('../lib/storage').isOurUrl(file.url)) return res.redirect(file.url);
 
     // Извлекаем public_id из Cloudinary URL
     const urlMatch = file.url.match(/\/upload\/(?:v\d+\/)?(.+)$/);
@@ -2040,15 +2047,28 @@ const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 50 
 router.post('/upload-image', editor, upload.single('image'), async (req, res) => {
   try {
     if (!req.file) return res.status(400).json({ error: 'Файл не загружен' });
-    const result = await new Promise((resolve, reject) => {
-      const stream = cloudinary.uploader.upload_stream(
-        { folder: 'matkasym/news', resource_type: 'image' },
-        (err, result) => err ? reject(err) : resolve(result)
-      );
-      stream.end(req.file.buffer);
-    });
-    res.json({ url: result.secure_url });
+    res.json({ url: await media.saveImage(req.file.buffer, { folder: 'news' }) });
   } catch (e) { res.status(500).json({ error: e.message }); }
+});
+
+// POST /api/admin/media — загрузка фото и файлов в R2 (замена виджета Cloudinary).
+// multipart: files[] (до 20), folder — products | reviews | requests | launches | tz | tech-requests …
+// Ответ: { files: [{ url, kind: 'image'|'file', name }] }. Картинки нарезаются в 4 размера (lib/media.js).
+router.post('/media', upload.array('files', 20), async (req, res) => {
+  if (!req.files?.length) return res.status(400).json({ error: 'Файлы не загружены' });
+  try {
+    const folder = String(req.body.folder || 'products');
+    const files = [];
+    for (const f of req.files) {   // по одному: на Render 512 МБ, sharp на нескольких фото с телефона сразу — риск
+      const name = Buffer.from(f.originalname, 'latin1').toString('utf8');
+      const r = await media.saveUpload(f.buffer, name, f.mimetype, { folder });
+      files.push({ ...r, name });
+    }
+    res.json({ files });
+  } catch (e) {
+    console.error('[media]', e.message);
+    res.status(500).json({ error: e.message });
+  }
 });
 
 // POST /api/admin/upload-stock?base=makein|matkasym|qtop  (multipart: field "file")
@@ -2599,14 +2619,6 @@ router.post('/upload-photos', editor, upload.array('files', 100), async (req, re
       }
     };
 
-    const uploadOne = (buf, publicId) => new Promise((resolve, reject) => {
-      const stream = cloudinary.uploader.upload_stream(
-        { folder: 'matkasym', public_id: publicId, overwrite: true, resource_type: 'image' },
-        (err, r) => err ? reject(err) : resolve(r)
-      );
-      stream.end(buf);
-    });
-
     let matched = 0;
     const notFoundRows = [];
     const ops = [];
@@ -2633,7 +2645,7 @@ router.post('/upload-photos', editor, upload.array('files', 100), async (req, re
         try {
           // Compress before upload
           const compressed = await compressImage(file.buffer);
-          const result = await uploadOne(compressed, `product_${product._id}`);
+          const result = { secure_url: await media.saveImage(compressed, { folder: 'products' }) };
           ops.push({ updateOne: { filter: { _id: product._id }, update: { $set: { images: [result.secure_url] } } } });
 
           // Log photo upload
