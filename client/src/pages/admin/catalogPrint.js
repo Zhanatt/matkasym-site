@@ -623,18 +623,36 @@ function coverHtml(src) {
 }
 
 // ── Полоса ────────────────────────────────────────────────────────────────────
-function pageHtml(cards, setName, pageNumber, priceType, currency) {
+// Строка-разделитель, когда следующий сет начинается посреди листа
+const SETHEAD_H = 26;
+const GRID_H = CARD_PITCH * ROWS_PER_PAGE;
+// На листе с разделителями ряды чуть ниже — на столько ужимается кадр карточки
+const ROW_MIN = CARD_PITCH - 14;
+const rowsFit = heads => Math.min(ROWS_PER_PAGE, Math.floor((GRID_H - heads * SETHEAD_H) / ROW_MIN + 1e-6));
+
+function pageHtml(cards, setName, pageNumber, priceType, currency, tracks = []) {
   // Логотип уходит к внешнему краю разворота — по настоящему номеру полосы.
   const logoLeft = pageNumber % 2 === 1;
   const logo = '<img class="logo" src="/logos/logo-main.png" alt="MATKASYM">';
   const title = `<div class="set">${esc(setName)}</div>`;
 
+  // Есть разделители сетов — ряды задаём явно, разделитель ниже ряда карточек
+  const heads = tracks.filter(t => t === 'h').length;
+  let gridStyle = '';
+  if (heads) {
+    const rows = tracks.filter(t => t === 'c').length || 1;
+    const rh = Math.min(CARD_PITCH, (GRID_H - heads * SETHEAD_H) / rows);
+    gridStyle = ` style="grid-template-rows:${tracks.map(t => (t === 'h' ? `${SETHEAD_H}pt` : `${rh.toFixed(2)}pt`)).join(' ')};`
+      + `--row:${rh.toFixed(2)}pt;--cut:${(CARD_PITCH - rh).toFixed(2)}pt"`;
+  }
+
   return `
     <section class="page">
       <div class="sheet">
         <header class="phead">${logoLeft ? logo + title : title + logo}</header>
-        <div class="grid">
-          ${cards.map(c => (c?.__pageBlock ? pageBlockHtml(c.__pageBlock, priceType, currency)
+        <div class="grid"${gridStyle}>
+          ${cards.map(c => (c?.__setHead ? `<div class="sethead"><div class="set">${esc(c.__setHead)}</div></div>`
+            : c?.__pageBlock ? pageBlockHtml(c.__pageBlock, priceType, currency)
             : c?.__rangeBlock ? rangeHtml(c.__rangeBlock, priceType, currency)
             : c?.__seriesBlock ? seriesHtml(c.__seriesBlock, priceType, currency) : cardHtml(c, priceType, currency))).join('')}
         </div>
@@ -884,7 +902,9 @@ html, body {
 /* Ряд вдвое ниже прежнего: кадр меньше, название мельче, две строки
    характеристик. Только для карточек прямо в сетке — карточки листа pdfPage,
    серии и линейки сохраняют свой размер. */
-.grid > .card .shot { height: 94pt; margin-top: 4pt; }
+/* На листе со строкой следующего сета ряды ниже (--row), кадр ужат на --cut */
+.grid > .card { height: var(--row, ${CARD_PITCH}pt); }
+.grid > .card .shot { height: calc(94pt - var(--cut, 0pt)); margin-top: 4pt; }
 .grid > .card .swatches { height: 11pt; margin-top: 3pt; gap: 2pt; }
 .grid > .card .sw { width: 11pt; height: 11pt; border-width: 0.6pt; }
 .grid > .card .head { margin-top: 3pt; padding-bottom: 5pt; border-bottom-width: 1pt; gap: 6pt; }
@@ -897,8 +917,18 @@ html, body {
 .grid > .card .specs .row:nth-child(n+3) { display: none; }
 /* Варианты с ценами («MINI 7-9 — 480 сом») не прячем: до четырёх строк,
    кадр за это ниже */
-.grid > .card--variants .shot { height: 66pt; }
+.grid > .card--variants .shot { height: calc(66pt - var(--cut, 0pt)); }
 .grid > .card--variants .specs .row:nth-child(-n+4) { display: flex; }
+
+/* ── Начало следующего сета посреди листа ────────────────────────────────── */
+.sethead {
+  grid-column: 1 / -1;
+  display: flex;
+  align-items: flex-end;
+  padding-bottom: 4pt;
+  border-bottom: 0.5pt solid ${RULE};
+}
+.sethead .set { font-size: 12pt; }
 
 /* ── Серия: блок на весь ряд ─────────────────────────────────────────────── */
 /* Слева главная модель: крупный снимок, под ним её подпись с ценой и общие
@@ -912,6 +942,8 @@ html, body {
   grid-template-columns: ${COL_W}pt ${COL_W}pt;
   column-gap: ${GUTTER}pt;
 }
+.grid > .series { height: calc(var(--row, ${CARD_PITCH}pt) * ${SERIES_ROWS}); }
+.grid > .series .se-hero { height: calc(232pt - ${SERIES_ROWS} * var(--cut, 0pt)); }
 .se-left { display: flex; flex-direction: column; min-width: 0; }
 .se-hero { height: 232pt; display: flex; align-items: flex-end; justify-content: center; }
 .se-hero img { max-width: 100%; max-height: 100%; object-fit: contain; }
@@ -1077,15 +1109,16 @@ function buildPages(groups, setName, priceType, currency, headFromGroups) {
   // Серия занимает полполосы (два ряда по две ячейки) и встаёт с начала ряда: если ряд уже
   // начат карточкой, его вторая ячейка остаётся пустой.
   const pages = [];
-  let cards = [], used = 0, section = '';
-  const flush = (pad = true) => {
+  // tracks — ряды листа по порядку: 'c' — ряд карточек, 'h' — строка нового сета.
+  // head — сет, с которого лист начинается: он и стоит в шапке.
+  let cards = [], used = 0, section = '', head = '', heads = 0, tracks = [];
+  const cap = () => rowsFit(heads) * COLS_PER_PAGE;
+  const flush = () => {
     if (!cards.length) return;
-    if (pad) { while (used < PER_PAGE) { cards.push(null); used++; } }
-    // Раздел, действующий к концу полосы: если новый начался в первой карточке,
-    // вся полоса уже про него.
-    pages.push(pageHtml(cards, section, pages.length + 1, priceType, currency));
-    cards = []; used = 0;
+    pages.push(pageHtml(cards, head, pages.length + 1, priceType, currency, tracks));
+    cards = []; used = 0; heads = 0; tracks = []; head = '';
   };
+  const padRow = () => { while (used % COLS_PER_PAGE) { cards.push(null); used++; } };
   // Разные роды товаров на одном листе не печатаем: фонарь рядом с
   // велопарковкой читается как случайный набор. Род — по слову в категории;
   // категории без рода (их большинство) друг другу лист не ломают.
@@ -1106,21 +1139,34 @@ function buildPages(groups, setName, priceType, currency, headFromGroups) {
   };
   let family = '';
   stream.forEach(({ product, section: sec }) => {
-    // Каждый сет — с нового листа: сет с сетом на одной полосе не делят
-    if (sec !== section && used) flush();
-    const fam = familyOf(product);
-    if (fam && family && fam !== family && used && sec === section) flush();
-    if (fam) family = fam;
+    const newSet = sec !== section;
     // Линейка — целая полоса: начинается с новой страницы
     const span = product?.__rangeBlock || product?.__pageBlock ? PER_PAGE
       : product?.__seriesBlock ? COLS_PER_PAGE * SERIES_ROWS : 1;
     if (span === PER_PAGE && used) flush();
+    // Следующий сет — на том же листе, с нового ряда под строкой с его названием
+    // (с 03.12.2026: раньше каждый сет начинался с нового листа, и после сета из
+    // одного-двух товаров пол-листа пустовало). Не влезает строка вместе с первым
+    // товаром — с нового листа, тогда сет назван в шапке.
+    if (newSet && used) {
+      padRow();
+      if (used + span <= rowsFit(heads + 1) * COLS_PER_PAGE) {
+        cards.push({ __setHead: sec }); heads++; tracks.push('h');
+      } else flush();
+    }
+    const fam = familyOf(product);
+    if (fam && family && fam !== family && used && !newSet) flush();
+    if (fam) family = fam;
     if (span > 1 && used % COLS_PER_PAGE) { cards.push(null); used++; }
-    if (used + span > PER_PAGE) flush();
+    if (used + span > cap()) flush();
+    if (!cards.length) head = sec;
+    if (used % COLS_PER_PAGE === 0) {
+      for (let r = 0; r < Math.ceil(span / COLS_PER_PAGE); r++) tracks.push('c');
+    }
     cards.push(product); used += span; section = sec;
-    if (used >= PER_PAGE) flush();
+    if (used >= cap()) flush();
   });
-  flush(false);
+  flush();
 
   return pages.join('');
 }
