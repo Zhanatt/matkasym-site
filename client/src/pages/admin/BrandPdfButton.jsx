@@ -9,6 +9,17 @@ import { readyPdfFor, brandReadyPdf, downloadReady } from '../../config/readyCat
 // своим переключателем; свой прятаем, чтобы их не было два.
 const PRICE_MODE_TO_TYPE = { retail: 'price', wholesale: 'priceWholesale', dealer: 'priceDealer', none: 'none' };
 
+// Производитель — то же правило, что у вкладок MATKASYM / КРОСС ТОВАРЫ в сете
+// (makerOf в AdminSets.jsx): явный значок важнее поставщика, привозной — кросс.
+function makerOf(p) {
+  if (p.productStatus === 'test_sale') return 'test';
+  if (p.maker === 'matkasym') return 'matkasym';
+  const company = (p.supplier?.company || '').trim();
+  if (company || p.isSupplied) return 'cross';
+  if (p.maker && p.maker !== 'matkasym') return 'cross';
+  return 'matkasym';
+}
+
 export default function BrandPdfButton({ brandKey, sets = [], brandLabel = 'Каталог', currency = 'сом', priceMode }) {
   const [loading,   setLoading]   = useState(false);
   const [progress,  setProgress]  = useState(0);
@@ -16,6 +27,8 @@ export default function BrandPdfButton({ brandKey, sets = [], brandLabel = 'Ка
   const priceType = priceMode ? (PRICE_MODE_TO_TYPE[priceMode] || 'price') : ownType;
   const timerRef = useRef(null);
   const [updating, setUpdating] = useState(false); // каталог изменился, ждём новый файл
+  // Чьи товары класть в каталог: все, только MATKASYM или только кросс-товары
+  const [makerFilter, setMakerFilter] = useState('all');
 
   // Каталог под встречу: не весь бренд, а отмеченные сеты — например, для
   // строительной компании щиты, фасад, урны и скамейки. null — отмечены все.
@@ -49,7 +62,8 @@ export default function BrandPdfButton({ brandKey, sets = [], brandLabel = 'Ка
     // Сервер сам проверяет, менялись ли данные. Файла ещё нет — собираем в браузере, как раньше.
     // Цены в файлах в сомах, для Казахстана всегда собираем.
     const onlyPicked = picked && picked.size === 1 ? [...picked][0] : null;
-    const ready = currency !== 'сом' ? null
+    // Готовые файлы собраны по всем товарам — при выборе производителя собираем заново.
+    const ready = currency !== 'сом' || makerFilter !== 'all' ? null
       : onlyPicked ? (priceType === 'price' ? readyPdfFor(onlyPicked, brandKey) : null)
       : !picked ? brandReadyPdf(brandKey, priceType) : null;
     if (ready) {
@@ -86,7 +100,8 @@ export default function BrandPdfButton({ brandKey, sets = [], brandLabel = 'Ка
       // палитре красок нужны и позиции без остатка
       const isKyzmat = brandKey === 'matkasym-kyzmat';
       const availableProducts = withModelColors(
-        allProducts.filter(isKyzmat ? (p => p.productStatus !== 'kit_part') : fitsCatalog).filter(p => isPicked(p.set)),
+        allProducts.filter(isKyzmat ? (p => p.productStatus !== 'kit_part') : fitsCatalog).filter(p => isPicked(p.set))
+          .filter(p => makerFilter === 'all' || makerOf(p) === makerFilter),
         allProducts);
 
       if (picked && picked.size === 0) {
@@ -149,6 +164,20 @@ export default function BrandPdfButton({ brandKey, sets = [], brandLabel = 'Ка
         <option value="none">Без цены</option>
       </select>
       )}
+
+      <select
+        value={makerFilter}
+        onChange={e => setMakerFilter(e.target.value)}
+        disabled={loading}
+        title="Чьи товары положить в каталог"
+        style={{ padding: '5px 8px', borderRadius: 6, border: '1.5px solid #e0e0e0',
+          fontSize: 12, background: makerFilter !== 'all' ? '#eef4ff' : '#fff',
+          color: makerFilter !== 'all' ? '#1a73e8' : '#333', cursor: 'pointer', outline: 'none' }}
+      >
+        <option value="all">Все товары</option>
+        <option value="matkasym">MATKASYM</option>
+        <option value="cross">Кросс товары</option>
+      </select>
 
       {sets.length > 1 && (
         <div ref={pickerRef} style={{ position: 'relative' }}>
