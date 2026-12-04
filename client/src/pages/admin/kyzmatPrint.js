@@ -919,12 +919,14 @@ async function withSpecs(groups) {
 const MOBILE = () => /Android|iPhone|iPad|iPod/i.test(navigator.userAgent)
   || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
 
-export async function printKyzmatCatalog(groups, priceType = 'price') {
+// openedWin — вкладка, открытая сразу по клику (см. BrandPdfButton): после
+// долгой сборки браузер уже не считает window.open ответом на нажатие и блокирует.
+export async function printKyzmatCatalog(groups, priceType = 'price', { win: openedWin } = {}) {
   const full = await withSpecs(groups);
   let html = kyzmatHtml(full, priceType, { base: location.origin });
   if (MOBILE()) html = html.replace('</head>', '<style>:root { --k: 0.88; }</style></head>');
 
-  const win = window.open('', '_blank');
+  const win = openedWin && !openedWin.closed ? openedWin : window.open('', '_blank');
   if (!win) throw new Error('Браузер заблокировал новое окно — разрешите всплывающие окна для сайта');
   win.document.open();
   win.document.write(html);

@@ -1317,7 +1317,7 @@ function mergePdfGroups(products) {
 }
 
 export async function printCatalog(groups, setName, priceType = 'price', brand = 'home', currency = 'сом',
-                                   { headFromGroups = true } = {}) {
+                                   { headFromGroups = true, win: openedWin } = {}) {
   // <base> обязателен: окно открывается как about:blank, и без него относительные
   // пути к шрифтам и логотипу разрешаются не от адреса сайта — печать уходит
   // системным шрифтом и без знака.
@@ -1345,7 +1345,9 @@ ${coverHtml(cover.title)}
 ${buildPages(groups, setName, priceType, currency, headFromGroups)}
 ${coverHtml(cover.end)}</body></html>`;
 
-  const win = window.open('', '_blank');
+  // openedWin — вкладка, открытая сразу по клику (см. BrandPdfButton): после
+  // долгой сборки браузер уже не считает window.open ответом на нажатие и блокирует.
+  const win = openedWin && !openedWin.closed ? openedWin : window.open('', '_blank');
   if (!win) throw new Error('Браузер заблокировал новое окно — разрешите всплывающие окна для сайта');
 
   win.document.open();

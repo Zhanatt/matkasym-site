@@ -20,6 +20,29 @@ function makerOf(p) {
   return 'matkasym';
 }
 
+// Пустая вкладка с заглушкой, пока каталог собирается; null — браузер заблокировал.
+function openPrintTab() {
+  const win = window.open('', '_blank');
+  if (!win) return null;
+  try {
+    win.document.write('<!doctype html><meta charset="utf-8"><title>Каталог…</title>'
+      + '<body style="font:15px system-ui,sans-serif;color:#555;display:flex;align-items:center;'
+      + 'justify-content:center;height:90vh">Собираем каталог… Вкладка обновится сама.</body>');
+  } catch { /* заглушка не обязательна */ }
+  return win;
+}
+
+// Понятная причина вместо общей фразы: ответ сервера, обрыв связи или текст ошибки.
+function pdfErrorReason(e) {
+  const data = e?.response?.data;
+  const server = typeof data === 'string' ? '' : (data?.message || data?.error);
+  if (server) return `сервер ответил «${server}»`;
+  if (e?.response?.status) return `сервер ответил кодом ${e.response.status}`;
+  if (e?.code === 'ECONNABORTED') return 'сервер слишком долго не отвечал, попробуйте ещё раз';
+  if (e?.message === 'Network Error') return 'нет связи с сервером, проверьте интернет и попробуйте ещё раз';
+  return e?.message || String(e || 'неизвестная причина');
+}
+
 export default function BrandPdfButton({ brandKey, sets = [], brandLabel = 'Каталог', currency = 'сом', priceMode }) {
   const [loading,   setLoading]   = useState(false);
   const [progress,  setProgress]  = useState(0);
@@ -66,6 +89,10 @@ export default function BrandPdfButton({ brandKey, sets = [], brandLabel = 'Ка
     const ready = currency !== 'сом' || makerFilter !== 'all' ? null
       : onlyPicked ? (priceType === 'price' ? readyPdfFor(onlyPicked, brandKey) : null)
       : !picked ? brandReadyPdf(brandKey, priceType) : null;
+    // Вкладку под каталог открываем прямо по нажатию: сборка идёт долго, и
+    // window.open после неё браузер уже не считает ответом на клик — блокирует,
+    // а пользователь видел только «Ошибка при создании PDF».
+    let win = ready ? null : openPrintTab();
     if (ready) {
       setLoading(true); setProgress(60);
       const done = await downloadReady(ready, () => setUpdating(true));
@@ -75,7 +102,9 @@ export default function BrandPdfButton({ brandKey, sets = [], brandLabel = 'Ка
         setTimeout(() => { setLoading(false); setProgress(0); }, 600);
         return;
       }
+      win = openPrintTab();
     }
+    const closeTab = () => { if (win && !win.closed) win.close(); };
     setLoading(true);
     setProgress(5);
 
@@ -84,6 +113,7 @@ export default function BrandPdfButton({ brandKey, sets = [], brandLabel = 'Ка
     }, 300);
 
     try {
+      if (!win) throw new Error('Браузер заблокировал новую вкладку с каталогом — разрешите всплывающие окна для этого сайта и нажмите «PDF» ещё раз');
       // brief=1 — иначе сервер отдаёт полные документы со всеми деталями
       // комплектов на девятьсот позиций, и запрос на Render (512 МБ) просто
       // не доезжает: прогресс доходил до 80% и вываливалась «Ошибка при
@@ -105,6 +135,7 @@ export default function BrandPdfButton({ brandKey, sets = [], brandLabel = 'Ка
         allProducts);
 
       if (picked && picked.size === 0) {
+        closeTab();
         alert('Не выбран ни один сет');
         clearInterval(timerRef.current);
         setLoading(false);
@@ -113,6 +144,7 @@ export default function BrandPdfButton({ brandKey, sets = [], brandLabel = 'Ка
       }
 
       if (availableProducts.length === 0) {
+        closeTab();
         alert(makerFilter !== 'all'
           ? `Нечего выгружать: в отмеченных сетах нет ${makerFilter === 'cross' ? 'кросс-товаров' : 'товаров MATKASYM'} с остатком`
           : 'Нечего выгружать: в каталог идут товары с остатком, детали комплектов в него не входят');
@@ -126,6 +158,7 @@ export default function BrandPdfButton({ brandKey, sets = [], brandLabel = 'Ка
       const pdfGroups = brandPdfGroups(availableProducts, sets, layouts, { withRest: !picked });
 
       if (pdfGroups.length === 0) {
+        closeTab();
         alert('Нет товаров для выгрузки');
         clearInterval(timerRef.current);
         setLoading(false);
@@ -136,14 +169,15 @@ export default function BrandPdfButton({ brandKey, sets = [], brandLabel = 'Ка
       const brand = brandKey === 'matkasym-kyzmat' ? 'kyzmat'
                   : brandKey === 'matkasym-shaar' ? 'shaar' : 'home';
 
-      if (isKyzmat) await printKyzmatCatalog(pdfGroups, priceType);
-      else await printCatalog(pdfGroups, brandLabel, priceType, brand, currency);
+      if (isKyzmat) await printKyzmatCatalog(pdfGroups, priceType, { win });
+      else await printCatalog(pdfGroups, brandLabel, priceType, brand, currency, { win });
 
       clearInterval(timerRef.current);
       setProgress(100);
     } catch (e) {
       console.error('Brand PDF error:', e);
-      alert('Ошибка при создании PDF');
+      closeTab();
+      alert(`Ошибка при создании PDF: ${pdfErrorReason(e)}`);
       clearInterval(timerRef.current);
     } finally {
       setTimeout(() => { setLoading(false); setProgress(0); }, 600);
