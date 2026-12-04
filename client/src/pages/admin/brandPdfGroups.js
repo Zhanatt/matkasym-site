@@ -51,7 +51,7 @@ export function brandPdfGroups(products, sets, layouts, { withRest = true } = {}
     if (!grouped[setKey]?.length) return;
     pdfGroups.push({
       setKey,
-      groupName: setLabels[setKey] || setKey,
+      groupName: setLabels[setKey] || (setKey === '_other' ? 'Прочее' : setKey),
       products: orderInSet(grouped[setKey], setKey, layouts[setKey]),
     });
   };

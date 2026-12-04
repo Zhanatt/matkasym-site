@@ -626,8 +626,12 @@ function coverHtml(src) {
 // Строка-разделитель, когда следующий сет начинается посреди листа
 const SETHEAD_H = 26;
 const GRID_H = CARD_PITCH * ROWS_PER_PAGE;
-// На листе с разделителями ряды чуть ниже — на столько ужимается кадр карточки
-const ROW_MIN = CARD_PITCH - 14;
+// На листе с разделителями ряды чуть ниже — на столько ужимается кадр карточки.
+// Ряд ужимаем настолько, чтобы четыре ряда помещались при любом числе строк
+// сетов (их на листе не больше трёх: под каждой хотя бы ряд, и верхний сет — в
+// шапке). Раньше ужимали на 14pt: при трёх сетах на листе влезало три ряда, и
+// следующий сет уходил на новый лист, оставляя внизу пустой ряд.
+const ROW_MIN = (GRID_H - (ROWS_PER_PAGE - 1) * SETHEAD_H) / ROWS_PER_PAGE;
 const rowsFit = heads => Math.min(ROWS_PER_PAGE, Math.floor((GRID_H - heads * SETHEAD_H) / ROW_MIN + 1e-6));
 
 function pageHtml(cards, setName, pageNumber, priceType, currency, tracks = []) {
