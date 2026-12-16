@@ -55,23 +55,14 @@ function saveFile({ url, filename }) {
   }).catch(() => { window.open(url, '_blank'); });
 }
 
-const WAIT_MS = 6 * 60 * 1000, POLL_MS = 8000;
-
 // true — файл отдан; false — файла нет, пусть кнопка собирает каталог сама.
-// Данные не менялись — сервер сразу отдаёт сохранённый файл. Изменились — идёт сборка: ждём её,
-// а если долго или сборка не запустилась, отдаём последний файл, новый будет к следующему разу.
-export async function downloadReady(ready, onUpdating) {
+// Данные не менялись — сервер сразу отдаёт сохранённый файл. Изменились — сервер запускает
+// сборку (10–15 минут), но её не ждём: сразу отдаём прошлый файл, новый будет к следующему разу.
+// Прошлого файла нет — кнопка тут же собирает каталог в браузере.
+export async function downloadReady(ready) {
   let info;
   try {
     ({ data: info } = await adminCatalogFile(ready.key));
-    if (info.status === 'building' && info.instant) {
-      onUpdating?.();
-      const until = Date.now() + WAIT_MS;
-      while (info.status === 'building' && Date.now() < until) {
-        await new Promise(r => setTimeout(r, POLL_MS));
-        ({ data: info } = await adminCatalogFile(ready.key));
-      }
-    }
   } catch {
     // Сервер недоступен: у свёрстанных каталогов есть постоянный адрес
     if (!ready.url) return false;
