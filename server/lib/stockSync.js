@@ -17,7 +17,7 @@ const { sendBufferStockAlerts, sendTelegramMessage } = require('./telegram');
 const { zoneOf } = require('./bufferZones');
 const {
   BASES, BASE_KEYS, isBaseKey, parseStockRows, parseTurnoverRows, looksLikeGroup, detectColumns, findSkuColumn,
-  STOCK_SUM_BASES, normName, normSku, normNameLoose, toInt, crossedBuffer, PRICE_TYPES,
+  STOCK_SUM_BASES, normName, normSku, normNameLoose, toInt, crossedBuffer, PRICE_TYPES, stripUnitTail,
 } = require('./stockBases');
 const { keyOfName } = require('./tubes');
 
@@ -255,7 +255,10 @@ async function applyStockUpload(buffer, baseKey, user, opts = {}) {
     stockMap = new Map();
     for (let i = dataStart; i < rows.length; i++) {
       const row  = rows[i];
-      const name = String(row[0] || '').trim();
+      // Хвост «, шт» / «, кг» отрезаем: с 16.12.2026 Make-in дописывает его к каждой
+      // позиции, и без этого ни один товар не находился по имени — остатки
+      // обнулялись, а сами строки уходили в «новые товары» и заводились дублями.
+      const name = stripUnitTail(String(row[0] || '').trim());
       if (!name) continue;
 
       const osnNum  = toInt(row[colOsn]);

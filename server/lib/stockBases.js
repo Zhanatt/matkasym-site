@@ -143,6 +143,13 @@ const isBaseKey = k => Object.prototype.hasOwnProperty.call(BASES, k);
 // «Гладильная доска SANIRA (M), шт» → «Гладильная доска SANIRA (M)»
 const stripUnit = name => name.replace(/,\s*[^,]*$/, '').trim();
 
+// Только известная единица измерения в хвосте: «Сушилка COMFORT(Серая), шт» →
+// «Сушилка COMFORT(Серая)». В отличие от stripUnit, запятую внутри названия не
+// трогает. Make-in с 16.12.2026 стал дописывать единицу к каждой позиции — имена
+// перестали совпадать с каталогом, остатки обнулились, а строки ушли в «новые товары».
+const UNIT_TAIL = /,\s*(шт|штук[аи]?|кг|г|гр|т|м|мм|см|м2|м²|кв\.?\s*м|м3|м³|л|п\.?\s*м|пог\.?\s*м|компл|комплект|к-т|упак|уп|пар[аы]?|рул|рулон|лист|набор)\.?\s*$/i;
+const stripUnitTail = name => String(name || '').replace(UNIT_TAIL, '').trim();
+
 // Есть ли единица измерения после последней запятой.
 // В выгрузке Matkasym это надёжный признак товара: у строк-групп
 // («01 TAZA KIYM,», «1 Готовая продукция/1640,») хвост пустой.
@@ -474,7 +481,7 @@ function parsePriceRows(rows, priceType, normName) {
 }
 
 module.exports = {
-  BASES, BASE_KEYS, isBaseKey, parseStockRows, parsePriceRows, parseTurnoverRows, stripUnit, looksLikeGroup,
+  BASES, BASE_KEYS, isBaseKey, parseStockRows, parsePriceRows, parseTurnoverRows, stripUnit, stripUnitTail, looksLikeGroup,
   normSku, normNameLoose, normName, toInt, crossedBuffer, detectColumns, findSkuColumn,
   COUNTRIES, basesOfCountry, STOCK_SUM_BASES, showcasePriceBase, writesShowcasePrice,
   PRICE_TYPES, PRICE_TYPE_KEYS, isPriceType, currencyOf, CURRENCY_SIGN, signOf, fmtMoney,
