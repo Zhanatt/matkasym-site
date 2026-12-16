@@ -83,6 +83,9 @@ if (cmd === 'task') {
     fs.writeFileSync('.site-change-data/products.jsonl', (cat.products || []).map(p => JSON.stringify(p)).join('\n'));
     fs.writeFileSync('.site-change-data/brands.json', JSON.stringify(cat.brands || [], null, 1));
     fs.writeFileSync('.site-change-data/suppliers.txt', (cat.suppliers || []).join('\n'));
+    // Остатки: последние загрузки из 1С (для отката) и журнал изменений за неделю
+    fs.writeFileSync('.site-change-data/stock-uploads.json', JSON.stringify(cat.stockUploads || [], null, 1));
+    fs.writeFileSync('.site-change-data/stock-log.jsonl', (cat.stockLog || []).map(l => JSON.stringify(l)).join('\n'));
     console.log(`каталог: ${cat.products?.length || 0} товаров`);
   } catch (e) { console.log('каталог не получен:', e.message); }
   out('title', t.title);

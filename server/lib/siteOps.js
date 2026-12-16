@@ -9,6 +9,9 @@ const mongoose = require('mongoose');
 const Product = require('../models/Product');
 const Brand = require('../models/Brand');
 const Supplier = require('../models/Supplier');
+const StockBackup = require('../models/StockBackup');
+const StockLog = require('../models/StockLog');
+const { BASES, isBaseKey } = require('./stockBases');
 
 // Что Claude может задавать товару. Остаток (stock) приходит из 1С, себестоимость видит
 // только владелец, комплекты и значок производителя — отдельная логика: их нет в списке.
@@ -36,10 +39,23 @@ async function catalogSnapshot() {
   const products = await Product.find({}, {
     sku: 1, name: 1, fullName: 1, brand: 1, set: 1, category: 1, color: 1, price: 1, priceWholesale: 1, priceDealer: 1,
     productStatus: 1, isSupplied: 1, 'supplier.company': 1, dimensions: 1, unit: 1, specs: 1, images: { $slice: 1 },
+    // Остатки — только чтобы видеть; менять их можно лишь операциями stockRollback / stockLink
+    stock: 1, stockByBase: 1, nameByBase: 1, createdAt: 1,
   }).lean();
   const brands = await Brand.find({}, { key: 1, label: 1, 'sets.key': 1, 'sets.label': 1 }).lean();
   const suppliers = await Supplier.find({}, { name: 1 }).lean();
-  return { products, brands, suppliers: suppliers.map(s => s.name) };
+  // Последние загрузки остатков из 1С (снимки перед ними — для отката)
+  const uploads = (await StockBackup.find({}, { items: 0 }).sort({ createdAt: -1 }).limit(15).lean()).map(b => ({
+    backupId: String(b._id), base: b.base, baseLabel: BASES[b.base]?.label || b.base, at: b.createdAt,
+    file: b.fileName, by: b.createdBy?.name || '', summary: b.summary || {}, restoredAt: b.restoredAt || null,
+    createdCards: (b.createdIds || []).length,
+  }));
+  // Журнал остатков за 7 дней — «посмотри последние изменения остатка»
+  const since = new Date(Date.now() - 7 * 24 * 3600 * 1000);
+  const stockLog = (await StockLog.find({ createdAt: { $gte: since } },
+    { productId: 1, productName: 1, sku: 1, delta: 1, fromStock: 1, toStock: 1, source: 1, base: 1, notInFile: 1, note: 1, createdAt: 1, 'changedBy.name': 1 })
+    .sort({ createdAt: -1 }).limit(5000).lean()).map(l => ({ ...l, changedBy: l.changedBy?.name || '' }));
+  return { products, brands, suppliers: suppliers.map(s => s.name), stockUploads: uploads, stockLog };
 }
 
 // Новая категория — не ошибка, но владелец должен это увидеть до утверждения
@@ -91,6 +107,44 @@ async function validateOps(raw) {
         if (kit) throw new Error(`входит в комплект «${kit.fullName || kit.name}» — сначала убрать из комплекта`);
         if (out.some(o => o.op === 'delete' && o.id === String(target._id))) throw new Error('уже в списке на удаление');
         out.push({ op: 'delete', id: String(target._id), data: { sku: target.sku }, label: `🗑 ${target.sku ? target.sku + ' · ' : ''}${target.fullName || target.name}`, changes: [{ field: 'Товар', to: 'удалить навсегда' }], note });
+      } else if (op?.op === 'stockRollback') {
+        // Откат последней загрузки остатков базы по снимку, сделанному перед ней
+        const b = op.backupId && mongoose.isValidObjectId(op.backupId)
+          ? await StockBackup.findById(op.backupId, { items: 0 }).lean()
+          : isBaseKey(op.base) ? await StockBackup.findOne({ base: op.base, restoredAt: null }, { items: 0 }).sort({ createdAt: -1 }).lean() : null;
+        if (!b) throw new Error(`нет загрузки остатков для отката (${op.backupId || op.base || '?'})`);
+        if (b.restoredAt) throw new Error('эту загрузку уже откатили');
+        const newer = await StockBackup.countDocuments({ base: b.base, restoredAt: null, createdAt: { $gt: b.createdAt } });
+        if (newer) throw new Error('после неё были другие загрузки этой базы — откатывать по очереди, с последней');
+        if (out.some(o => o.op === 'stockRollback' && o.data?.backupId === String(b._id))) throw new Error('уже в списке');
+        const label = BASES[b.base]?.label || b.base;
+        const when = new Date(b.createdAt).toLocaleString('ru', { timeZone: 'Asia/Bishkek', day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
+        out.push({ op: 'stockRollback', data: { backupId: String(b._id), base: b.base },
+          // Снимок без файла 1С — это восстановление скриптом: откат вернёт поломку, которую чинили
+          warn: b.sourceUrl ? undefined : 'это не загрузка из 1С, а ручное восстановление остатков — откат вернёт их в сломанное состояние',
+          label: `↩️ Откатить загрузку остатков «${label}» от ${when}${b.createdBy?.name ? ` (${b.createdBy.name})` : ''}`,
+          changes: [
+            { field: 'Файл', to: b.fileName || '—' },
+            { field: 'Что вернётся', to: `остатки базы как до загрузки${b.summary?.changed != null ? `: ${b.summary.changed} карточек` : ''}` },
+            ...((b.createdIds || []).length ? [{ field: 'Новые карточки из загрузки', to: `${b.createdIds.length} — пустые удалятся, заполненные останутся` }] : []),
+          ], note });
+      } else if (op?.op === 'stockLink') {
+        // Строка 1С = старая карточка под другим именем: имя 1С и остаток базы — на неё
+        if (!isBaseKey(op.base)) throw new Error(`неизвестная база 1С ${op.base}`);
+        const name = String(op.name || '').trim();
+        if (!name) throw new Error('нет названия строки из 1С');
+        const qty = Number(op.stock);
+        if (!Number.isFinite(qty) || qty < 0) throw new Error('остаток должен быть числом из выгрузки');
+        const target = op.id && mongoose.isValidObjectId(op.id) ? await Product.findById(op.id, { sku: 1, name: 1, fullName: 1, stockByBase: 1, nameByBase: 1 }).lean()
+          : op.sku ? await Product.findOne({ sku: op.sku }, { sku: 1, name: 1, fullName: 1, stockByBase: 1, nameByBase: 1 }).lean() : null;
+        if (!target) throw new Error(`товар не найден (${op.id || op.sku || '?'})`);
+        const label = BASES[op.base].label || op.base;
+        out.push({ op: 'stockLink', id: String(target._id), data: { base: op.base, name, stock: Math.floor(qty) },
+          label: `🔗 ${target.sku ? target.sku + ' · ' : ''}${target.fullName || target.name}`,
+          changes: [
+            { field: `Имя в 1С (${label})`, from: target.nameByBase?.[op.base] || '—', to: name },
+            { field: `Остаток ${label}`, from: target.stockByBase?.[op.base] || 0, to: Math.floor(qty) },
+          ], note });
       } else if (op?.op === 'supplier') {
         const name = String(op.name || '').trim();
         if (!name) throw new Error('нет названия поставщика');
@@ -119,7 +173,9 @@ async function applyOps(ops, user) {
   };
   const results = [];
   // Поставщики — первыми: товар привязывается к уже существующему (правило проекта)
-  const ordered = [...ops.filter(o => o.op === 'supplier'), ...ops.filter(o => o.op !== 'supplier')];
+  // Откат остатков — раньше связок: иначе снимок затёр бы только что связанные остатки
+  const first = ['supplier', 'stockRollback'];
+  const ordered = [...ops.filter(o => o.op === 'supplier'), ...ops.filter(o => o.op === 'stockRollback'), ...ops.filter(o => !first.includes(o.op))];
   for (const o of ordered) {
     if (o.error) continue;
     try {
@@ -133,6 +189,8 @@ async function applyOps(ops, user) {
         }
       } else if (o.op === 'update') await call('PATCH', `/products/${o.id}`, o.data);
       else if (o.op === 'delete') await call('DELETE', `/products/${o.id}`);
+      else if (o.op === 'stockRollback') await call('POST', `/stock-backups/${o.data.backupId}/restore`);
+      else if (o.op === 'stockLink') await call('POST', '/link-stock-item', { base: o.data.base, productId: o.id, name: o.data.name, stock: o.data.stock });
       o.applied = true;
       results.push({ label: o.label, ok: true });
     } catch (e) {
