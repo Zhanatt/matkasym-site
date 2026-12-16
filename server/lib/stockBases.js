@@ -205,9 +205,15 @@ const toNum = v => {
   return isNaN(n) ? 0 : n;
 };
 
+// «шт» в хвосте названия — единица измерения, а не часть имени. 1С дописывает её
+// по-разному: «…, шт», «… шт», «… шт.». 16.12.2026 из-за неё строки выгрузки не узнали
+// свои карточки: старые обнулились, а строки ушли в «новые товары» и завелись дублями.
+// «Плечики (4шт)» не трогаем: там перед «шт» цифра, это часть названия.
+const stripPcsTail = (s = '') => String(s).replace(/(?:\s*,\s*|\s+)шт\.?\s*$/i, '');
+
 // Имя для сравнения: 1С и сайт по-разному ставят кавычки и пробелы.
 const normName = (s = '') =>
-  String(s).toLowerCase().replace(/[«»"""''`]/g, '').replace(/\s+/g, ' ').trim();
+  stripPcsTail(String(s).toLowerCase().replace(/[«»"""''`]/g, '').replace(/\s+/g, ' ').trim()).trim();
 
 // Остаток из ячейки выгрузки: на складе не может лежать минус или полтора.
 const toInt = v => {
@@ -233,7 +239,7 @@ const CYR_TWINS = { 'а':'a','в':'b','е':'e','к':'k','м':'m','н':'h','о':'
 // Запасное сравнение имён, когда артикула в выгрузке нет: пробелы не значимы,
 // иначе «Эко мангал R10» и «Эко мангал R 10» считаются разными товарами
 // и остаток уезжает на дубликат.
-const normNameLoose = s => String(s || '')
+const normNameLoose = s => stripPcsTail(String(s || '').trim())
   .toLowerCase()
   .replace(/[«»"""''`]/g, '')
   .replace(/\s+/g, '')
@@ -481,7 +487,7 @@ function parsePriceRows(rows, priceType, normName) {
 }
 
 module.exports = {
-  BASES, BASE_KEYS, isBaseKey, parseStockRows, parsePriceRows, parseTurnoverRows, stripUnit, stripUnitTail, looksLikeGroup,
+  BASES, BASE_KEYS, isBaseKey, parseStockRows, parsePriceRows, parseTurnoverRows, stripUnit, stripUnitTail, stripPcsTail, looksLikeGroup,
   normSku, normNameLoose, normName, toInt, crossedBuffer, detectColumns, findSkuColumn,
   COUNTRIES, basesOfCountry, STOCK_SUM_BASES, showcasePriceBase, writesShowcasePrice,
   PRICE_TYPES, PRICE_TYPE_KEYS, isPriceType, currencyOf, CURRENCY_SIGN, signOf, fmtMoney,

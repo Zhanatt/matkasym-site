@@ -143,15 +143,21 @@ export const adminUploadPrices  = (file, type, base, onProgress)  => {
     onUploadProgress: e => onProgress && onProgress(Math.round((e.loaded * 100) / e.total)),
   });
 };
-export const adminConfirmStockItems = (base, items) => api.post('/admin/confirm-stock-items', { base, items });
-export const adminUploadStock   = (file, base, onProgress)  => {
+export const adminConfirmStockItems = (base, items, backupId) => api.post('/admin/confirm-stock-items', { base, items, backupId });
+// mode: 'preview' — только посчитать, 'confirm' — записать (после предпросмотра)
+export const adminUploadStock   = (file, base, onProgress, mode = 'preview')  => {
   const fd = new FormData();
   fd.append('file', file);
-  return api.post(`/admin/upload-stock?base=${base || 'makein'}`, fd, {
+  const q = mode === 'confirm' ? 'confirm=1' : 'dryRun=1';
+  return api.post(`/admin/upload-stock?base=${base || 'makein'}&${q}`, fd, {
     onUploadProgress: e => onProgress && onProgress(Math.round((e.loaded * 100) / e.total)),
   });
 };
 export const adminUndoStockUpload = (base) => api.post('/admin/undo-stock-upload', { base });
+export const adminStockBackups    = (limit = 10) => api.get(`/admin/stock-backups?limit=${limit}`);
+export const adminRestoreStockBackup = (id) => api.post(`/admin/stock-backups/${id}/restore`);
+// Строка выгрузки = старая карточка под другим именем: имя 1С и остаток — на неё
+export const adminLinkStockItem   = (payload) => api.post('/admin/link-stock-item', payload);
 // Решение по расхождению имени номенклатуры из отчёта загрузки остатков:
 // rename — взять имя из 1С на карточку (со stock — заодно вернуть обнулённый остаток),
 // keep — «в этой базе товар так и называется», больше не показывать.

@@ -4,7 +4,7 @@ import JSZip from 'jszip';
 import { signOf } from '../../utils/price';
 import * as pdfjsLib from 'pdfjs-dist';
 import pdfWorkerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
-import { adminGetBrands, adminStats, adminGetProducts, adminUploadStock, adminUploadPrices, adminUploadPhotos, adminPreviewNomenclature, adminConfirmNomenclature, adminConfirmStockItems, adminUndoStockUpload, adminNomenclatureName } from '../../api/index';
+import { adminGetBrands, adminStats, adminGetProducts, adminUploadStock, adminUploadPrices, adminUploadPhotos, adminPreviewNomenclature, adminConfirmNomenclature, adminConfirmStockItems, adminNomenclatureName, adminStockBackups, adminRestoreStockBackup, adminLinkStockItem } from '../../api/index';
 import { useAuth } from '../../context/AuthContext';
 import { canEditCatalog } from '../../constants/roles';
 import SearchSelect from '../../components/SearchSelect';
@@ -178,6 +178,10 @@ export default function AdminDashboard() {
   const [syncLoading,   setSyncLoading]   = useState(false);
   const [syncResult,    setSyncResult]    = useState(null);
   const [undoingStock,  setUndoingStock]  = useState(false);
+  // Предпросмотр загрузки остатков: { file, base, data } — пишем только после «Применить»
+  const [stockPreview,  setStockPreview]  = useState(null);
+  const [applyingStock, setApplyingStock] = useState(false);
+  const [linkBusy,      setLinkBusy]      = useState('');
   const [stockBase,     setStockBase]     = useState('makein');
   // Товары из выгрузки, которых нет в каталоге — ждут подтверждения
   const [newItems,      setNewItems]      = useState(null);   // { base, items: [{name, stock, buffer, isGroup, checked}] }
@@ -260,7 +264,7 @@ export default function AdminDashboard() {
       const r = await adminConfirmStockItems(newItems.base, items.map(i => {
         const [brand, set] = i.dest.split('::');
         return { name: i.name, stock: i.stock, buffer: i.buffer, brand, set };
-      }));
+      }), newItems.backupId);
       setSyncResult({ ok: true, msg: `✅ Добавлено товаров: ${r.data.added}${r.data.skipped ? `, пропущено: ${r.data.skipped}` : ''}` });
       // Добавленные уходят из списка, остальные остаются: сеты проставляют
       // партиями, и закрывать окно после первой значило бы грузить файл заново.
@@ -304,6 +308,47 @@ export default function AdminDashboard() {
     }
   };
 
+  // Связать строку выгрузки со старой карточкой: имя 1С и остаток уходят на неё,
+  // фото, цена и описание остаются. Новую карточку не заводим.
+  const linkNewItem = async (item, target) => {
+    setLinkBusy(item.name);
+    try {
+      await adminLinkStockItem({ base: newItems.base, productId: target.id, name: item.name, stock: item.stock, buffer: item.buffer });
+      setSyncResult({ ok: true, msg: `🔗 «${item.name}» связана с карточкой «${target.name}» — ${item.stock} шт.` });
+      setNewItems(n => {
+        const rest = n.items.filter(x => x.name !== item.name);
+        return rest.length ? { ...n, items: rest } : null;
+      });
+      adminStats().then(r => setStats(r.data)).catch(() => {});
+    } catch (err) {
+      setSyncResult({ ok: false, error: err?.response?.data?.error || 'Не удалось связать' });
+    } finally { setLinkBusy(''); }
+  };
+
+  // Откат последней загрузки базы — по снимку, сделанному перед ней
+  const undoLastStockUpload = async (base) => {
+    const label = STOCK_BASES.find(b => b.key === base)?.label || base;
+    let last;
+    try {
+      const r = await adminStockBackups(30);
+      last = (r.data || []).find(b => b.base === base && !b.restoredAt);
+    } catch (_) { /* покажем общую ошибку ниже */ }
+    if (!last) { setSyncResult({ ok: false, error: `Для базы «${label}» нет загрузки, которую можно откатить` }); return; }
+    const when = new Date(last.createdAt).toLocaleString('ru', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
+    const sum  = last.summary?.changed != null ? `, изменила ${last.summary.changed} карточек` : '';
+    if (!confirm(`Откатить загрузку остатков «${label}» от ${when}${last.createdBy?.name ? ` (${last.createdBy.name})` : ''}${sum}?\n\nОстатки, имена и артикулы 1С вернутся как были до неё.`)) return;
+    setUndoingStock(true);
+    try {
+      const r = await adminRestoreStockBackup(last._id);
+      setSyncResult({ ok: true, msg: `↩️ Загрузка «${label}» от ${when} откачена — возвращено ${r.data.restored} карточек${r.data.removedCards?.length ? `, удалено пустых новых: ${r.data.removedCards.length}` : ''}` });
+      setNewItems(null); setRenames(null);
+      adminStats().then(r => setStats(r.data)).catch(() => {});
+    } catch (err) {
+      setSyncResult({ ok: false, error: err?.response?.data?.error || 'Ошибка отката' });
+    } finally { setUndoingStock(false); }
+  };
+
+  // Шаг 1: файл → предпросмотр. Ничего не записывается.
   const handleStockUpload = async (e) => {
     const file = e.target.files[0];
     if (!file) return;
@@ -311,21 +356,39 @@ export default function AdminDashboard() {
     setProgress('stock', 0);
     setSyncResult(null);
     try {
-      const r = await adminUploadStock(file, stockBase, pct => setProgress('stock', pct));
+      const r = await adminUploadStock(file, stockBase, pct => setProgress('stock', pct), 'preview');
+      setStockPreview({ file, base: stockBase, data: r.data });
+    } catch (err) {
+      setSyncResult({ ok: false, error: err?.response?.data?.error || 'Ошибка загрузки' });
+    } finally {
+      setSyncLoading(false);
+      setProgress('stock', 0);
+      e.target.value = '';
+    }
+  };
+
+  // Шаг 2: «Применить» в предпросмотре — запись (сервер сначала делает снимок для отката)
+  const applyStockPreview = async () => {
+    const { file, base } = stockPreview;
+    setApplyingStock(true);
+    setSyncLoading(true);
+    try {
+      const r = await adminUploadStock(file, base, pct => setProgress('stock', pct), 'confirm');
+      setStockPreview(null);
       setSyncResult({ ok: true, ...r.data });
       adminStats().then(r => setStats(r.data)).catch(() => {});
-      // Товары из выгрузки, которых нет в каталоге: показываем на подтверждение.
-      // Галочка стоит только у похожих на товар — строки-группы («Итого», «01 TAZA KIYM») сняты.
+      // Новые строки: сначала предлагаем связать с похожей старой карточкой.
+      // Галочку «завести новую» ставим только там, где похожих нет вовсе.
       if (r.data.newItems?.length) {
         setNewItems({
           base: r.data.base,
           baseLabel: r.data.baseLabel,
-          // Строку, похожую на переименованную позицию, галочкой не отмечаем:
-          // заводить её как новый товар — значит получить дубль вместо правки имени.
-          items: r.data.newItems.map(i => ({ ...i, checked: !i.isGroup && !i.maybeRenamedFrom, dest: '' })),
+          backupId: r.data.backupId,
+          items: r.data.newItems.map(i => ({
+            ...i, checked: !i.isGroup && !i.maybeRenamedFrom && !(i.similar || []).length, dest: '',
+          })),
         });
       }
-      // Названия в этой базе: что переименовали в 1С и что разошлось с карточкой.
       if (r.data.renamed?.length || r.data.renameSuspects?.length || r.data.nameMismatch?.length) {
         setRenames({
           base:      r.data.base,
@@ -352,11 +415,12 @@ export default function AdminDashboard() {
         URL.revokeObjectURL(url);
       }
     } catch (err) {
+      setStockPreview(null);
       setSyncResult({ ok: false, error: err?.response?.data?.error || 'Ошибка загрузки' });
     } finally {
+      setApplyingStock(false);
       setSyncLoading(false);
       setProgress('stock', 0);
-      e.target.value = '';
     }
   };
 
@@ -717,6 +781,19 @@ export default function AdminDashboard() {
               {STOCK_BASES.map(b => <option key={b.key} value={b.key}>База: {b.label}</option>)}
             </select>
           )}
+          {canEdit && (
+            <button
+              onClick={() => undoLastStockUpload(stockBase)}
+              disabled={undoingStock || syncLoading}
+              title="Вернуть остатки выбранной базы как были до последней загрузки"
+              style={{
+                padding: '9px 14px', borderRadius: 8, border: '1.5px solid #e74c3c', background: '#fff',
+                color: '#e74c3c', fontWeight: 700, fontSize: 14,
+                cursor: undoingStock ? 'wait' : 'pointer', opacity: undoingStock || syncLoading ? .5 : 1,
+              }}>
+              {undoingStock ? 'Откатываю…' : '↩️ Откатить последнюю загрузку'}
+            </button>
+          )}
           {canEdit && [
             { key: 'stock',     label: `📥 Остатки ${STOCK_BASES.find(b => b.key === stockBase)?.label}`, color: '#2d7a3a', bg: '#e8f5e9', disabled: syncLoading, onChange: handleStockUpload, accept: '.xlsx' },
             // Кнопки цен — только те, что есть у выбранной базы
@@ -753,6 +830,73 @@ export default function AdminDashboard() {
           )}
         </div>
       </div>
+
+      {/* Предпросмотр загрузки остатков: цифры до записи. Применяется только по кнопке. */}
+      {stockPreview && (() => {
+        const d = stockPreview.data, p = d.preview || {};
+        const danger = (p.toZero || 0) > 100;
+        const Stat = ({ label, value, color }) => (
+          <div style={{ flex: '1 1 120px', padding: '10px 12px', borderRadius: 10, background: '#fafafa', border: '1px solid #eee' }}>
+            <div style={{ fontSize: 22, fontWeight: 800, color: color || '#111' }}>{value}</div>
+            <div style={{ fontSize: 12, color: '#777' }}>{label}</div>
+          </div>
+        );
+        return (
+          <div
+            style={{ position: 'fixed', top: 0, left: 0, right: 0, bottom: 0, background: 'rgba(0,0,0,.5)', zIndex: 9999, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 16 }}
+            onClick={() => !applyingStock && setStockPreview(null)}
+          >
+            <div style={{ background: '#fff', borderRadius: 16, width: '100%', maxWidth: 680, maxHeight: '85vh', display: 'flex', flexDirection: 'column', padding: 22 }} onClick={e => e.stopPropagation()}>
+              <div style={{ fontSize: 18, fontWeight: 800, color: '#111' }}>
+                Предпросмотр: остатки базы «{d.baseLabel}»
+              </div>
+              <div style={{ fontSize: 12.5, color: '#888', margin: '6px 0 14px' }}>
+                Файл «{stockPreview.file.name}». Пока ничего не записано. Перед записью сохранится снимок —
+                загрузку можно будет откатить кнопкой «Откатить последнюю загрузку».
+                {d.warehouses?.length > 0 && <> Склады: {d.warehouses.join(' + ')}.</>}
+              </div>
+              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginBottom: 12 }}>
+                <Stat label="изменится карточек" value={p.changed || 0} />
+                <Stat label="обнулится" value={p.toZero || 0} color={p.toZero ? '#c0392b' : undefined} />
+                <Stat label="вырастет / уменьшится" value={`${p.increased || 0} / ${p.decreased || 0}`} />
+                <Stat label="новых строк — без карточки" value={p.newRows || 0} color={p.newRows ? '#b45309' : undefined} />
+              </div>
+              {danger && (
+                <div style={{ padding: '10px 12px', borderRadius: 10, background: '#fff0f0', border: '1.5px solid #e74c3c', color: '#c0392b', fontSize: 13, fontWeight: 700, marginBottom: 12 }}>
+                  🛑 Обнуляется очень много карточек — проверьте, та ли выбрана база и тот ли отчёт выгружен.
+                </div>
+              )}
+              <div style={{ flex: 1, overflowY: 'auto', border: '1px solid #eee', borderRadius: 10 }}>
+                {(p.zeroedSample || []).length > 0 && (
+                  <div style={{ padding: '8px 12px', fontSize: 12, fontWeight: 800, color: '#c0392b', background: '#fff7f7' }}>Обнулятся (самые крупные)</div>
+                )}
+                {(p.zeroedSample || []).map(c => (
+                  <div key={'z' + c.id} style={{ display: 'flex', gap: 10, padding: '6px 12px', borderBottom: '1px solid #f5f5f5', fontSize: 13 }}>
+                    <span style={{ flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{c.name}</span>
+                    <span style={{ fontWeight: 700, color: '#c0392b', whiteSpace: 'nowrap' }}>{c.from} → 0</span>
+                  </div>
+                ))}
+                <div style={{ padding: '8px 12px', fontSize: 12, fontWeight: 800, color: '#444', background: '#fafafa' }}>Крупнейшие изменения</div>
+                {(p.changesSample || []).map(c => (
+                  <div key={'c' + c.id} style={{ display: 'flex', gap: 10, padding: '6px 12px', borderBottom: '1px solid #f5f5f5', fontSize: 13 }}>
+                    <span style={{ flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{c.name}</span>
+                    <span style={{ fontWeight: 700, color: c.to > c.from ? '#2d7a3a' : '#c0392b', whiteSpace: 'nowrap' }}>{c.from} → {c.to}</span>
+                  </div>
+                ))}
+                {!(p.changesSample || []).length && <div style={{ padding: 12, fontSize: 13, color: '#888' }}>Остатки не меняются</div>}
+              </div>
+              <div style={{ display: 'flex', gap: 10, justifyContent: 'flex-end', marginTop: 14 }}>
+                <button onClick={() => setStockPreview(null)} disabled={applyingStock}
+                  style={{ padding: '9px 16px', borderRadius: 9, border: '1.5px solid #e5e5e5', background: '#fff', color: '#555', fontSize: 13.5, fontWeight: 700, cursor: 'pointer' }}>Отмена</button>
+                <button onClick={applyStockPreview} disabled={applyingStock}
+                  style={{ padding: '9px 18px', borderRadius: 9, border: 'none', background: danger ? '#c0392b' : '#2d7a3a', color: '#fff', fontSize: 13.5, fontWeight: 700, cursor: applyingStock ? 'wait' : 'pointer', opacity: applyingStock ? .6 : 1 }}>
+                  {applyingStock ? 'Применяю…' : danger ? 'Всё равно применить' : 'Применить'}
+                </button>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
 
       {/* Товары из выгрузки, которых нет в каталоге — подтверждение перед созданием.
           Не добавляем молча: в выгрузке кроме товаров есть строки-группы и сырьё. */}
@@ -821,6 +965,25 @@ export default function AdminDashboard() {
                       </span>
                     )}
                   </label>
+                  {/* Похожие старые карточки: связать — и дубль не появится */}
+                  {!it.isGroup && (it.similar || []).length > 0 && (
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: 3, flexShrink: 0, maxWidth: 230 }}>
+                      {it.similar.slice(0, 2).map(sm => (
+                        <button key={sm.id}
+                          onClick={() => linkNewItem(it, sm)}
+                          disabled={!!linkBusy || sm.takenInFile}
+                          title={sm.takenInFile ? 'Эта карточка уже получила остаток из другой строки файла' : `Связать со старой карточкой «${sm.name}» (${sm.score}%) — фото, цена и описание останутся`}
+                          style={{
+                            padding: '3px 8px', borderRadius: 7, border: '1.5px solid #c7d2fe', background: '#f5f7ff',
+                            color: '#1d4ed8', fontSize: 11.5, fontWeight: 700, textAlign: 'left',
+                            cursor: linkBusy ? 'wait' : sm.takenInFile ? 'not-allowed' : 'pointer', opacity: sm.takenInFile ? .45 : 1,
+                            overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
+                          }}>
+                          {linkBusy === it.name ? '…' : `🔗 ${sm.name} · ${sm.score}%`}
+                        </button>
+                      ))}
+                    </div>
+                  )}
                   {/* Сет у строки свой: щиты и урны из одной выгрузки идут в разные. */}
                   <select
                     value={it.dest}
@@ -911,20 +1074,9 @@ export default function AdminDashboard() {
               : `❌ ${syncResult.error}`}
           </span>
           <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexShrink: 0 }}>
-            {syncResult.ok && syncResult.base && syncResult.zeroed > 0 && (
+            {syncResult.ok && syncResult.base && syncResult.backupId && !syncResult.msg && (
               <button
-                onClick={async () => {
-                  if (!confirm(`Откатить последнюю загрузку остатков базы ${syncResult.baseLabel}?`)) return;
-                  setUndoingStock(true);
-                  try {
-                    const r = await adminUndoStockUpload(syncResult.base);
-                    setSyncResult({ ok: true, msg: `↩️ Откат выполнен — восстановлено ${r.data.restored} товаров` });
-                  } catch (err) {
-                    setSyncResult({ ok: false, error: err?.response?.data?.error || 'Ошибка отката' });
-                  } finally {
-                    setUndoingStock(false);
-                  }
-                }}
+                onClick={() => undoLastStockUpload(syncResult.base)}
                 disabled={undoingStock}
                 style={{
                   padding: '5px 12px', borderRadius: 7, border: '1.5px solid #e74c3c',

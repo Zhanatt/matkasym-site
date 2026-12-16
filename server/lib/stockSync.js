@@ -12,6 +12,7 @@ const SITE_URL = process.env.SITE_URL || 'https://matkasym-site.onrender.com';
 
 const Product  = require('../models/Product');
 const StockLog = require('../models/StockLog');
+const StockBackup = require('../models/StockBackup');
 const { uploadRawBuffer } = require('./media');
 const { sendBufferStockAlerts, sendTelegramMessage } = require('./telegram');
 const { zoneOf } = require('./bufferZones');
@@ -106,6 +107,27 @@ function detectBase(rows) {
   if (detectColumns(rows, BASES.qtop))     hit.push('qtop');
   if (looksLikeTurnover(rows))             hit.push('tubes');
   return hit.length === 1 ? hit[0] : '';
+}
+
+/**
+ * Выгрузка точно от выбранной базы? Иначе — ошибка с подсказкой, какая база похожа.
+ * Make-in разбирается старым парсером с запасными колонками: на чужом файле он не
+ * падает, а молча читает пустые ячейки и обнуляет весь каталог. Поэтому для него
+ * требуем узнаваемую шапку («Товар» + коммерческий склад).
+ */
+function assertFileMatchesBase(rows, baseKey) {
+  const detected = detectBase(rows);
+  const label = k => BASES[k]?.label || k;
+  if (detected && detected !== baseKey) {
+    throw new Error(
+      `Файл похож на выгрузку базы «${label(detected)}», а выбрана «${label(baseKey)}». ` +
+      `Выберите базу «${label(detected)}» или проверьте, тот ли отчёт выгружен. Остатки не изменены.`);
+  }
+  if (BASES[baseKey].legacyParser && !looksLikeMakein(rows)) {
+    throw new Error(
+      `Не узнаю выгрузку Make-in: нет шапки «Товар» со складами «Основной» и «Коммерческий». ` +
+      `Загрузка такого файла обнулила бы остатки Make-in у всего каталога. Остатки не изменены.`);
+  }
 }
 
 // Буферный запас товара: 1С ведёт минимум по каждому складу отдельно —
@@ -230,10 +252,18 @@ async function notifyRenames(baseKey, renamed, suspects) {
  */
 async function applyStockUpload(buffer, baseKey, user, opts = {}) {
   if (!isBaseKey(baseKey)) throw new Error(`Неизвестная база 1С: ${baseKey}`);
+  // dryRun — предпросмотр: всё посчитать, ничего не записать и никому не написать
+  const dryRun = !!opts.dryRun;
 
   const wb   = xlsx.read(buffer, { type: 'buffer' });
   const ws   = wb.Sheets[wb.SheetNames[0]];
   const rows = xlsx.utils.sheet_to_json(ws, { header: 1, defval: '' });
+
+  // Файл не той базы — отказ, а не «попробуем». 16.12.2026 выгрузку Matkasym
+  // («Товар, Ед.изм», склады ГП) загрузили кнопкой Make-in: шапку Make-in парсер не
+  // нашёл, взял запасные колонки, ни одно имя не совпало, и у 551 товара обнулился
+  // остаток Make-in. Запасные колонки остались только для файлов, похожих на Make-in.
+  assertFileMatchesBase(rows, baseKey);
 
   // Make-in разбираем прежним парсером — формат его выгрузки не менялся
   let stockMap, warehouses = [], looseMap = new Map(), skuMap = new Map(), hasSku = false;
@@ -255,9 +285,8 @@ async function applyStockUpload(buffer, baseKey, user, opts = {}) {
     stockMap = new Map();
     for (let i = dataStart; i < rows.length; i++) {
       const row  = rows[i];
-      // Хвост «, шт» / «, кг» отрезаем: с 16.12.2026 Make-in дописывает его к каждой
-      // позиции, и без этого ни один товар не находился по имени — остатки
-      // обнулялись, а сами строки уходили в «новые товары» и заводились дублями.
+      // Хвост «, шт» / «, кг» отрезаем: в выгрузках формата «Товар, Ед.изм» он стоит
+      // у каждой позиции, и без этого ни один товар не находился по имени.
       const name = stripUnitTail(String(row[0] || '').trim());
       if (!name) continue;
 
@@ -281,7 +310,7 @@ async function applyStockUpload(buffer, baseKey, user, opts = {}) {
   // База труб обслуживает только свой сет: остальной каталог она не видит и,
   // главное, не обнуляет — иначе один файл на 20 строк прошёлся бы по всем 1442.
   const scope = BASES[baseKey].set ? { set: BASES[baseKey].set } : {};
-  const products = await Product.find(scope, '_id fullName name sku skuByBase nameByBase nameAckByBase category price priceWholesale priceCost stock stockByBase inBase bufferStock bufferByBase brand supplier.company isKit kitType kitParts');
+  const products = await Product.find(scope, '_id fullName name sku set skuByBase nameByBase nameAckByBase category price priceWholesale priceCost stock stockByBase inBase bufferStock bufferByBase brand supplier.company isKit kitType kitParts');
 
   // Товар из выгрузки ищем по артикулу, а не по названию: в разных базах 1С одну
   // и ту же позицию пишут по-разному («Эко мангал R10» / «Эко мангал R 10»), и остаток
@@ -338,6 +367,10 @@ async function applyStockUpload(buffer, baseKey, user, opts = {}) {
   const notFoundRows = [];
   const stockLogDocs = [];
   const bufferAlerts = [];
+  // Для предпросмотра: что изменится у каждого товара и расчётные остатки по базам
+  const changes = [];
+  const newByBaseById = new Map();
+  const matchedIds = new Set();
   const changedBy = user ? { id: user._id, name: user.name, email: user.email } : {};
 
   // Комплекты собираются из деталей и собственной номенклатуры в 1С не имеют:
@@ -467,6 +500,12 @@ async function applyStockUpload(buffer, baseKey, user, opts = {}) {
     // как раз и пригодится, чтобы найти его в следующем файле.
     if (row) priceSet[`nameByBase.${baseKey}`] = rowName;
 
+    newByBaseById.set(String(p._id), byBase);
+    if (row) matchedIds.add(String(p._id));
+    if (newStock !== oldStock) {
+      changes.push({ id: String(p._id), name: p.fullName || p.name || '', from: oldStock, to: newStock, notInFile: !row });
+    }
+
     return { updateOne: { filter: { _id: p._id }, update: { $set: {
       ...priceSet,
       stock: newStock, inStock, stockStatus: inStock ? 'in_stock' : 'out_of_stock',
@@ -477,7 +516,17 @@ async function applyStockUpload(buffer, baseKey, user, opts = {}) {
       [`skuByBase.${baseKey}`]:   skuBase[baseKey],
     } } } };
   });
-  if (ops.length) await Product.bulkWrite(ops, { ordered: false });
+  // Файл в хранилище до записи: его ссылкой помечены и журнал, и снимок для отката
+  let excelSourceUrl = '';
+  let backupId = null;
+  if (!dryRun) {
+    try {
+      excelSourceUrl = await uploadRawBuffer(buffer, 'matkasym/stock-uploads', `stock_${Date.now()}`);
+    } catch (_) {}
+    // Снимок до записи. Без него загрузку не применяем: откатить было бы нечем.
+    backupId = await saveBackup(products, baseKey, user, excelSourceUrl, opts.fileName);
+  }
+  if (!dryRun && ops.length) await Product.bulkWrite(ops, { ordered: false });
 
   // Пропал из выгрузки — возможно, не пропал, а переименован. Строки, не доставшиеся
   // никому, сравниваем с пропавшими товарами по словам. Остаток такому товару уже
@@ -497,7 +546,9 @@ async function applyStockUpload(buffer, baseKey, user, opts = {}) {
   if (depKits.length) {
     const partIds = depKits.flatMap(k => k.kitParts.map(part => part.product).filter(Boolean));
     const parts   = await Product.find({ _id: { $in: partIds } }, '_id stockByBase').lean();
-    const partById = new Map(parts.map(p => [String(p._id), p]));
+    // В предпросмотре в базу ничего не записано — остатки деталей берём расчётные
+    const partById = new Map(parts.map(p => [String(p._id),
+      dryRun && newByBaseById.has(String(p._id)) ? { ...p, stockByBase: newByBaseById.get(String(p._id)) } : p]));
 
     const kitOps = [];
     for (const kit of depKits) {
@@ -529,29 +580,25 @@ async function applyStockUpload(buffer, baseKey, user, opts = {}) {
         notInFile:   false,
         changedBy,
       });
+      changes.push({ id: String(kit._id), name: kit.fullName || kit.name || '', from: oldStock, to: newStock, notInFile: false, kit: true });
       kitOps.push({ updateOne: { filter: { _id: kit._id }, update: { $set: {
         stock: newStock, inStock: newStock > 0, stockStatus: newStock > 0 ? 'in_stock' : 'out_of_stock',
         ...Object.fromEntries(BASE_KEYS.map(b => [`stockByBase.${b}`, byBase[b]])),
       } } } });
     }
-    if (kitOps.length) await Product.bulkWrite(kitOps, { ordered: false });
+    if (!dryRun && kitOps.length) await Product.bulkWrite(kitOps, { ordered: false });
     kitsUpdated = kitOps.length;
   }
 
-  if (bufferAlerts.length) sendBufferStockAlerts(bufferAlerts).catch(e => console.error('[BufferAlert]', e.message));
+  if (!dryRun && bufferAlerts.length) sendBufferStockAlerts(bufferAlerts).catch(e => console.error('[BufferAlert]', e.message));
 
   // Клиенты Telegram-магазина, которые просили сообщить о поступлении: ищем в логах
   // переходы 0 → есть остаток. Делаем это здесь, а не в отдельном обходе базы,
   // потому что только тут известно, каким был остаток ДО выгрузки.
-  require('./shopNotify').notifyRestocked(stockLogDocs)
+  if (!dryRun) require('./shopNotify').notifyRestocked(stockLogDocs)
     .catch(e => console.error('[shopNotify]', e.message));
 
-  // Upload Excel to Cloudinary for source link, then save logs
-  let excelSourceUrl = '';
-  try {
-    excelSourceUrl = await uploadRawBuffer(buffer, 'matkasym/stock-uploads', `stock_${Date.now()}`);
-  } catch (_) {}
-  if (stockLogDocs.length) {
+  if (!dryRun && stockLogDocs.length) {
     const docsWithUrl = stockLogDocs.map(d => ({ ...d, sourceUrl: excelSourceUrl }));
     await StockLog.insertMany(docsWithUrl, { ordered: false });
   }
@@ -612,14 +659,32 @@ async function applyStockUpload(buffer, baseKey, user, opts = {}) {
   }
   newItems.sort((a, b) => b.stock - a.stock);
 
+  // К каждой «новой» строке — похожие карточки каталога. Новую карточку из выгрузки
+  // сначала предлагаем связать со старой: 16.12.2026 так завели 85 дублей, у которых
+  // не было ни фото, ни цен, а у оригиналов остаток пропал.
+  const similarIndex = buildSimilarIndex(products.filter(p => !p.isKit));
+  for (const it of newItems) {
+    if (it.isGroup) { it.similar = []; continue; }
+    it.similar = findSimilar(similarIndex, it.name, 3).map(s => ({
+      ...s,
+      // Карточка уже получила свою строку из этого файла — связь с ней перебьёт ту
+      takenInFile: matchedIds.has(s.id),
+    }));
+  }
+
   // Загрузку из админки владелец видит на экране, но переименование — вещь, о которой
   // надо узнать, даже если файл залил редактор со своего компьютера.
-  if (opts.notifyTelegram && (renamed.length || renameSuspects.length)) {
+  if (!dryRun && opts.notifyTelegram && (renamed.length || renameSuspects.length)) {
     notifyRenames(baseKey, renamed, renameSuspects)
       .catch(e => console.error('[stockSync] уведомление о переименовании:', e.message));
   }
 
-  console.log(`[upload-stock] ${new Date().toISOString()} base=${baseKey} rows=${stockMap.size} matched=${matched} (sku=${bySku} name=${byName} prev=${byPrevName} loose=${byLoose} tube=${byTube}) renamed=${renamed.length} maybeRenamed=${renameSuspects.length} nameMismatch=${nameMismatch.length} prices=${pricesUpdated} skuLearned=${skuLearned} zeroed=${zeroed} buffers=${buffersUpdated} kits=${kitsUpdated} new=${newItems.length} warehouses=${warehouses.join(' + ') || 'legacy'}`);
+  if (!dryRun && backupId) {
+    await StockBackup.updateOne({ _id: backupId }, { $set: { summary: { matched, zeroed, changed: changes.length } } })
+      .catch(e => console.error('[stockSync] итог в снимок:', e.message));
+  }
+
+  console.log(`[upload-stock${dryRun ? ' preview' : ''}] ${new Date().toISOString()} base=${baseKey} rows=${stockMap.size} matched=${matched} (sku=${bySku} name=${byName} prev=${byPrevName} loose=${byLoose} tube=${byTube}) renamed=${renamed.length} maybeRenamed=${renameSuspects.length} nameMismatch=${nameMismatch.length} prices=${pricesUpdated} skuLearned=${skuLearned} zeroed=${zeroed} buffers=${buffersUpdated} kits=${kitsUpdated} new=${newItems.length} warehouses=${warehouses.join(' + ') || 'legacy'}`);
 
   return {
     success: true, base: baseKey, baseLabel: BASES[baseKey].label, warehouses,
@@ -632,7 +697,140 @@ async function applyStockUpload(buffer, baseKey, user, opts = {}) {
     renamed, renameSuspects, nameMismatch,
     pricesUpdated, unit: BASES[baseKey].unit || 'шт',
     hasSkuColumn: hasSku, skuLearned,
+    dryRun, backupId: backupId ? String(backupId) : null,
+    // Для служебных скриптов: расчётный остаток каждой карточки по базам
+    ...(opts.returnStocks ? { stocksByBase: Object.fromEntries(newByBaseById) } : {}),
+    // Сводка для предпросмотра: сколько изменится, сколько обнулится, сколько вырастет
+    preview: summarizeChanges(changes, newItems),
   };
+}
+
+function summarizeChanges(changes, newItems) {
+  const zeroedList = changes.filter(c => c.to === 0 && c.from > 0);
+  const up   = changes.filter(c => c.to > c.from);
+  const down = changes.filter(c => c.to < c.from && c.to > 0);
+  const byDrop = (a, b) => (b.from - b.to) - (a.from - a.to);
+  return {
+    changed:   changes.length,
+    toZero:    zeroedList.length,
+    increased: up.length,
+    decreased: down.length,
+    newRows:   newItems.filter(i => !i.isGroup).length,
+    // Обнуление крупных остатков — первый признак не того файла: показываем их первыми
+    zeroedSample: zeroedList.sort(byDrop).slice(0, 30),
+    changesSample: [...changes].sort((a, b) => Math.abs(b.to - b.from) - Math.abs(a.to - a.from)).slice(0, 30),
+  };
+}
+
+// ── Похожие карточки для «новых» строк ──────────────────────────────────────
+// Порог ниже, чем у догадок о переименовании: здесь мы ничего не применяем,
+// а только подсказываем человеку, с какой карточкой связать строку.
+const SIMILAR_SUGGEST_MIN = 0.5;
+
+// Окончания режем: «Розовый» и «розовая» — одно и то же слово
+const stemTokens = name => [...new Set(nameTokens(name).map(t => (t.length > 5 ? t.slice(0, 5) : t)))];
+
+function buildSimilarIndex(products) {
+  const items = products.map(p => ({ p, tokens: stemTokens(p.fullName || p.name || '') }));
+  const byToken = new Map();
+  items.forEach((it, i) => it.tokens.forEach(t => {
+    if (!byToken.has(t)) byToken.set(t, []);
+    byToken.get(t).push(i);
+  }));
+  return { items, byToken };
+}
+
+function findSimilar({ items, byToken }, name, limit) {
+  const tokens = stemTokens(name);
+  if (!tokens.length) return [];
+  const cand = new Set();
+  for (const t of tokens) for (const i of byToken.get(t) || []) cand.add(i);
+  const out = [];
+  for (const i of cand) {
+    const other = items[i].tokens;
+    const common = tokens.filter(t => other.includes(t)).length;
+    const score = common / Math.max(tokens.length, other.length);
+    if (score >= SIMILAR_SUGGEST_MIN && common >= 2) out.push({ i, score });
+  }
+  return out.sort((a, b) => b.score - a.score).slice(0, limit).map(({ i, score }) => {
+    const p = items[i].p;
+    return {
+      id: String(p._id), name: p.fullName || p.name || '', sku: p.sku || '',
+      set: p.set || '', stock: p.stock || 0, score: Math.round(score * 100),
+    };
+  });
+}
+
+// ── Снимок перед загрузкой ──────────────────────────────────────────────────
+const BACKUP_KEEP = 30;
+const plain = v => (v && typeof v.toObject === 'function' ? v.toObject() : (v || {}));
+
+async function saveBackup(products, baseKey, user, sourceUrl, fileName) {
+  const doc = await StockBackup.create({
+    base: baseKey, sourceUrl, fileName: fileName || '',
+    createdBy: user ? { id: user._id, name: user.name, email: user.email } : {},
+    items: products.map(p => ({
+      p: p._id, name: p.fullName || p.name || '', sku: p.sku || '', set: p.set || '',
+      stock: p.stock || 0, bufferStock: p.bufferStock || 0,
+      stockByBase: plain(p.stockByBase), inBase: plain(p.inBase), bufferByBase: plain(p.bufferByBase),
+      nameByBase: plain(p.nameByBase), skuByBase: plain(p.skuByBase),
+    })),
+  });
+  // Старые снимки чистим: каждый — весь каталог, а база на бесплатном тарифе
+  const old = await StockBackup.find({}, '_id').sort({ createdAt: -1 }).skip(BACKUP_KEEP).lean();
+  if (old.length) await StockBackup.deleteMany({ _id: { $in: old.map(o => o._id) } });
+  return doc._id;
+}
+
+/**
+ * Откат загрузки по снимку: возвращает остатки, признаки баз, имена и артикулы 1С,
+ * удаляет записи журнала этой загрузки и карточки, заведённые из неё, если их ещё
+ * не наполнили (нет фото и цены). Комплекты возвращаются вместе со всеми: они в снимке.
+ */
+async function restoreBackup(backupId, user) {
+  const b = await StockBackup.findById(backupId);
+  if (!b) throw new Error('Снимок не найден');
+  if (b.restoredAt) throw new Error('Эту загрузку уже откатили');
+
+  const ops = b.items.map(it => ({ updateOne: { filter: { _id: it.p }, update: { $set: {
+    stock: it.stock || 0, inStock: (it.stock || 0) > 0,
+    stockStatus: (it.stock || 0) > 0 ? 'in_stock' : 'out_of_stock',
+    bufferStock: it.bufferStock || 0,
+    stockByBase: it.stockByBase || {}, inBase: it.inBase || {}, bufferByBase: it.bufferByBase || {},
+    nameByBase: it.nameByBase || {}, skuByBase: it.skuByBase || {},
+  } } } }));
+  if (ops.length) await Product.bulkWrite(ops, { ordered: false });
+
+  let logsRemoved = 0;
+  if (b.sourceUrl) {
+    const r = await StockLog.deleteMany({ sourceUrl: b.sourceUrl, base: b.base, source: 'excel' });
+    logsRemoved = r.deletedCount || 0;
+  }
+
+  // Заведённые из этой выгрузки карточки: пустые удаляем, наполненные оставляем
+  const removed = [], kept = [];
+  if (b.createdIds?.length) {
+    const created = await Product.find({ _id: { $in: b.createdIds } }, '_id fullName images price description').lean();
+    for (const p of created) {
+      const touched = (p.images || []).length || p.price > 0 || (p.description || '').trim();
+      (touched ? kept : removed).push(p);
+    }
+    if (removed.length) await Product.deleteMany({ _id: { $in: removed.map(p => p._id) } });
+  }
+
+  b.restoredAt = new Date();
+  b.restoredBy = user ? { name: user.name, email: user.email } : {};
+  await b.save();
+  console.log(`[stock-restore] base=${b.base} backup=${b._id} restored=${ops.length} logs=${logsRemoved} removedCards=${removed.length} keptCards=${kept.length}`);
+  return {
+    base: b.base, baseLabel: BASES[b.base]?.label || b.base, restored: ops.length, logsRemoved,
+    removedCards: removed.map(p => p.fullName), keptCards: kept.map(p => p.fullName),
+  };
+}
+
+// Последний неоткаченный снимок базы (или всех баз) — для кнопки «Откатить последнюю загрузку»
+async function lastBackups(limit = 5) {
+  return StockBackup.find({}, '-items').sort({ createdAt: -1 }).limit(limit).lean();
 }
 
 // То же по файлу целиком — для входов, где базу никто не выбирал руками
@@ -642,4 +840,7 @@ function detectBaseFromBuffer(buffer) {
   return detectBase(xlsx.utils.sheet_to_json(ws, { header: 1, defval: '' }));
 }
 
-module.exports = { applyStockUpload, detectBase, detectBaseFromBuffer, detectStockColumns, guessRenames };
+module.exports = {
+  applyStockUpload, detectBase, detectBaseFromBuffer, detectStockColumns, guessRenames,
+  restoreBackup, lastBackups, assertFileMatchesBase,
+};

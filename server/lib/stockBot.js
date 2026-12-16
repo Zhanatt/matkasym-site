@@ -13,7 +13,9 @@
 const StockLog = require('../models/StockLog');
 const User     = require('../models/User');
 const { sendTelegramMessage, downloadTelegramFile } = require('./telegram');
-const { applyStockUpload, detectBaseFromBuffer } = require('./stockSync');
+const crypto   = require('crypto');
+const StockBackup = require('../models/StockBackup');
+const { applyStockUpload, detectBaseFromBuffer, restoreBackup } = require('./stockSync');
 const { BASES, BASE_KEYS, isBaseKey } = require('./stockBases');
 
 const SITE_URL = process.env.SITE_URL || 'https://matkasym-site.onrender.com';
@@ -107,7 +109,7 @@ async function handleStockDocument(message) {
 
   busy = true;
   try {
-    await sendTelegramMessage(chatId, `📥 Принял «${doc.file_name}», обновляю остатки…`);
+    await sendTelegramMessage(chatId, `📥 Принял «${doc.file_name}», считаю предпросмотр…`);
     const buffer = await downloadTelegramFile(doc.file_id);
 
     // Базу берём из подписи, иначе определяем по шапке файла. Не угадываем:
@@ -121,14 +123,128 @@ async function handleStockDocument(message) {
         BASE_KEYS.map(k => `<code>${k}</code>`).join(' / '));
     }
 
-    const report = await applyStockUpload(buffer, base, user);
-    await sendTelegramMessage(chatId, formatReport(report), { disablePreview: true });
+    // Сначала предпросмотр: ничего не пишем, пока владелец не нажмёт «Применить».
+    const preview = await applyStockUpload(buffer, base, user, { dryRun: true, fileName: doc.file_name });
+    const token = crypto.randomBytes(6).toString('hex');
+    prunePending();
+    pending.set(token, { buffer, base, fileName: doc.file_name, userId: String(user._id), chatId, at: Date.now() });
+    await sendTelegramMessage(chatId, formatPreview(preview), {
+      disablePreview: true,
+      reply_markup: { inline_keyboard: [[
+        { text: '✅ Применить', callback_data: `st:ok:${token}` },
+        { text: '✖️ Отмена',    callback_data: `st:no:${token}` },
+      ]] },
+    });
   } catch (e) {
     console.error('[stockBot]', e);
     await sendTelegramMessage(chatId, `❌ Не получилось: ${e.message}`);
   } finally {
     busy = false;
   }
+}
+
+// ── Предпросмотр и подтверждение ────────────────────────────────────────────
+// Файл ждёт решения в памяти. Render может перезапуститься — тогда кнопка
+// честно скажет, что файл надо прислать ещё раз.
+const pending = new Map();           // token → { buffer, base, fileName, userId, chatId, at }
+const PENDING_TTL = 60 * 60 * 1000;
+function prunePending() {
+  for (const [k, v] of pending) if (Date.now() - v.at > PENDING_TTL) pending.delete(k);
+}
+
+const escHtml = (t) => String(t || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+
+function formatPreview(r) {
+  const p = r.preview || {};
+  const lines = [
+    `👀 <b>Предпросмотр</b> — база «${escHtml(r.baseLabel)}». Ещё ничего не записано.`,
+    '',
+    `Совпало строк: <b>${r.matched}</b>`,
+    `Изменится карточек: <b>${p.changed || 0}</b>` +
+      ` (↑ ${p.increased || 0} · ↓ ${p.decreased || 0} · обнулится <b>${p.toZero || 0}</b>)`,
+    `Новых строк (карточек нет): <b>${p.newRows || 0}</b> — сами не заводятся`,
+  ];
+  if (r.warehouses?.length) lines.push(`Склады: ${escHtml(r.warehouses.join(' + '))}`);
+  const z = (p.zeroedSample || []).slice(0, 8);
+  if (z.length) {
+    lines.push('', '⚠️ Обнулятся (самые крупные):');
+    for (const c of z) lines.push(`• ${escHtml(c.name)}: ${c.from} → 0`);
+    if ((p.toZero || 0) > z.length) lines.push(`…и ещё ${p.toZero - z.length}`);
+  }
+  // Половина каталога в ноль — почти наверняка не тот файл или не та база
+  if ((p.toZero || 0) > 100) lines.push('', '🛑 Обнуляется очень много — проверьте, та ли база и тот ли отчёт.');
+  return lines.join('\n');
+}
+
+async function tgApi(method, body) {
+  const token = process.env.TELEGRAM_BOT_TOKEN;
+  if (!token) return null;
+  const r = await fetch(`https://api.telegram.org/bot${token}/${method}`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+  });
+  return r.json().catch(() => null);
+}
+
+/** Кнопки под предпросмотром и отчётом. true — колбэк наш (st:…). */
+async function handleStockCallback(cb) {
+  const data = String(cb.data || '');
+  if (!data.startsWith('st:')) return false;
+  const [, action, arg] = data.split(':');
+  const chatId = cb.message?.chat?.id;
+  const answer = (text, alert = false) => tgApi('answerCallbackQuery', { callback_query_id: cb.id, text, show_alert: alert });
+  const dropButtons = () => tgApi('editMessageReplyMarkup', {
+    chat_id: chatId, message_id: cb.message?.message_id, reply_markup: { inline_keyboard: [] } });
+
+  const user = await User.findOne({ telegramChatId: String(cb.from?.id) });
+  if (!user || user.role !== 'owner') { await answer('Решает только владелец', true); return true; }
+
+  if (action === 'no') {
+    pending.delete(arg);
+    await dropButtons();
+    await answer('Отменено');
+    await sendTelegramMessage(chatId, '✖️ Загрузка отменена, остатки не тронуты.');
+    return true;
+  }
+
+  if (action === 'ok') {
+    const job = pending.get(arg);
+    if (!job) { await dropButtons(); await answer('Файл устарел — пришлите его ещё раз', true); return true; }
+    if (busy) { await answer('Идёт другая загрузка, подождите минуту', true); return true; }
+    pending.delete(arg);
+    busy = true;
+    await dropButtons();
+    await answer('Применяю…');
+    // Запись идёт минуты, а вебхук ждёт ответа секунды — иначе Telegram пришлёт
+    // колбэк повторно. Поэтому применяем в фоне.
+    (async () => { try {
+      const report = await applyStockUpload(job.buffer, job.base, user, { fileName: job.fileName });
+      await sendTelegramMessage(chatId, formatReport(report), {
+        disablePreview: true,
+        ...(report.backupId ? { reply_markup: { inline_keyboard: [[
+          { text: '↩️ Откатить эту загрузку', callback_data: `st:undo:${report.backupId}` },
+        ]] } } : {}),
+      });
+    } catch (e) {
+      console.error('[stockBot]', e);
+      await sendTelegramMessage(chatId, `❌ Не получилось: ${escHtml(e.message)}`);
+    } finally { busy = false; } })();
+    return true;
+  }
+
+  if (action === 'undo') {
+    const b = await StockBackup.findById(arg, 'base createdAt restoredAt').lean();
+    if (!b) { await answer('Снимок не найден', true); return true; }
+    const newer = await StockBackup.countDocuments({ base: b.base, restoredAt: null, createdAt: { $gt: b.createdAt } });
+    if (newer) { await answer('После неё были другие загрузки — откатите их в админке', true); return true; }
+    try {
+      const r = await restoreBackup(arg, user);
+      await dropButtons();
+      await answer('Откатил');
+      await sendTelegramMessage(chatId, `↩️ Загрузка базы «${escHtml(r.baseLabel)}» откачена: возвращено ${r.restored} карточек.`);
+    } catch (e) { await answer(e.message, true); }
+    return true;
+  }
+  return true;
 }
 
 // ── Напоминание, если выгрузки за день не было ──────────────────────────────
@@ -165,4 +281,4 @@ async function remindIfNoStockToday() {
   return owners.length;
 }
 
-module.exports = { handleStockDocument, remindIfNoStockToday, formatReport, baseFromCaption };
+module.exports = { handleStockDocument, handleStockCallback, remindIfNoStockToday, formatReport, baseFromCaption };

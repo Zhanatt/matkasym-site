@@ -42,7 +42,8 @@ const {
   STOCK_SUM_BASES, basesOfCountry, PRICE_TYPES, isPriceType, currencyOf, writesShowcasePrice,
   normSku, normNameLoose, normName, toInt, crossedBuffer, signOf,
 } = require('../lib/stockBases');
-const { applyStockUpload } = require('../lib/stockSync');
+const { applyStockUpload, restoreBackup, lastBackups } = require('../lib/stockSync');
+const StockBackup = require('../models/StockBackup');
 const { setMatch, viewForSet, SET_VIEW_FIELDS } = require('../lib/setView');
 const { attachUrnVolume } = require('../lib/urnVolume');
 const { BRIEF_FIELDS, attachKitPrices } = require('../lib/productBrief');
@@ -2071,108 +2072,113 @@ router.post('/media', upload.array('files', 20), async (req, res) => {
   }
 });
 
-// POST /api/admin/upload-stock?base=makein|matkasym|qtop  (multipart: field "file")
+// POST /api/admin/upload-stock?base=makein|matkasym|qtop[&dryRun=1|&confirm=1]  (multipart: field "file")
 // Разбор и запись — в lib/stockSync.js: тот же код обслуживает файл, присланный боту.
+//
+// Сначала всегда предпросмотр (dryRun=1): сколько изменится, обнулится, вырастет,
+// какие строки новые и с какими старыми карточками их связать. Записываем только
+// с confirm=1 — после того как человек посмотрел на цифры. Перед записью
+// сохраняется снимок (StockBackup) — по нему работает «Откатить последнюю загрузку».
 router.post('/upload-stock', editor, upload.single('file'), async (req, res) => {
   if (!req.file) return res.status(400).json({ error: 'Файл не загружен' });
 
   const baseKey = String(req.query.base || 'makein');
   if (!isBaseKey(baseKey)) return res.status(400).json({ error: `Неизвестная база 1С: ${baseKey}` });
 
+  const dryRun = req.query.dryRun === '1';
+  if (!dryRun && req.query.confirm !== '1') {
+    return res.status(400).json({ error: 'Сначала предпросмотр: загрузка применяется только после подтверждения' });
+  }
   try {
-    res.json(await applyStockUpload(req.file.buffer, baseKey, req.user, { notifyTelegram: true }));
+    res.json(await applyStockUpload(req.file.buffer, baseKey, req.user, {
+      notifyTelegram: !dryRun, dryRun, fileName: req.file.originalname || '',
+    }));
   } catch (e) {
     res.status(500).json({ error: 'Ошибка обработки файла: ' + e.message });
   }
 });
 
-// POST /api/admin/undo-stock-upload — откатить последнюю загрузку остатков для базы
-// Находит все StockLog записи этой загрузки и восстанавливает прежние остатки.
+// GET /api/admin/stock-backups — последние снимки перед загрузками остатков
+router.get('/stock-backups', editor, async (req, res) => {
+  try {
+    const list = await lastBackups(Math.min(Number(req.query.limit) || 10, 30));
+    res.json(list.map(b => ({ ...b, baseLabel: BASES[b.base]?.label || b.base })));
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+
+// POST /api/admin/stock-backups/:id/restore — вернуть всё, как было до этой загрузки
+router.post('/stock-backups/:id/restore', editor, async (req, res) => {
+  try {
+    // Откатываем только последнюю неоткаченную загрузку базы: после неё могли
+    // прийти другие, и снимок постарше затёр бы их остатки.
+    const b = await StockBackup.findById(req.params.id, 'base createdAt restoredAt').lean();
+    if (!b) return res.status(404).json({ error: 'Снимок не найден' });
+    const newer = await StockBackup.countDocuments({ base: b.base, restoredAt: null, createdAt: { $gt: b.createdAt } });
+    if (newer) return res.status(409).json({ error: 'После этой загрузки были другие — сначала откатите их' });
+    res.json(await restoreBackup(req.params.id, req.user));
+  } catch (e) { res.status(400).json({ error: e.message }); }
+});
+
+// POST /api/admin/undo-stock-upload — откатить последнюю загрузку остатков базы по снимку
 router.post('/undo-stock-upload', editor, async (req, res) => {
   const { base } = req.body;
   if (!base || !isBaseKey(base)) return res.status(400).json({ error: 'Укажите базу' });
-
   try {
-    // Найти самую последнюю загрузку: все логи с одинаковым sourceUrl (один файл)
-    const lastLog = await StockLog.findOne({ base, source: 'excel' }).sort({ createdAt: -1 }).lean();
-    if (!lastLog) return res.status(404).json({ error: 'Нет загрузок для отката' });
-
-    // Все логи этой загрузки (одинаковый sourceUrl и ±2 секунды от первой записи)
-    const filter = { base, source: 'excel' };
-    if (lastLog.sourceUrl) {
-      filter.sourceUrl = lastLog.sourceUrl;
-    } else {
-      // Фолбэк: по времени ±5 сек
-      filter.createdAt = {
-        $gte: new Date(lastLog.createdAt.getTime() - 5000),
-        $lte: new Date(lastLog.createdAt.getTime() + 5000),
-      };
-    }
-    const logs = await StockLog.find(filter).lean();
-    if (!logs.length) return res.status(404).json({ error: 'Логи загрузки не найдены' });
-
-    // Восстановить остатки
-    const ops = logs.map(log => {
-      const oldStock = log.fromStock;
-      return {
-        updateOne: {
-          filter: { _id: log.productId },
-          update: {
-            $set: {
-              stock: oldStock,
-              inStock: oldStock > 0,
-              stockStatus: oldStock > 0 ? 'in_stock' : 'out_of_stock',
-              [`stockByBase.${base}`]: log.notInFile ? (oldStock) : (log.fromStock - log.toStock + log.toStock),
-              [`inBase.${base}`]: log.notInFile ? true : true,
-            },
-          },
-        },
-      };
-    });
-
-    // Для точного восстановления stockByBase нам нужны текущие данные товаров
-    const productIds = logs.map(l => l.productId);
-    const products = await Product.find({ _id: { $in: productIds } }, 'stockByBase').lean();
-    const prodMap = new Map(products.map(p => [String(p._id), p]));
-
-    const preciseOps = logs.map(log => {
-      const p = prodMap.get(String(log.productId));
-      const byBase = { makein: 0, matkasym: 0, qtop: 0, ...(p?.stockByBase || {}) };
-      // Текущий stockByBase[base] — это то, что загрузка поставила.
-      // delta = toStock - fromStock, значит stockByBase[base] изменился на ту же дельту.
-      // Восстанавливаем: текущий base stock - delta
-      const currentBaseStock = byBase[base] || 0;
-      const restoredBaseStock = currentBaseStock - log.delta;
-      byBase[base] = Math.max(0, restoredBaseStock);
-      const newStock = STOCK_SUM_BASES.reduce((n, k) => n + (byBase[k] || 0), 0);
-
-      return {
-        updateOne: {
-          filter: { _id: log.productId },
-          update: {
-            $set: {
-              stock: newStock,
-              inStock: newStock > 0,
-              stockStatus: newStock > 0 ? 'in_stock' : 'out_of_stock',
-              [`stockByBase.${base}`]: byBase[base],
-              [`inBase.${base}`]: byBase[base] > 0,
-            },
-          },
-        },
-      };
-    });
-
-    if (preciseOps.length) await Product.bulkWrite(preciseOps, { ordered: false });
-
-    // Удалить логи этой загрузки
-    await StockLog.deleteMany({ _id: { $in: logs.map(l => l._id) } });
-
-    console.log(`[undo-stock] ${new Date().toISOString()} base=${base} restored=${preciseOps.length} logs`);
-    res.json({ success: true, restored: preciseOps.length });
+    const b = await StockBackup.findOne({ base, restoredAt: null }, '_id').sort({ createdAt: -1 }).lean();
+    if (!b) return res.status(404).json({ error: 'Нет снимка для отката: снимки делаются с 16.12.2026' });
+    const r = await restoreBackup(b._id, req.user);
+    res.json({ success: true, ...r });
   } catch (e) {
     console.error('[undo-stock] error:', e);
     res.status(500).json({ error: 'Ошибка отката: ' + e.message });
   }
+});
+
+// POST /api/admin/link-stock-item — строка выгрузки, которой нет в каталоге, это
+// старая карточка под другим именем. Запоминаем имя 1С на карточке (по нему
+// следующая загрузка её найдёт) и кладём остаток. Фото, цена и описание — старые.
+// body: { base, productId, name, stock, buffer? }
+router.post('/link-stock-item', editor, async (req, res) => {
+  try {
+    const { base, productId, name, stock } = req.body || {};
+    if (!isBaseKey(base)) return res.status(400).json({ error: `Неизвестная база 1С: ${base}` });
+    const clean = String(name || '').trim();
+    if (!clean) return res.status(400).json({ error: 'Не передано имя из 1С' });
+    const p = await Product.findById(productId);
+    if (!p) return res.status(404).json({ error: 'Карточка не найдена' });
+
+    const label = BASES[base].label || base;
+    const obj = v => (v ? (v.toObject?.() || v) : {});
+    p.nameByBase    = { makein: '', matkasym: '', tubes: '', qtop: '', ...obj(p.nameByBase), [base]: clean };
+    // Имя базы и карточки расходятся сознательно — в «названы иначе» не показывать
+    p.nameAckByBase = { makein: '', matkasym: '', tubes: '', qtop: '', ...obj(p.nameAckByBase), [base]: clean };
+    p.inBase        = { ...obj(p.inBase), [base]: true };
+
+    const qty = Math.max(0, Math.floor(Number(stock) || 0));
+    const byBase = { makein: 0, matkasym: 0, tubes: 0, qtop: 0, ...obj(p.stockByBase), [base]: qty };
+    const fromStock = p.stock || 0;
+    const total = STOCK_SUM_BASES.reduce((n, k) => n + (byBase[k] || 0), 0);
+    p.stockByBase = byBase;
+    p.stock       = total;
+    p.inStock     = total > 0;
+    p.stockStatus = total > 0 ? 'in_stock' : 'out_of_stock';
+    await p.save();
+
+    if (total !== fromStock) {
+      await StockLog.create({
+        productId: p._id, productName: p.fullName || p.name || '', sku: p.sku || '',
+        delta: total - fromStock, fromStock, toStock: total,
+        source: 'manual', base, note: `связана со строкой 1С «${clean}»`,
+        changedBy: { id: req.user._id, name: req.user.name, email: req.user.email },
+      });
+    }
+    await ChangeLog.create({
+      productId: p._id, productName: p.fullName || p.name || '',
+      changes: [{ field: `Имя номенклатуры (${label})`, from: '', to: clean }],
+      changedBy: { id: req.user._id, name: req.user.name, email: req.user.email },
+    }).catch(() => {});
+    res.json({ ok: true, id: String(p._id), name: p.fullName, stock: total });
+  } catch (e) { res.status(500).json({ error: e.message }); }
 });
 
 // POST /api/admin/confirm-stock-items — создать товары, найденные в выгрузке остатков
@@ -2231,6 +2237,11 @@ router.post('/confirm-stock-items', editor, async (req, res) => {
       } catch (e) { skipped.push(`${name} (${e.message})`); }
     }
     if (logDocs.length) await ProductLog.insertMany(logDocs, { ordered: false });
+    // Заведённые карточки — к снимку этой загрузки: откат удалит их, пока они пустые
+    if (req.body.backupId && created.length) {
+      await StockBackup.updateOne({ _id: req.body.backupId },
+        { $addToSet: { createdIds: { $each: created.map(c => c.id) } } }).catch(() => {});
+    }
 
     console.log(`[confirm-stock-items] base=${base} added=${created.length} skipped=${skipped.length}`);
     res.json({ added: created.length, skipped: skipped.length, created });

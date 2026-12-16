@@ -117,6 +117,10 @@ app.post('/api/telegram-webhook', async (req, res) => {
       const handled = await require('./lib/siteChanges').handleTelegramCallback(update.callback_query)
         .catch(e => { console.error('[siteChanges tg]', e.message); return update.callback_query.data?.startsWith('sc:'); });
       if (handled) return res.sendStatus(200);
+      // «Применить / Отмена / Откатить» под загрузкой остатков (lib/stockBot.js)
+      const stockHandled = await require('./lib/stockBot').handleStockCallback(update.callback_query)
+        .catch(e => { console.error('[stockBot cb]', e.message); return update.callback_query.data?.startsWith('st:'); });
+      if (stockHandled) return res.sendStatus(200);
       const { handleDrawingCallback } = require('./lib/drawingBot');
       await handleDrawingCallback(update.callback_query).catch(e => console.error('[drawingBot]', e.message));
       return res.sendStatus(200);
@@ -228,6 +232,10 @@ mongoose
             'stockByBase.makein': { $in: [0, null] },
             'stockByBase.matkasym': { $in: [0, null] },
             'stockByBase.qtop': { $in: [0, null] },
+            // Без этого условия трубы (остаток только на складе трубопроката)
+            // при каждом деплое получали makein = stock, и следующая загрузка
+            // Matkasym удваивала их остаток (16 труб, сентябрь–декабрь 2026).
+            'stockByBase.tubes': { $in: [0, null] },
           }],
         },
         [{ $set: { 'stockByBase.makein': '$stock' } }],
