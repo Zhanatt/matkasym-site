@@ -26,7 +26,6 @@ export default function BrandPdfButton({ brandKey, sets = [], brandLabel = 'Ка
   const [ownType,   setPriceType] = useState('price');
   const priceType = priceMode ? (PRICE_MODE_TO_TYPE[priceMode] || 'price') : ownType;
   const timerRef = useRef(null);
-  const [updating, setUpdating] = useState(false); // каталог изменился, ждём новый файл
   // Чьи товары класть в каталог: все, только MATKASYM или только кросс-товары
   const [makerFilter, setMakerFilter] = useState('all');
 
@@ -68,8 +67,7 @@ export default function BrandPdfButton({ brandKey, sets = [], brandLabel = 'Ка
       : !picked ? brandReadyPdf(brandKey, priceType) : null;
     if (ready) {
       setLoading(true); setProgress(60);
-      const done = await downloadReady(ready, () => setUpdating(true));
-      setUpdating(false);
+      const done = await downloadReady(ready);
       if (done) {
         setProgress(100);
         setTimeout(() => { setLoading(false); setProgress(0); }, 600);
@@ -244,7 +242,7 @@ export default function BrandPdfButton({ brandKey, sets = [], brandLabel = 'Ка
           }} />
         )}
         <span style={{ position: 'relative', zIndex: 1 }}>
-          {updating ? '⏳ обновляем каталог' : loading ? `⏳ ${Math.round(progress)}%` : '📄 PDF'}
+          {loading ? `⏳ ${Math.round(progress)}%` : '📄 PDF'}
         </span>
       </button>
     </div>
