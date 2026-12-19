@@ -350,7 +350,7 @@ const BIN_SVG = (() => {
 
   const html = L.wrapHtml(`Каталог ${NAME}`, [cover, intro, purpose, ...body]);
   const htmlFile = path.join(OUT, '0-tastandy.html');
-  fs.writeFileSync(htmlFile, html);
+  fs.writeFileSync(htmlFile, require("../lib/cldAssets").fromCld(html));
   const pdf = path.join(OUT, `Каталог ${NAME}.pdf`);
   L.renderPdf(htmlFile, pdf);
   console.log('PDF:', pdf, `(${page.current()} стр., ${Object.keys(pageOf).length} моделей)`);

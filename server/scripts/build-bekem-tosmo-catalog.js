@@ -99,7 +99,7 @@ const EXTRA = `
     <div class="fill"><img src="${room(j2, 1800)}" alt=""></div>`);
 
   const htmlFile = path.join(OUT, 'bekem-tosmo.html');
-  fs.writeFileSync(htmlFile, L.wrapHtml(`Каталог ${NAME}`, [cover, intro, ...body], EXTRA));
+  fs.writeFileSync(htmlFile, require("../lib/cldAssets").fromCld(L.wrapHtml(`Каталог ${NAME}`, [cover, intro, ...body], EXTRA)));
   const pdf = path.join(OUT, `Каталог ${NAME}.pdf`);
   L.renderPdf(htmlFile, pdf);
   console.log('PDF:', pdf, `(${page.current()} стр.)`);

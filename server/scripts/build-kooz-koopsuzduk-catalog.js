@@ -280,7 +280,12 @@ const FAMILIES = {
     const PROBE = [['ip31', 900], ['ip54', 900], ['gas', 900], ['vru', 500], ['box2', 900], ['luk', 900], ['ip31-false', 900], ['gasq', 900],
       ['vru-1800x800', 700], ['vru-1800x800-rev', 700], ['vru-1800x600', 700], ['vru-1500x1400', 700]];
     RENDER = new Set();
-    for (const [k, w] of PROBE) { const r = await fetch(rnd(k, w), { method: 'HEAD' }).catch(() => null); if (r?.ok) RENDER.add(k); }
+    // 19.12.2026: CDN тоже отдаёт 401 — рендеры перенесены в R2, их список в lib/cldAssets
+    const { lookup } = require('../lib/cldAssets');
+    for (const [k, w] of PROBE) {
+      if (lookup(rnd(k, w))) { RENDER.add(k); continue; }
+      const r = await fetch(rnd(k, w), { method: 'HEAD' }).catch(() => null); if (r?.ok) RENDER.add(k);
+    }
     console.log('Cloudinary API недоступен (' + (e.error?.message || e.message) + '), рендеры по CDN:', [...RENDER].join(', ') || 'нет');
   }
   const ph = (k, w = 1200) => { if (RENDER.has(k)) return rnd(k, w); const p = byId[PHOTO[k]]; if (!p?.images?.[0]) throw new Error('нет фото ' + k); return cut(p.images[0], w); };
@@ -550,7 +555,7 @@ const FAMILIES = {
   const html = `<!doctype html><html lang="ru"><head><meta charset="utf-8">${LIGHT_META}<title>Каталог KOOZ KOOPSUZDUK</title>
 <style>${CSS}${EXTRA}</style></head><body>${pages.join('\n')}</body></html>`;
   const htmlFile = path.join(OUT, 'kooz-koopsuzduk.html');
-  fs.writeFileSync(htmlFile, html);
+  fs.writeFileSync(htmlFile, require("../lib/cldAssets").fromCld(html));
   const pdf = path.join(OUT, 'Каталог KOOZ KOOPSUZDUK.pdf');
   execFileSync(process.env.CHROME_BIN || '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome', [...(process.env.CI ? ['--no-sandbox'] : []),'--headless=new', '--disable-gpu', '--no-pdf-header-footer',
     '--virtual-time-budget=90000', `--print-to-pdf=${pdf}`, `file://${htmlFile}`], { stdio: 'ignore', timeout: 240000 });

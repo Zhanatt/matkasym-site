@@ -52,6 +52,7 @@ jobs:
           npm i --no-save esbuild
           sudo apt-get update -qq && sudo apt-get install -y -qq ghostscript poppler-utils
           echo "CHROME_BIN=$(which google-chrome)" >> "$GITHUB_ENV"
+          echo "CLD_STRICT=1" >> "$GITHUB_ENV"   # картинка Cloudinary без замены в R2 — сборка падает, а не печатает дыру
       - if: steps.check.outputs.work == 'true'
         env:
           INPUT_KEY: ${{ github.event.inputs.key }}

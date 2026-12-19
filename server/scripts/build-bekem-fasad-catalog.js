@@ -163,7 +163,7 @@ const EXTRA = `
 
   const html = L.wrapHtml(`Каталог ${NAME}`, [cover, intro, ...body], EXTRA);
   const htmlFile = path.join(OUT, 'bekem-fasad.html');
-  fs.writeFileSync(htmlFile, html);
+  fs.writeFileSync(htmlFile, require("../lib/cldAssets").fromCld(html));
   const pdf = path.join(OUT, `Каталог ${NAME}.pdf`);
   L.renderPdf(htmlFile, pdf);
   console.log('PDF:', pdf, `(${page.current()} стр.)`);

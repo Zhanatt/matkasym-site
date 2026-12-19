@@ -24,7 +24,11 @@ const room = (url, w) => !isCld(url) ? r2(url, w) : url.replace('/upload/', `/up
 
 // Cloudinary убирает фон асинхронно: без прогрева Chrome получит ошибку вместо картинки
 async function warm(urls) {
+  // Кадры, уже перенесённые в R2 (lib/cldAssets), греть не нужно: Cloudinary отключён
+  const { lookup } = require('./cldAssets');
+  if (process.env.CLD_NO_WARM) return;   // сбор списка картинок без ожидания Cloudinary
   for (const u of urls) {
+    if (!isCld(u) || lookup(u)) continue;   // локальный файл или R2 — греть нечего
     let ok = false;
     for (let i = 0; i < 25 && !ok; i++) {
       const r = await fetch(u);

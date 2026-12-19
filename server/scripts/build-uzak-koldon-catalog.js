@@ -455,7 +455,7 @@ h3 { font-family:Montserrat, Helvetica, sans-serif; font-weight:600; font-size:1
   const html = `<!doctype html><html lang="ru"><head><meta charset="utf-8">${LIGHT_META}<title>Каталог UZAK KOLDON</title>
 <style>${CSS}</style></head><body>${pages.join('\n')}</body></html>`;
   const htmlFile = path.join(OUT, 'uzak-koldon.html');
-  fs.writeFileSync(htmlFile, html);
+  fs.writeFileSync(htmlFile, require("../lib/cldAssets").fromCld(html));
   const pdf = path.join(OUT, 'Каталог UZAK KOLDON.pdf');
   execFileSync(process.env.CHROME_BIN || '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome', [...(process.env.CI ? ['--no-sandbox'] : []),
     '--headless=new', '--disable-gpu', '--no-pdf-header-footer', '--virtual-time-budget=90000',
