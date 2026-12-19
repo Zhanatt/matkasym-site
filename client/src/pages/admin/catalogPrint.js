@@ -42,19 +42,19 @@ const INK  = '#000000';
 // ── Обложки ───────────────────────────────────────────────────────────────────
 // Свои у каждого бренда: HOME, SHAAR, KYZMAT. Ширину берём под печать — 1654 px
 // это A4 при 200 dpi; на 595 px, как было раньше, обложка на бумаге мылила.
-const CV = w => `https://res.cloudinary.com/dnbg21ef8/image/upload/f_jpg,q_auto:good,w_${w}`;
+const CV = 'https://media.matkasym.com/catalog-assets';
 const COVERS = {
   home: {
-    title: `${CV(1654)}/v1780894224/matkasym/covers/title-page-home.png`,
-    end:   `${CV(1654)}/v1780894227/matkasym/covers/end-page-home.png`,
+    title: `${CV}/title-page-home.jpg`,
+    end:   `${CV}/end-page-home.jpg`,
   },
   shaar: {
-    title: `${CV(1654)}/v1780894225/matkasym/covers/title-page-shaar.png`,
-    end:   `${CV(1654)}/v1780894228/matkasym/covers/end-page-shaar.png`,
+    title: `${CV}/title-page-shaar.jpg`,
+    end:   `${CV}/end-page-shaar.jpg`,
   },
   kyzmat: {
-    title: `${CV(1654)}/v1780894226/matkasym/covers/title-page-kyzmat.png`,
-    end:   `${CV(1654)}/v1780894229/matkasym/covers/end-page-kyzmat.png`,
+    title: `${CV}/title-page-kyzmat.jpg`,
+    end:   `${CV}/end-page-kyzmat.jpg`,
   },
 };
 

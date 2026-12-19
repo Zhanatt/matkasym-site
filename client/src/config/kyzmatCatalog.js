@@ -91,18 +91,18 @@ export const sanjyraUseCaption = url =>
 // Фото: у чёрного — фото стопки тёмных листов, у остальных — из карточки (card).
 export const KYZMAT_SHEET_KINDS = [
   { title: 'Чёрный лист', note: 'холоднокатаный, цены — в таблице',
-    photo: 'https://res.cloudinary.com/dnbg21ef8/image/upload/v1793005691/matkasym/covers/kyzmat-sheets-bg.png' },
+    photo: 'https://media.matkasym.com/catalog-assets/kyzmat-sheets-bg-baked.jpg' },
   { title: 'Оцинкованный лист', note: 'размеры и цену уточняйте', card: /оцинк/i },
   { title: 'Нержавеющий лист', note: 'размеры и цену уточняйте', card: /нерж/i },
 ];
 
 // Порошковая покраска — как красим, по шагам (фото прислал руководитель 28.10.2026).
 // У печи своего фото пока нет — вместо него плашка с температурой (big).
-const PK = 'https://res.cloudinary.com/dnbg21ef8/image/upload';
+const PK = 'https://media.matkasym.com/catalog-assets';
 export const KYZMAT_PAINT_STEPS = [
-  { title: 'Мойка', text: 'Деталь моют — снимают масло, пыль и окалину', photo: `${PK}/v1793163656/matkasym/kyzmat/pokraska-1-mojka.jpg` },
-  { title: 'Сушка', text: 'Сушим, чтобы на металле не осталось влаги', photo: `${PK}/v1793163657/matkasym/kyzmat/pokraska-2-sushka.jpg` },
-  { title: 'Покраска', text: 'Наносим порошок распылителем ровным слоем', photo: `${PK}/v1793163658/matkasym/kyzmat/pokraska-3-pokraska.jpg` },
+  { title: 'Мойка', text: 'Деталь моют — снимают масло, пыль и окалину', photo: `${PK}/pokraska-1-mojka.jpg` },
+  { title: 'Сушка', text: 'Сушим, чтобы на металле не осталось влаги', photo: `${PK}/pokraska-2-sushka.jpg` },
+  { title: 'Покраска', text: 'Наносим порошок распылителем ровным слоем', photo: `${PK}/pokraska-3-pokraska.jpg` },
   { title: 'Печь 220 °C', text: 'Порошок запекается в прочное гладкое покрытие', big: '220 °C' },
 ];
 

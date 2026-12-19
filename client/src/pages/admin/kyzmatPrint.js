@@ -303,7 +303,7 @@ function gridPages(n, setLabel, info, products, priceType, { prices = true } = {
 // 26.10.2026). Переход в белый сверху «вшит» в сам JPEG: CSS-маска даёт в PDF
 // полупрозрачность, и просмотрщик iPhone рисовал фото кусками
 // (исходник и запечённый вариант — server/data/renders/kyzmat-sheets-bg-baked.jpg)
-const SHEETS_BG = 'https://res.cloudinary.com/dnbg21ef8/image/upload/f_jpg,q_auto:good,w_1686/v1793018880/matkasym/covers/kyzmat-sheets-bg-baked.jpg';
+const SHEETS_BG = 'https://media.matkasym.com/catalog-assets/kyzmat-sheets-bg-baked.jpg';
 const HEX = /^#[0-9a-f]{6}$/i;
 const FINISH = [[/шагрен/i, 'шагрень'], [/полумат/i, 'полумат'], [/metallic|металлик/i, 'металлик'],
   [/глян/i, 'глянец'], [/термостойк/i, 'термостойкая'], [/\bмат\b|\bmat\b|матов/i, 'мат']];

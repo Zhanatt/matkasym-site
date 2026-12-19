@@ -29,9 +29,9 @@ if (require.main === module) {
   if (!SRC || !OUT) { console.error('Укажите папку каталогов и рабочую папку'); process.exit(1); }
   fs.mkdirSync(OUT, { recursive: true });
 }
-const CV = 'https://res.cloudinary.com/dnbg21ef8/image/upload/f_jpg,q_auto:good,w_1654';
-const TITLE = `${CV}/v1780894225/matkasym/covers/title-page-shaar.png`;
-const END = `${CV}/v1780894228/matkasym/covers/end-page-shaar.png`;
+const CV = 'https://media.matkasym.com/catalog-assets';
+const TITLE = `${CV}/title-page-shaar.jpg`;
+const END = `${CV}/end-page-shaar.jpg`;
 const CHROME = process.env.CHROME_BIN || '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
 const PHONES = ['+996 501 111 726', '+996 504 200 067', '+996 703 939 070'];
 

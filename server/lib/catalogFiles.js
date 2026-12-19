@@ -109,6 +109,8 @@ async function resolveFile(key) {
   if (!k) return null;
   const fp = await fingerprint(key);
   const doc = await getFile(key);
+  // Старые файлы в Cloudinary больше не открываются (аккаунт отключён) — считаем, что файла нет
+  if (doc?.url?.includes('res.cloudinary.com')) doc.url = null;
   if (doc?.url && doc.fingerprint === fp) return { status: 'ready', url: doc.url, filename: k.filename };
   const last = { url: doc?.url || null, filename: k.filename };
   // Эта версия данных уже не собралась: не гоняем сборку по кругу, отдаём последний файл

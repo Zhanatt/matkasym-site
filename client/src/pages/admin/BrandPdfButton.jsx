@@ -141,7 +141,7 @@ export default function BrandPdfButton({ brandKey, sets = [], brandLabel = 'Ка
       setProgress(100);
     } catch (e) {
       console.error('Brand PDF error:', e);
-      alert('Ошибка при создании PDF');
+      alert('Ошибка при создании PDF' + (e?.message ? `: ${e.message}` : ''));
       clearInterval(timerRef.current);
     } finally {
       setTimeout(() => { setLoading(false); setProgress(0); }, 600);

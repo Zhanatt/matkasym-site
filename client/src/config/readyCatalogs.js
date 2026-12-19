@@ -3,9 +3,8 @@
 // Файлы заливают скрипты server/scripts/build-<сет>-catalog.js с флагом --upload.
 import { adminCatalogFile } from '../api/index';
 
-const RAW = 'https://res.cloudinary.com/dnbg21ef8/raw/upload/matkasym/catalogs';
-
-const file = (key, name, title) => ({ key, url: `${RAW}/${name}.pdf`, filename: `Каталог ${title}.pdf` });
+// Постоянных адресов у файлов больше нет: в R2 имя файла с версией, его знает только сервер
+const file = (key, name, title) => ({ key, url: null, filename: `Каталог ${title}.pdf` });
 const setFile = (slug, name, title) => file(`set:${slug}`, name, title);
 
 export const READY_PDF = {
@@ -23,7 +22,7 @@ export const READY_PDF = {
 // и в HOME), поэтому без проверки бренда HOME скачивал бы чужой каталог.
 export const readyPdfFor = (setSlug, brandKey) => (brandKey === 'matkasym-shaar' ? READY_PDF[setSlug] : undefined) || null;
 
-// Весь бренд, любой тип цены. SHAAR в рознице — общий каталог (лёгкая версия); адрес есть всегда.
+// Весь бренд, любой тип цены. SHAAR в рознице — общий каталог (лёгкая версия).
 // У остальных файла может ещё не быть: тогда кнопка собирает каталог в браузере.
 const BRANDS = ['matkasym-home', 'matkasym-shaar', 'matkasym-kyzmat'];
 export const brandReadyPdf = (brandKey, priceType) => {
@@ -64,7 +63,7 @@ export async function downloadReady(ready) {
   try {
     ({ data: info } = await adminCatalogFile(ready.key));
   } catch {
-    // Сервер недоступен: у свёрстанных каталогов есть постоянный адрес
+    // Сервер недоступен — собираем в браузере
     if (!ready.url) return false;
     await saveFile(ready);
     return true;

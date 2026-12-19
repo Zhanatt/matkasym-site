@@ -104,7 +104,7 @@ async function generate(brand, priceType, work) {
   // Плашка с подсказкой для печати из браузера в файл не идёт
   html = html.replace('</head>', '<style>.bar{display:none!important}</style></head>');
   // Логотип без прозрачности: /SMask ломает картинки на iPhone
-  html = html.split('/logos/logo-main.png').join('https://res.cloudinary.com/dnbg21ef8/image/upload/matkasym/catalog-assets/logo-main.jpg');
+  html = html.split('/logos/logo-main.png').join('https://media.matkasym.com/catalog-assets/logo-main.jpg');
 
   html = await localizeImages(html, work);
 
