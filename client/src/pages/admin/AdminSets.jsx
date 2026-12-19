@@ -1657,11 +1657,31 @@ function SetCatalogPanel({ brandKey, setSlug, onClose, accentOverride, titleOver
   }, [products, words]);
 
   // Ключ карточки: варианты с одним ключом склеиваются в одну карточку (см. models)
+  // «Отдельная карточка» (separateCard): размеры модели не склеиваем — в одну
+  // карточку идут только товары с тем же name, то есть цвета одного размера.
   const cardKeyOf = (p) => {
     const tubeSize = isTubeItem(p) ? tubeSizeOf(p) : '';
     return !mergesVariants || !mergeable(p) ? p.name
       : tubeSize && tubeSize !== 'Размер не указан' ? `${p.category}|tube|${tubeSize}`
+      : p.separateCard ? `${p.category || ''}|own|${p.name}`
       : `${p.category || ''}|${variantKey(p.name)}`;
+  };
+
+  // Режим правки: «Разделить» ставит separateCard всем товарам карточки — каждый
+  // размер становится своей карточкой; «Склеить» снимает отметку со всех
+  // размеров этой модели, и они снова собираются в одну.
+  const toggleSeparate = async (variants) => {
+    const separate = !variants.some(v => v.separateCard);
+    const modelKeys = new Set(variants.map(v => `${v.category || ''}|${variantKey(v.name)}`));
+    const ids = new Set((separate ? variants : products.filter(p => p.separateCard
+      && modelKeys.has(`${p.category || ''}|${variantKey(p.name)}`))).map(p => String(p._id)));
+    setProducts(prev => prev.map(p => (ids.has(String(p._id)) ? { ...p, separateCard: separate } : p)));
+    try {
+      await Promise.all([...ids].map(id => adminUpdateProduct(id, { separateCard: separate })));
+    } catch (err) {
+      setProducts(prev => prev.map(p => (ids.has(String(p._id)) ? { ...p, separateCard: !separate } : p)));
+      alert(err.response?.data?.error || 'Не удалось сохранить отметку «отдельная карточка»');
+    }
   };
 
   // Производитель — общий для всей карточки, чтобы она не разъезжалась по
@@ -2873,6 +2893,20 @@ function SetCatalogPanel({ brandKey, setSlug, onClose, accentOverride, titleOver
                           )}
                           <div className="set-photo" style={{ aspectRatio: '1', overflow: 'hidden', background: hasColorOnly ? (colorToHex(primary.color) || primary.color) : '#f8f8f8', position: 'relative', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
                             <PdfHideMark variants={variants} active={pdfHideMode} />
+                            {/* Разделить склеенные размеры по своим карточкам или склеить обратно */}
+                            {editMode && mergesVariants && !isTubeItem(primary) && mergeable(primary)
+                              && (variants.some(v => v.separateCard) || new Set(variants.map(v => v.name)).size > 1) && (
+                              <button
+                                title={variants.some(v => v.separateCard)
+                                  ? 'Склеить с другими размерами этой модели в одну карточку'
+                                  : 'Разделить: каждый размер — отдельная карточка (цвета остаются вместе)'}
+                                onPointerDown={e => e.stopPropagation()}
+                                onClick={e => { e.stopPropagation(); toggleSeparate(variants); }}
+                                style={{ position: 'absolute', bottom: 6, left: 6, zIndex: 3, padding: '3px 8px',
+                                  fontSize: 11, fontWeight: 600, borderRadius: 6, border: '1px solid #3463A3',
+                                  background: '#fff', color: '#3463A3', cursor: 'pointer' }}
+                              >{variants.some(v => v.separateCard) ? 'Склеить' : 'Разделить'}</button>
+                            )}
                             {!hasColorOnly && (
                               <img src={cloudinaryOpt(cover.images?.[0] || NO_PHOTO, 400)} alt={name}
                                 style={{ maxWidth: '100%', maxHeight: '100%', objectFit: 'contain' }}
