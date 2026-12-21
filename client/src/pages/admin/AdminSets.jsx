@@ -29,7 +29,7 @@ import { canEditCatalog, canExportLalafo } from '../../constants/roles';
 import LalafoExportButton from './LalafoExportButton';
 import { useLazyItems } from '../../hooks/useLazyItems';
 import { cloudinaryOpt } from '../../utils/drive';
-import { variantKey, variantLabel, variantTitle, variantParts, coverOf } from '../../utils/variantKey';
+import { variantKey, sizeModelKey, variantLabel, variantTitle, variantParts, coverOf } from '../../utils/variantKey';
 import { SupplierBadge, StatusBadge, SizeBadge, STATUS_BADGE, MakerPicker, MAKERS } from '../../components/ProductBadges';
 
 // ── страна учёта ───────────────────────────────────────────────────────────────
@@ -1638,7 +1638,10 @@ function SetCatalogPanel({ brandKey, setSlug, onClose, accentOverride, titleOver
   // размер) и в KYZMAT (толщина услуги: «Гибка 1–2 мм», «Сварка 3–4 мм»).
   // Трубы не склеиваем — у каждого сечения своя карточка и свой прайс.
   // Трубы склеиваются по сечению (Ø12, 20×10): одна карточка, строки — толщина стенки.
-  const mergesVariants = isHomeBrand || brandKey === 'matkasym-kyzmat';
+  // В SHAAR склеиваем только размеры одной модели (щиты 50*40 / 60*50 / 90*70), цвета — отдельно.
+  const isShaarBrand = brandKey === 'matkasym-shaar';
+  const mergesVariants = isHomeBrand || brandKey === 'matkasym-kyzmat' || isShaarBrand;
+  const modelKeyOf = p => `${p.category || ''}|${isShaarBrand ? sizeModelKey(p.name) : variantKey(p.name)}`;
   const isTubeItem = p => !isHomeBrand && /^трубы/i.test(p.category || '');
   const mergeable = p => !p.isKit;
   const showMakerTabs = isHomeBrand;
@@ -1662,9 +1665,10 @@ function SetCatalogPanel({ brandKey, setSlug, onClose, accentOverride, titleOver
   const cardKeyOf = (p) => {
     const tubeSize = isTubeItem(p) ? tubeSizeOf(p) : '';
     return !mergesVariants || !mergeable(p) ? p.name
+      : isShaarBrand && (isTubeItem(p) || !sizeModelKey(p.name)) ? p.name
       : tubeSize && tubeSize !== 'Размер не указан' ? `${p.category}|tube|${tubeSize}`
       : p.separateCard ? `${p.category || ''}|own|${p.name}`
-      : `${p.category || ''}|${variantKey(p.name)}`;
+      : modelKeyOf(p);
   };
 
   // Режим правки: «Разделить» ставит separateCard всем товарам карточки — каждый
@@ -1672,9 +1676,9 @@ function SetCatalogPanel({ brandKey, setSlug, onClose, accentOverride, titleOver
   // размеров этой модели, и они снова собираются в одну.
   const toggleSeparate = async (variants) => {
     const separate = !variants.some(v => v.separateCard);
-    const modelKeys = new Set(variants.map(v => `${v.category || ''}|${variantKey(v.name)}`));
+    const modelKeys = new Set(variants.map(modelKeyOf));
     const ids = new Set((separate ? variants : products.filter(p => p.separateCard
-      && modelKeys.has(`${p.category || ''}|${variantKey(p.name)}`))).map(p => String(p._id)));
+      && modelKeys.has(modelKeyOf(p)))).map(p => String(p._id)));
     setProducts(prev => prev.map(p => (ids.has(String(p._id)) ? { ...p, separateCard: separate } : p)));
     try {
       await Promise.all([...ids].map(id => adminUpdateProduct(id, { separateCard: separate })));

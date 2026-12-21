@@ -44,6 +44,17 @@ export function variantKey(name) {
   return [...new Set(words)].sort().join(' ');
 }
 
+// Ключ модели для SHAAR: склеиваем только размеры, цвет остаётся отличием карточки —
+// «Электрощит К. IP44 50*40*18 (нержавейка)» и «…90*70*20…» — одна карточка,
+// а «Урна BP 40 л (Синяя)» и «(Серая-Красная)» — разные. Нет размера в названии — null.
+export function sizeModelKey(name) {
+  let s = norm(name);
+  if (!s.match(DIM_RE)) return null;
+  s = s.replace(DIM_RE, ' ');
+  const words = s.replace(/[(),/«»"'.:;]+/g, ' ').replace(/\s-\s|\s-|-\s/g, ' ').split(/\s+/).filter(Boolean);
+  return [...new Set(words)].sort().join(' ');
+}
+
 // Заголовок общей карточки: название без цвета и размера —
 // «Стул MARIUS 45 белый AP JP» → «Стул MARIUS 45»
 export function variantTitle(name) {
