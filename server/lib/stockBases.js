@@ -247,30 +247,46 @@ const normNameLoose = s => stripPcsTail(String(s || '').trim())
   .trim();
 
 /**
- * Колонка артикула в шапке отчёта, если её туда вывели. Ищем в обеих строках шапки:
- * 1С кладёт реквизиты номенклатуры то в верхнюю, то в нижнюю.
+ * Колонки «Артикул» и «Код» в шапке отчёта, если их туда вывели. Ищем в обеих
+ * строках шапки: 1С кладёт реквизиты номенклатуры то в верхнюю, то в нижнюю.
+ * Перед словом 1С может дописать, чьё это поле: «Номенклатура.Код».
  *
- * «Артикул» важнее «Кода»: код у каждой базы 1С свой (у одной сушилки COMFORT он
- * 000000408 в Make-in и другой в Q-top), а артикул мы как раз и делаем общим —
- * MKS-ДУ0014-GRY по номеру чертежа. Связывать базы можно только по нему.
+ * Это разные вещи, и раньше они путались: «Код» брали вместо артикула, только если
+ * артикула в файле не было, а рядом с ним — молча игнорировали.
+ *   Артикул — общий для баз (MKS-ДУ0014-GRY по номеру чертежа), но заполняют его
+ *             руками и не везде (Product.skuByBase).
+ *   Код     — есть у каждой позиции и не меняется при переименовании, но у каждой
+ *             базы 1С он свой: у одной сушилки COMFORT он 000000408 в Make-in и
+ *             другой в Q-top. Поэтому хранится по базам (Product.codeByBase).
+ *
+ * Хвост после слова отсекаем не через \b: в JS граница слова считается по латинице,
+ * и «Артикул» ей не заканчивается. У «Кода» хвост жёсткий: «Код ТН ВЭД» — не он.
  * → -1, если колонки нет.
  */
-function findSkuColumn(headerRows) {
-  let byCode = -1;
+const RE_SKU_HEAD  = /^(?:[а-яё ]+\.\s*)?артикул(\s|$|[.,:])/i;
+const RE_CODE_HEAD = /^(?:[а-яё ]+\.\s*)?код(\s+(товара|номенклатуры|позиции|1[сc]))?\s*[.,:]?$/i;
+function findHeadColumn(headerRows, re) {
   for (const row of headerRows) {
-    for (let c = 1; c < (row || []).length; c++) {
-      const t = String(row[c] || '').trim();
-      // Хвост после слова отсекаем не через \b: в JS граница слова считается по
-      // латинице, и «Артикул» ей не заканчивается — прежнее условие не срабатывало
-      // никогда, поэтому колонку артикула не находили ни в одной выгрузке.
-      if (RE_SKU_HEAD.test(t))              return c;
-      if (byCode < 0 && RE_CODE_HEAD.test(t)) byCode = c;
-    }
+    for (let c = 1; c < (row || []).length; c++) if (re.test(String(row[c] || '').trim())) return c;
   }
-  return byCode;
+  return -1;
 }
-const RE_SKU_HEAD  = /^артикул(\s|$|[.,:])/i;
-const RE_CODE_HEAD = /^код(\s|$|[.,:])/i;
+const findSkuColumn  = headerRows => findHeadColumn(headerRows, RE_SKU_HEAD);
+const findCodeColumn = headerRows => findHeadColumn(headerRows, RE_CODE_HEAD);
+
+/**
+ * Код из ячейки — строкой, ведущие нули значимы: «000123» и «123» — разные позиции.
+ * Если Excel держит код числом, нули остались только в отображаемом тексте ячейки
+ * (формат 000000000), поэтому берём text. Но «1 474» с разделителем разрядов — это
+ * уже оформление, а не код: тогда само число.
+ */
+function codeText(value, text) {
+  if (typeof value === 'number') {
+    const t = String(text ?? '').trim();
+    return /^\d+$/.test(t) ? t : String(value);
+  }
+  return String(value ?? '').trim();
+}
 
 /**
  * Колонки складов выгрузки: шапка (headerCell) задаёт группы, следующая строка — их поля.
@@ -316,10 +332,11 @@ function detectColumns(rows, base) {
     .map(rule => ({ group: rule.group, ...pick(rule.warehouses) }))
     .filter(r => r.stockCols.length);
 
-  const skuCol = findSkuColumn([rows[headRow] || [], sub]);
+  const skuCol  = findSkuColumn([rows[headRow] || [], sub]);
+  const codeCol = findCodeColumn([rows[headRow] || [], sub]);
 
   return {
-    headRow, dataStart: headRow + 2, skuCol,
+    headRow, dataStart: headRow + 2, skuCol, codeCol,
     stockCols: main.stockCols, minCols: main.minCols,
     groupCols,
     warehouses: main.warehouses.concat(groupCols.flatMap(g => g.warehouses)),
@@ -328,10 +345,12 @@ function detectColumns(rows, base) {
 
 /**
  * Разбирает выгрузку остатков базы matkasym / qtop.
- * → { stockMap: Map<normName, {stock, buffer}>, warehouses, rowsRead }
+ * getText() — тот же лист, но ячейки текстом, как их видно в Excel (для кодов с нулями).
+ * → { stockMap: Map<normName, {stock, buffer}>, allRows, hasSku, hasCode, warehouses, rowsRead }
+ * allRows — все строки файла: в stockMap из одноимённых остаётся одна, а коды у них разные.
  * Отрицательные остатки режем в 0: на складе не может лежать минус.
  */
-function parseStockRows(rows, baseKey, normName) {
+function parseStockRows(rows, baseKey, normName, getText = () => rows) {
   const base = BASES[baseKey];
   if (!base || base.legacyParser) throw new Error(`Базу «${baseKey}» разбирает legacy-парсер`);
 
@@ -346,6 +365,9 @@ function parseStockRows(rows, baseKey, normName) {
   const stockMap = new Map();   // по точному имени (как раньше)
   const looseMap = new Map();   // по имени без пробелов — запасной вариант
   const skuMap   = new Map();   // по артикулу из 1С — основной, если колонка есть
+  const allRows  = [];
+  const hasCode  = cols.codeCol >= 0;
+  const text     = hasCode ? getText() : rows;
   let rowsRead = 0;
   let group = '';
   for (let i = cols.dataStart; i < rows.length; i++) {
@@ -372,7 +394,9 @@ function parseStockRows(rows, baseKey, normName) {
 
     // raw нужен как есть: признак «товар/группа» у Matkasym читается по единице
     // измерения, а в name она уже отрезана
-    const entry = { stock, buffer, name, raw, sku };
+    const code  = hasCode ? codeText(row[cols.codeCol], (text[i] || [])[cols.codeCol]) : '';
+    const entry = { stock, buffer, name, raw, sku, code, line: i };
+    allRows.push(entry);
     stockMap.set(normName(name), entry);
     // Первая строка выигрывает: в иерархии выгрузки ниже могут идти подытоги
     if (!looseMap.has(normNameLoose(name))) looseMap.set(normNameLoose(name), entry);
@@ -380,7 +404,7 @@ function parseStockRows(rows, baseKey, normName) {
     rowsRead++;
   }
 
-  return { stockMap, looseMap, skuMap, hasSku: cols.skuCol >= 0, warehouses: cols.warehouses, rowsRead };
+  return { stockMap, looseMap, skuMap, allRows, hasSku: cols.skuCol >= 0, hasCode, warehouses: cols.warehouses, rowsRead };
 }
 
 /**
@@ -393,9 +417,9 @@ function parseStockRows(rows, baseKey, normName) {
  * Нужен дебет сальдо НА КОНЕЦ периода: это остаток на складе сегодня.
  * Количество — метры, цена — средняя себестоимость метра.
  *
- * → { stockMap, rowsRead } — записи { stock, price, name }
+ * → { stockMap, allRows, hasCode, rowsRead } — записи { stock, price, name, code }
  */
-function parseTurnoverRows(rows, normName) {
+function parseTurnoverRows(rows, normName, getText = () => rows) {
   const lower = v => String(v ?? '').trim().toLowerCase();
 
   let headRow = -1;
@@ -429,7 +453,13 @@ function parseTurnoverRows(rows, normName) {
   }
   if (qtyCol < 0) throw new Error('В «Сальдо на конец периода» не найдена колонка «Количество»');
 
+  // «Код» в ведомости может стоять в любой из трёх строк шапки
+  const codeCol = findCodeColumn([head, sides, metrics]);
+  const hasCode = codeCol >= 0;
+  const text    = hasCode ? getText() : rows;
+
   const stockMap = new Map();
+  const allRows  = [];
   let rowsRead = 0;
   for (let i = headRow + 3; i < rows.length; i++) {
     const row = rows[i] || [];
@@ -439,19 +469,23 @@ function parseTurnoverRows(rows, normName) {
     // Метры округляем вниз: половину метра на складе не отпускают
     const stock = Math.max(0, Math.floor(toNum(row[qtyCol])));
     const price = priceCol >= 0 ? Math.round(toNum(row[priceCol]) * 100) / 100 : 0;
-    stockMap.set(normName(name), { stock, price, buffer: 0, name, raw: name, sku: '' });
+    const code  = hasCode ? codeText(row[codeCol], (text[i] || [])[codeCol]) : '';
+    const entry = { stock, price, buffer: 0, name, raw: name, sku: '', code, line: i };
+    stockMap.set(normName(name), entry);
+    allRows.push(entry);
     rowsRead++;
   }
-  return { stockMap, rowsRead, qtyCol, priceCol, headRow };
+  return { stockMap, allRows, hasCode, rowsRead, qtyCol, priceCol, headRow };
 }
 
 /**
  * Разбирает выгрузку прайса: ищет шапку (колонка с номенклатурой) и колонку нужного
  * типа цены по её названию из 1С. Формат прайсов у баз отличается, поэтому колонки
  * не зашиты, а ищутся — как и у остатков.
- * → { priceMap: Map<normName, number>, nameCol, priceCol, headRow }
+ * Есть колонка «Код» — вернёт и цены по коду: priceByCode (повторяющиеся коды выброшены).
+ * → { priceMap: Map<normName, number>, priceByCode: Map<код, number>, nameCol, priceCol, headRow }
  */
-function parsePriceRows(rows, priceType, normName) {
+function parsePriceRows(rows, priceType, normName, getText = () => rows) {
   const type = PRICE_TYPES[priceType];
   if (!type) throw new Error(`Неизвестный тип цены: ${priceType}`);
 
@@ -474,21 +508,50 @@ function parsePriceRows(rows, priceType, normName) {
     );
   }
 
+  const codeCol = findPriceCodeColumn(rows, headRow);
+  const text    = codeCol >= 0 ? getText() : rows;
+
   const priceMap = new Map();
+  const codePrices = [];
   for (let i = headRow + 1; i < rows.length; i++) {
     const row  = rows[i] || [];
     const name = String(row[nameCol] || '').trim();
     if (!name) continue;
     const price = Number(String(row[priceCol] ?? '').toString().replace(/\s/g, '').replace(',', '.'));
     if (!price || isNaN(price) || price <= 0) continue;
-    priceMap.set(normName(stripUnit(name)), Math.round(price * 100) / 100);
+    const value = Math.round(price * 100) / 100;
+    priceMap.set(normName(stripUnit(name)), value);
+    if (codeCol >= 0) codePrices.push([codeText(row[codeCol], (text[i] || [])[codeCol]), value]);
   }
-  return { priceMap, nameCol, priceCol, headRow };
+  return { priceMap, priceByCode: uniqueCodes(codePrices), nameCol, priceCol, headRow };
+}
+
+// Шапка прайса бывает в две строки, и «Код» может стоять строкой выше или ниже.
+// Здесь смотрим и колонку A: в прайсах номенклатура не обязана быть первой.
+function findPriceCodeColumn(rows, headRow) {
+  for (const row of [rows[headRow], rows[headRow - 1], rows[headRow + 1]]) {
+    const c = (row || []).findIndex(v => RE_CODE_HEAD.test(String(v || '').trim()));
+    if (c >= 0) return c;
+  }
+  return -1;
+}
+
+// [[код, цена]] → Map. Код, у которого в файле несколько строк, не решает ничего —
+// такие позиции пойдут по названию, как раньше.
+function uniqueCodes(pairs) {
+  const out = new Map(), dup = new Set();
+  for (const [code, value] of pairs) {
+    if (!code) continue;
+    if (out.has(code)) dup.add(code);
+    out.set(code, value);
+  }
+  for (const code of dup) out.delete(code);
+  return out;
 }
 
 module.exports = {
   BASES, BASE_KEYS, isBaseKey, parseStockRows, parsePriceRows, parseTurnoverRows, stripUnit, stripUnitTail, stripPcsTail, looksLikeGroup,
-  normSku, normNameLoose, normName, toInt, crossedBuffer, detectColumns, findSkuColumn,
+  normSku, normNameLoose, normName, toInt, crossedBuffer, detectColumns, findSkuColumn, findCodeColumn, codeText, uniqueCodes,
   COUNTRIES, basesOfCountry, STOCK_SUM_BASES, showcasePriceBase, writesShowcasePrice,
   PRICE_TYPES, PRICE_TYPE_KEYS, isPriceType, currencyOf, CURRENCY_SIGN, signOf, fmtMoney,
 };

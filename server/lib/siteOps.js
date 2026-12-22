@@ -40,7 +40,7 @@ async function catalogSnapshot() {
     sku: 1, name: 1, fullName: 1, brand: 1, set: 1, category: 1, color: 1, price: 1, priceWholesale: 1, priceDealer: 1,
     productStatus: 1, isSupplied: 1, 'supplier.company': 1, dimensions: 1, unit: 1, specs: 1, images: { $slice: 1 },
     // Остатки — только чтобы видеть; менять их можно лишь операциями stockRollback / stockLink
-    stock: 1, stockByBase: 1, nameByBase: 1, createdAt: 1,
+    stock: 1, stockByBase: 1, nameByBase: 1, codeByBase: 1, createdAt: 1,
   }).lean();
   const brands = await Brand.find({}, { key: 1, label: 1, 'sets.key': 1, 'sets.label': 1 }).lean();
   const suppliers = await Supplier.find({}, { name: 1 }).lean();
@@ -135,14 +135,16 @@ async function validateOps(raw) {
         if (!name) throw new Error('нет названия строки из 1С');
         const qty = Number(op.stock);
         if (!Number.isFinite(qty) || qty < 0) throw new Error('остаток должен быть числом из выгрузки');
-        const target = op.id && mongoose.isValidObjectId(op.id) ? await Product.findById(op.id, { sku: 1, name: 1, fullName: 1, stockByBase: 1, nameByBase: 1 }).lean()
-          : op.sku ? await Product.findOne({ sku: op.sku }, { sku: 1, name: 1, fullName: 1, stockByBase: 1, nameByBase: 1 }).lean() : null;
+        const target = op.id && mongoose.isValidObjectId(op.id) ? await Product.findById(op.id, { sku: 1, name: 1, fullName: 1, stockByBase: 1, nameByBase: 1, codeByBase: 1 }).lean()
+          : op.sku ? await Product.findOne({ sku: op.sku }, { sku: 1, name: 1, fullName: 1, stockByBase: 1, nameByBase: 1, codeByBase: 1 }).lean() : null;
         if (!target) throw new Error(`товар не найден (${op.id || op.sku || '?'})`);
+        const code = String(op.code || '').trim();
         const label = BASES[op.base].label || op.base;
-        out.push({ op: 'stockLink', id: String(target._id), data: { base: op.base, name, stock: Math.floor(qty) },
+        out.push({ op: 'stockLink', id: String(target._id), data: { base: op.base, name, stock: Math.floor(qty), ...(code ? { code } : {}) },
           label: `🔗 ${target.sku ? target.sku + ' · ' : ''}${target.fullName || target.name}`,
           changes: [
             { field: `Имя в 1С (${label})`, from: target.nameByBase?.[op.base] || '—', to: name },
+            ...(code ? [{ field: `Код 1С (${label})`, from: target.codeByBase?.[op.base] || '—', to: code }] : []),
             { field: `Остаток ${label}`, from: target.stockByBase?.[op.base] || 0, to: Math.floor(qty) },
           ], note });
       } else if (op?.op === 'supplier') {
@@ -190,7 +192,7 @@ async function applyOps(ops, user) {
       } else if (o.op === 'update') await call('PATCH', `/products/${o.id}`, o.data);
       else if (o.op === 'delete') await call('DELETE', `/products/${o.id}`);
       else if (o.op === 'stockRollback') await call('POST', `/stock-backups/${o.data.backupId}/restore`);
-      else if (o.op === 'stockLink') await call('POST', '/link-stock-item', { base: o.data.base, productId: o.id, name: o.data.name, stock: o.data.stock });
+      else if (o.op === 'stockLink') await call('POST', '/link-stock-item', { base: o.data.base, productId: o.id, name: o.data.name, stock: o.data.stock, code: o.data.code });
       o.applied = true;
       results.push({ label: o.label, ok: true });
     } catch (e) {

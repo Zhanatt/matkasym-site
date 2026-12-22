@@ -46,6 +46,8 @@ function formatReport(r) {
   if (r.kitsUpdated)    lines.push(`Комплекты пересчитаны: ${r.kitsUpdated}`);
   if (r.buffersUpdated) lines.push(`Буферный запас обновлён: ${r.buffersUpdated}`);
   if (r.skuLearned)     lines.push(`Новых связей по артикулу: ${r.skuLearned}`);
+  if (r.codeLearned)    lines.push(`Запомнил кодов 1С: ${r.codeLearned}`);
+  if (r.codeIssues?.length) lines.push(`⚠️ Код не записан, нужно решение: <b>${r.codeIssues.length}</b> — загрузите этот же файл в админке, там видно по каждому`);
 
   // Переименование в 1С связь по артикулу переживает молча — о нём говорим отдельно,
   // иначе имя на сайте так и останется старым и разойдётся с базой.
@@ -56,7 +58,7 @@ function formatReport(r) {
     if (r.renamed.length > 5) lines.push(`…и ещё ${r.renamed.length - 5}`);
   }
   if (r.renameSuspects?.length) {
-    lines.push('', `🤔 Похоже на переименование — остаток обнулился: <b>${r.renameSuspects.length}</b>`);
+    lines.push('', `🤔 Похоже на переименование — ${r.renameSuspects.every(x => x.kept) ? 'остаток пока прежний' : 'остаток обнулился'}: <b>${r.renameSuspects.length}</b>`);
     for (const x of r.renameSuspects.slice(0, 5)) {
       lines.push(`• ${esc(x.was)}\n   → ${esc(x.now)} (${x.stock} шт., совпадение ${x.score}%)`);
     }
@@ -171,6 +173,15 @@ function formatPreview(r) {
     for (const c of z) lines.push(`• ${escHtml(c.name)}: ${c.from} → 0`);
     if ((p.toZero || 0) > z.length) lines.push(`…и ещё ${p.toZero - z.length}`);
   }
+  // Раньше о переименованиях бот сообщал только ПОСЛЕ записи — когда товар уже обнулён
+  const sus = r.renameSuspects || [];
+  if (sus.length) {
+    lines.push('', `✏️ Похоже, переименовали в 1С: <b>${sus.length}</b>. Если применить здесь, их остаток станет 0:`);
+    for (const x of sus.slice(0, 5)) lines.push(`• ${escHtml(x.was)}\n   → ${escHtml(x.now)} (${x.stock} шт.)`);
+    if (sus.length > 5) lines.push(`…и ещё ${sus.length - 5}`);
+    lines.push(`Чтобы не потерять их, нажмите «Отмена» и загрузите файл <a href="${SITE_URL}/admin">в админке</a>: там пары можно связать до записи.`);
+  }
+  if (r.codeIssues?.length) lines.push('', `⚠️ По коду 1С нужно решение: <b>${r.codeIssues.length}</b> — видно в предпросмотре в админке`);
   // Половина каталога в ноль — почти наверняка не тот файл или не та база
   if ((p.toZero || 0) > 100) lines.push('', '🛑 Обнуляется очень много — проверьте, та ли база и тот ли отчёт.');
   return lines.join('\n');

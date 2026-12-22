@@ -24,6 +24,8 @@ const itemSchema = new Schema({
   bufferByBase: Schema.Types.Mixed,
   nameByBase:   Schema.Types.Mixed,
   skuByBase:    Schema.Types.Mixed,
+  codeByBase:   Schema.Types.Mixed,
+  nameAckByBase: Schema.Types.Mixed,
 }, { _id: false });
 
 const stockBackupSchema = new Schema({

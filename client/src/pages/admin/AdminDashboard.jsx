@@ -8,6 +8,7 @@ import { adminGetBrands, adminStats, adminGetProducts, adminUploadStock, adminUp
 import { useAuth } from '../../context/AuthContext';
 import { canEditCatalog } from '../../constants/roles';
 import SearchSelect from '../../components/SearchSelect';
+import StockPreviewDecisions, { decisionsToPayload } from './StockPreviewDecisions';
 
 // PDF.js worker. Берём его из сборки, а не с CDN: на cdnjs выкладывают не
 // каждую версию pdf.js, и промах по версии молча ломает разбор PDF.
@@ -106,8 +107,10 @@ function ProductAlertList({ products, navigate }) {
 }
 
 // Чем карточка сцеплена со строкой выгрузки — по этому видно, надёжна ли связь:
-// артикул переживает переименование, имя без пробелов — уже догадка.
+// код и артикул переживают переименование, имя без пробелов — уже догадка.
 const MATCH_LABELS = {
+  link:      'указана вами',
+  code:      'по коду 1С',
   sku:       'по артикулу',
   name:      'по имени',
   prevName:  'по имени из прошлой выгрузки',
@@ -178,7 +181,7 @@ export default function AdminDashboard() {
   const [syncLoading,   setSyncLoading]   = useState(false);
   const [syncResult,    setSyncResult]    = useState(null);
   const [undoingStock,  setUndoingStock]  = useState(false);
-  // Предпросмотр загрузки остатков: { file, base, data } — пишем только после «Применить»
+  // Предпросмотр загрузки остатков: { file, base, data, decisions } — пишем только после «Применить»
   const [stockPreview,  setStockPreview]  = useState(null);
   const [applyingStock, setApplyingStock] = useState(false);
   const [linkBusy,      setLinkBusy]      = useState('');
@@ -255,6 +258,9 @@ export default function AdminDashboard() {
       .catch(() => setSetGroups([]));
   }, []);
 
+  // Название в 1С может повторяться — различаем позиции ещё и по коду
+  const itemKey = i => `${i.code || ''}|${i.name}`;
+
   const handleAddNewItems = async () => {
     // Идут только те, кому сет проставлен: без сета сервер и не примет.
     const items = newItems.items.filter(i => i.checked && i.dest);
@@ -263,13 +269,13 @@ export default function AdminDashboard() {
     try {
       const r = await adminConfirmStockItems(newItems.base, items.map(i => {
         const [brand, set] = i.dest.split('::');
-        return { name: i.name, stock: i.stock, buffer: i.buffer, brand, set };
+        return { name: i.name, stock: i.stock, buffer: i.buffer, code: i.code, brand, set };
       }), newItems.backupId);
       setSyncResult({ ok: true, msg: `✅ Добавлено товаров: ${r.data.added}${r.data.skipped ? `, пропущено: ${r.data.skipped}` : ''}` });
       // Добавленные уходят из списка, остальные остаются: сеты проставляют
       // партиями, и закрывать окно после первой значило бы грузить файл заново.
-      const added = new Set(items.map(i => i.name));
-      const rest  = newItems.items.filter(i => !added.has(i.name));
+      const added = new Set(items.map(itemKey));
+      const rest  = newItems.items.filter(i => !added.has(itemKey(i)));
       setNewItems(rest.length ? { ...newItems, items: rest } : null);
       adminStats().then(r => setStats(r.data)).catch(() => {});
     } catch (err) {
@@ -298,7 +304,7 @@ export default function AdminDashboard() {
       await adminNomenclatureName({
         id: item.id, base: renames.base, name: item.now, action,
         // Остаток возвращаем только у догадок: там товар пропал из файла и обнулился.
-        ...(action === 'rename' && kind === 'suspect' ? { stock: item.stock } : {}),
+        ...(action === 'rename' && kind === 'suspect' ? { stock: item.stock, code: item.code } : {}),
       });
       drop();
     } catch (err) {
@@ -313,10 +319,10 @@ export default function AdminDashboard() {
   const linkNewItem = async (item, target) => {
     setLinkBusy(item.name);
     try {
-      await adminLinkStockItem({ base: newItems.base, productId: target.id, name: item.name, stock: item.stock, buffer: item.buffer });
+      await adminLinkStockItem({ base: newItems.base, productId: target.id, name: item.name, stock: item.stock, buffer: item.buffer, code: item.code });
       setSyncResult({ ok: true, msg: `🔗 «${item.name}» связана с карточкой «${target.name}» — ${item.stock} шт.` });
       setNewItems(n => {
-        const rest = n.items.filter(x => x.name !== item.name);
+        const rest = n.items.filter(x => itemKey(x) !== itemKey(item));
         return rest.length ? { ...n, items: rest } : null;
       });
       adminStats().then(r => setStats(r.data)).catch(() => {});
@@ -357,7 +363,7 @@ export default function AdminDashboard() {
     setSyncResult(null);
     try {
       const r = await adminUploadStock(file, stockBase, pct => setProgress('stock', pct), 'preview');
-      setStockPreview({ file, base: stockBase, data: r.data });
+      setStockPreview({ file, base: stockBase, data: r.data, decisions: {} });
     } catch (err) {
       setSyncResult({ ok: false, error: err?.response?.data?.error || 'Ошибка загрузки' });
     } finally {
@@ -369,11 +375,11 @@ export default function AdminDashboard() {
 
   // Шаг 2: «Применить» в предпросмотре — запись (сервер сначала делает снимок для отката)
   const applyStockPreview = async () => {
-    const { file, base } = stockPreview;
+    const { file, base, decisions } = stockPreview;
     setApplyingStock(true);
     setSyncLoading(true);
     try {
-      const r = await adminUploadStock(file, base, pct => setProgress('stock', pct), 'confirm');
+      const r = await adminUploadStock(file, base, pct => setProgress('stock', pct), 'confirm', decisionsToPayload(decisions));
       setStockPreview(null);
       setSyncResult({ ok: true, ...r.data });
       adminStats().then(r => setStats(r.data)).catch(() => {});
@@ -854,6 +860,9 @@ export default function AdminDashboard() {
                 Файл «{stockPreview.file.name}». Пока ничего не записано. Перед записью сохранится снимок —
                 загрузку можно будет откатить кнопкой «Откатить последнюю загрузку».
                 {d.warehouses?.length > 0 && <> Склады: {d.warehouses.join(' + ')}.</>}
+                {d.hasCodeColumn
+                  ? <> По коду 1С нашлось: {d.matchedBy?.code || 0}, новых кодов запомним: {d.codeLearned || 0}.</>
+                  : <> В файле нет столбца «Код» — товары ищутся по артикулу и названию.</>}
               </div>
               <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginBottom: 12 }}>
                 <Stat label="изменится карточек" value={p.changed || 0} />
@@ -867,6 +876,8 @@ export default function AdminDashboard() {
                 </div>
               )}
               <div style={{ flex: 1, overflowY: 'auto', border: '1px solid #eee', borderRadius: 10 }}>
+                <StockPreviewDecisions data={d} value={stockPreview.decisions}
+                  onChange={decisions => setStockPreview(s => (s ? { ...s, decisions } : s))} />
                 {(p.zeroedSample || []).length > 0 && (
                   <div style={{ padding: '8px 12px', fontSize: 12, fontWeight: 800, color: '#c0392b', background: '#fff7f7' }}>Обнулятся (самые крупные)</div>
                 )}
@@ -1111,7 +1122,7 @@ export default function AdminDashboard() {
           {renames.renamed.length > 0 && (
             <div style={{ marginTop: 10 }}>
               <div style={{ fontSize: 12.5, color: '#475569', marginBottom: 6 }}>
-                Товар нашёлся по артикулу, остаток записан верно — разошлось только название:
+                Товар нашёлся, остаток записан верно — разошлось только название:
                 <b> {renames.renamed.length}</b>. Имя на карточке можно подтянуть из 1С одной кнопкой.
               </div>
               {renames.renamed.map(r => (
@@ -1124,9 +1135,9 @@ export default function AdminDashboard() {
           {renames.suspects.length > 0 && (
             <div style={{ marginTop: 12 }}>
               <div style={{ fontSize: 12.5, color: '#9a3412', marginBottom: 6 }}>
-                Похоже на переименование, но артикула в выгрузке нет — <b>остаток обнулён</b>:
+                Похоже на переименование, но связать само не получилось — <b>{renames.suspects.every(s => s.kept) ? 'остаток пока прежний' : 'остаток обнулён'}</b>:
                 <b> {renames.suspects.length}</b>. Если это тот же товар — кнопка переименует
-                карточку и вернёт остаток из этой же выгрузки, ждать следующей не нужно.
+                карточку и поставит остаток из этой же выгрузки, ждать следующей не нужно.
               </div>
               {renames.suspects.map(r => (
                 <RenameRow key={r.id} item={r} kind="suspect"
