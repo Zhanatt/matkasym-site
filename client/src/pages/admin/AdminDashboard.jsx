@@ -421,8 +421,11 @@ export default function AdminDashboard() {
         URL.revokeObjectURL(url);
       }
     } catch (err) {
-      setStockPreview(null);
-      setSyncResult({ ok: false, error: err?.response?.data?.error || 'Ошибка загрузки' });
+      const error = err?.response?.data?.error;
+      // Сервер отказал — предпросмотр не закрываем: выбранные связи пришлось бы расставлять
+      // заново. Без ответа сервера неизвестно, записалось ли, повторять оттуда нельзя.
+      if (error) setStockPreview(s => (s ? { ...s, error } : s));
+      else { setStockPreview(null); setSyncResult({ ok: false, error: 'Ошибка загрузки' }); }
     } finally {
       setApplyingStock(false);
       setSyncLoading(false);
@@ -877,7 +880,7 @@ export default function AdminDashboard() {
               )}
               <div style={{ flex: 1, overflowY: 'auto', border: '1px solid #eee', borderRadius: 10 }}>
                 <StockPreviewDecisions data={d} value={stockPreview.decisions}
-                  onChange={decisions => setStockPreview(s => (s ? { ...s, decisions } : s))} />
+                  onChange={decisions => setStockPreview(s => (s ? { ...s, decisions, error: '' } : s))} />
                 {(p.zeroedSample || []).length > 0 && (
                   <div style={{ padding: '8px 12px', fontSize: 12, fontWeight: 800, color: '#c0392b', background: '#fff7f7' }}>Обнулятся (самые крупные)</div>
                 )}
@@ -896,6 +899,11 @@ export default function AdminDashboard() {
                 ))}
                 {!(p.changesSample || []).length && <div style={{ padding: 12, fontSize: 13, color: '#888' }}>Остатки не меняются</div>}
               </div>
+              {stockPreview.error && (
+                <div style={{ marginTop: 12, fontSize: 13, fontWeight: 700, color: '#c0392b' }}>
+                  Загрузка не прошла. {stockPreview.error}
+                </div>
+              )}
               <div style={{ display: 'flex', gap: 10, justifyContent: 'flex-end', marginTop: 14 }}>
                 <button onClick={() => setStockPreview(null)} disabled={applyingStock}
                   style={{ padding: '9px 16px', borderRadius: 9, border: '1.5px solid #e5e5e5', background: '#fff', color: '#555', fontSize: 13.5, fontWeight: 700, cursor: 'pointer' }}>Отмена</button>
