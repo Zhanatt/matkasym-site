@@ -221,6 +221,17 @@ test('скрипт: отказ 1С без текста — номер, библ�
   assert.equal(runScript({ input: '2', world: silent, settings: {} }).code, 42, 'пункт меню помнит код');
 });
 
+test('скрипт: 0x8002801D — команда regsvr32 с версией сервера 1С, без 32-битной попытки', () => {
+  const dll = v => `C:\\Program Files\\1cv8\\${v}\\bin\\comcntr.dll`;
+  const go = server => runScript({ mode: 'check', world: { items: [], refuse: { text: '', number: -2147319779 } }, pc: { dll: dll('8.3.25.1394'), version: '8.3.25.1394', server } });
+  const r = go('');
+  assert.equal(r.code, 1);
+  assert.match(r.out, /0x8002801D/);
+  assert.ok(r.out.includes(`regsvr32 "${dll('8.3.25.1394')}"`), r.out);
+  assert.match(r.out, /подскажет тот, кто ведёт сервер/);
+  assert.ok(go('8.3.17.1549').out.includes(`regsvr32 "${dll('8.3.17.1549')}"`));
+});
+
 test('скрипт: причины из текста 1С; пароль не выходит ни на экран, ни в журнал', () => {
   const say = (text, pass = 'Tайна77') => runScript({ mode: 'send', world: { items: [], refuse: { text, number: -2147352567 } }, settings: { 'Пароль 1С': pass } });
   for (const [text, hint, code] of [

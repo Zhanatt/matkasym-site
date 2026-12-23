@@ -106,29 +106,40 @@ function describeConnector() {
     }
   } catch (e3) {}
   if (server.length) lines.push('  Сервер 1С на этом компьютере: ' + server.join(', '));
-  return { lines: lines, own: own, server: server };
+  return { lines: lines, dll: dll, own: own, server: server };
 }
 
-/** Почему 1С могла не пустить. info — describeConnector(). → { login: дело во входе, text } */
-function explainRefusal(text, info) {
+var LIB_NOT_REGISTERED = '0x8002801D';
+
+/** Почему 1С могла не пустить. info — describeConnector(). → { final: 32-битная попытка не поможет, text } */
+function explainRefusal(text, code, info) {
+  // Объект создаётся, а описание библиотеки (type library) пропало: так бывает, когда рядом
+  // ставили или удаляли другую версию платформы. Регистрировать надо версию сервера 1С
+  if (code === LIB_NOT_REGISTERED) {
+    var dll = info.dll || 'C:\\Program Files\\1cv8\\ВЕРСИЯ\\bin\\comcntr.dll';
+    if (info.server.length === 1) dll = dll.replace(/\\8\.\d+\.\d+\.\d+\\/, '\\' + info.server[0] + '\\');
+    return { final: true, text: 'Библиотека 1С зарегистрирована не полностью. Откройте командную строку от имени администратора и выполните:\n' +
+      '    regsvr32 "' + dll + '"\n' +
+      '  Версия в этом пути должна быть такой же, как у сервера 1С' + (info.server.length === 1 ? '.' : ', её подскажет тот, кто ведёт сервер.') };
+  }
   if (/идентификац|неправильн.*(имя|парол)|парол|password|not authenticated/i.test(text)) {
-    return { login: true, text: 'Похоже, неверны пользователь или пароль. Впишите их в ' + SETTINGS + ' так же, как при входе в 1С.' };
+    return { final: true, text: 'Похоже, неверны пользователь или пароль. Впишите их в ' + SETTINGS + ' так же, как при входе в 1С.' };
   }
   if (/внешне\S* соединени|external connection|недостаточно прав|нарушение прав/i.test(text)) {
-    return { login: true, text: 'У этого пользователя 1С нет права «Внешнее соединение». Его даёт тот, кто ведёт 1С.' };
+    return { final: true, text: 'У этого пользователя 1С нет права «Внешнее соединение». Его даёт тот, кто ведёт 1С.' };
   }
   if (/(база|infobase).*(не обнаружен|не найден|not found)/i.test(text)) {
-    return { login: true, text: 'Такой базы на этом сервере нет. Возьмите сервер и базу из окна запуска 1С.' };
+    return { final: true, text: 'Такой базы на этом сервере нет. Возьмите сервер и базу из окна запуска 1С.' };
   }
   if (/сервер.*(не обнаружен|не найден|недоступ)|server_addr/i.test(text)) {
-    return { login: true, text: 'Сервер 1С с таким именем не отвечает. Возьмите сервер и базу из окна запуска 1С.' };
+    return { final: true, text: 'Сервер 1С с таким именем не отвечает. Возьмите сервер и базу из окна запуска 1С.' };
   }
   var same = false;
   each(info.server, function (v) { if (v === info.own) same = true; });
   if (/верси|version/i.test(text) || (info.own && info.server.length && !same)) {
-    return { login: false, text: 'Версия библиотеки 1С' + (info.own ? ' (' + info.own + ')' : '') + ' не совпадает с версией сервера 1С' + (info.server.length ? ' (' + info.server.join(', ') + ')' : '') + '. Тот, кто ведёт сервер, регистрирует библиотеку нужной версии: regsvr32 comcntr.dll из её папки bin.' };
+    return { final: false, text: 'Версия библиотеки 1С' + (info.own ? ' (' + info.own + ')' : '') + ' не совпадает с версией сервера 1С' + (info.server.length ? ' (' + info.server.join(', ') + ')' : '') + '. Тот, кто ведёт сервер, регистрирует библиотеку нужной версии: regsvr32 comcntr.dll из её папки bin.' };
   }
-  return { login: false, text: 'Причину 1С не назвала. Обычно это одно из четырёх:\n' +
+  return { final: false, text: 'Причину 1С не назвала. Обычно это одно из четырёх:\n' +
     '    неверны пользователь или пароль;\n' +
     '    у пользователя нет права «Внешнее соединение»;\n' +
     '    версия библиотеки 1С не такая, как у сервера 1С;\n' +
@@ -199,9 +210,9 @@ function connect(s) {
   try {
     return new ActiveXObject('V83.COMConnector')['Connect']('Srvr=' + q(s['Сервер 1С']) + ';Ref=' + q(s['База 1С']) + ';Usr=' + q(s['Пользователь 1С']) + ';Pwd=' + q(s['Пароль 1С']) + ';');
   } catch (e) {
-    var info = describeConnector(), why = explainRefusal(hide(e.description || e.message || ''), info);
+    var info = describeConnector(), why = explainRefusal(hide(e.description || e.message || ''), hex(e), info);
     var err = fail('1С не пустила: ' + errText(e) + '\n' + info.lines.join('\n') + '\n  ' + why.text);
-    err.retry = !why.login;     // с логином 32-битная попытка кончится тем же
+    err.retry = !why.final;
     throw err;
   }
 }
