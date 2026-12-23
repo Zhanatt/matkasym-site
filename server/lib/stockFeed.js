@@ -30,6 +30,7 @@ const LIMITS = {
   stockedDrop: 0.8,   // товаров с остатком стало меньше 80% прошлого раза
   sumDrop:    0.5,    // общий остаток базы упал вдвое
   sumRise:    3,      // …или вырос втрое
+  silentRuns: 2,      // пропущено подряд запусков по расписанию — сообщаем, что 1С молчит
   fileHours:  24,     // посылку старше суток руками не применяем: остатки уже другие
 };
 const KEEP_RUNS = 200;
@@ -69,9 +70,10 @@ function parseBatch(raw, base) {
   const same = b.check.items === b.items.length
     && totals.every((t, w) => Math.abs(t - Number(b.check.totals?.[w])) < 0.01);
   if (!same) throw new Error('Посылка неполная: суммы по складам не сходятся с 1С.');
+  const every  = Number.isInteger(b.every) && b.every >= 1 && b.every <= 24 ? b.every : 0;
   const readAt = new Date(b.readAt);
   return {
-    ...b, totals, readAt: isNaN(readAt) ? null : readAt,
+    ...b, totals, every, readAt: isNaN(readAt) ? null : readAt,
     stocked: b.items.filter(i => i[3].some(q => q > 0)).length,
   };
 }
@@ -182,6 +184,8 @@ const stopped = run => ['blocked', 'failed'].includes(run?.status);
 async function handle(feed, raw, dryRun) {
   const base  = feed.base;
   const batch = parseBatch(raw, base);
+  // Посылка дошла и читается: отсчёт тишины заново. Ручная отправка расписание не отменяет
+  if (!dryRun) await StockFeed.updateOne({ base }, { $set: { heardAt: new Date(), silentAt: null, ...(batch.every ? { everyHours: batch.every } : {}) } });
 
   const cards = await Product.find({ isKit: { $ne: true } }, '_id stockByBase codeByBase').lean();
   const owned = new Set(cards.map(p => String(p.codeByBase?.[base] || '').trim()).filter(Boolean));
@@ -284,15 +288,51 @@ async function overview() {
     return {
       base, label: BASES[base].label, mode: feed.mode, modeAt: feed.modeAt || null,
       hasKey: !!feed.keyHash, keyAt: feed.keyAt || null, canAuto: !!feed.baseline,
+      everyHours: feed.everyHours || 0, heardAt: feed.heardAt || null, silent: isSilent(feed),
       paused: feed.mode === 'auto' && !!(await rolledBack(feed)), runs,
     };
   }));
 }
 
-/** Для ежедневного напоминания: 'ok' — сегодня 1С прислала сама, 'silent' — должна была и молчит, '' — автообмена нет */
+// Посылки ждём до этого срока. Час сверху — на ожидание сервера 1С и саму отправку
+const dueAt = feed => (feed.everyHours && feed.heardAt && feed.mode !== 'off'
+  ? new Date(new Date(feed.heardAt).getTime() + (feed.everyHours * LIMITS.silentRuns + 1) * 3600e3) : null);
+const isSilent = (feed, now = new Date()) => { const due = dueAt(feed); return !!due && now > due; };
+
+const bishkekHour = now => (now.getUTCHours() + 6) % 24;
+
+/**
+ * 1С должна была прислать остатки по расписанию и молчит: сервер выключен, задание не
+ * сработало, 1С не пускает. Пишем владельцам один раз на каждую остановку, днём.
+ * Зовётся каждым тиком (index.js). Спит сайт — не сработает, пока его не разбудят:
+ * внешним пингом /api/cron/tick или заходом любого посетителя.
+ */
+async function checkSilence(now = new Date()) {
+  if (bishkekHour(now) < 9 || bishkekHour(now) >= 21) return 0;
+  let told = 0;
+  for (const feed of await StockFeed.find({ silentAt: null, everyHours: { $gt: 0 } }).lean()) {
+    if (!isSilent(feed, now)) continue;
+    // Отметку ставим условно: тиков два, внутренний и внешний, а сообщение нужно одно
+    const claim = await StockFeed.updateOne({ base: feed.base, silentAt: null }, { $set: { silentAt: now } });
+    if (!claim.modifiedCount) continue;
+    const sent = await tellOwners([
+      `🔕 <b>1С не присылает остатки «${BASES[feed.base].label}»</b>. Последние пришли ${stamp(new Date(feed.heardAt)).replace(/-(\d+)$/, ':$1')}.`, '',
+      `Должны приходить раз в ${feed.everyHours} ч. На сайте пока прежние остатки.`,
+      'Проверьте, включён ли сервер 1С. Причина записана на нём в C:\\matkasym\\log\\ostatki.log.'].join('\n'));
+    // Не дошло ни до кого — попробуем со следующим тиком
+    if (sent) told++; else await StockFeed.updateOne({ base: feed.base }, { $set: { silentAt: null } });
+  }
+  return told;
+}
+
+/**
+ * Для ежедневного напоминания: 'ok' — сегодня 1С прислала сама (или о тишине уже сказали),
+ * 'silent' — должна была и молчит, '' — автообмена нет
+ */
 async function feedToday(dayStart) {
-  const feeds = await StockFeed.find({ mode: 'auto' }, 'base').lean();
+  const feeds = await StockFeed.find({ mode: 'auto' }, 'base silentAt').lean();
   if (!feeds.length) return '';
+  if (feeds.some(f => f.silentAt)) return 'ok';
   const done = await StockFeedRun.exists({ base: { $in: feeds.map(f => f.base) }, status: { $in: ['applied', 'unchanged'] }, createdAt: { $gte: dayStart } });
   return done ? 'ok' : 'silent';
 }
@@ -328,18 +368,24 @@ function describe(run) {
 }
 
 async function alertOwners(feed, run) {
+  const esc = t => String(t || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  await tellOwners([`🛑 <b>Остатки «${esc(BASES[feed.base].label)}» из 1С остановлены</b>, на сайте ничего не изменилось.`, '',
+    ...run.reasons.map(r => `• ${esc(r)}`), '', `<a href="${SITE_URL}/admin">Посмотреть в админке →</a>`].join('\n'));
+}
+
+/** Владельцам в Telegram. → до скольких дошло */
+async function tellOwners(text) {
+  let sent = 0;
   try {
     const User = require('../models/User');
     const { sendTelegramMessage } = require('./telegram');
-    const esc = t => String(t || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
     const owners = await User.find({ role: 'owner', telegramChatId: { $nin: [null, ''] } }, 'telegramChatId').lean();
-    const text = [`🛑 <b>Остатки «${esc(BASES[feed.base].label)}» из 1С остановлены</b>, на сайте ничего не изменилось.`, '',
-      ...run.reasons.map(r => `• ${esc(r)}`), '', `<a href="${SITE_URL}/admin">Посмотреть в админке →</a>`].join('\n');
-    for (const o of owners) await sendTelegramMessage(o.telegramChatId, text, { disablePreview: true });
+    for (const o of owners) if (await sendTelegramMessage(o.telegramChatId, text, { disablePreview: true })) sent++;
   } catch (e) { console.error('[stockFeed] уведомление:', e.message); }
+  return sent;
 }
 
 module.exports = {
   FEED_BASES, LIMITS, isFeedBase, parseBatch, pickItems, buildWorkbook, judge, describe,
-  checkKey, receive, pendingRun, markApplied, setMode, newKey, overview, feedToday,
+  checkKey, receive, pendingRun, markApplied, setMode, newKey, overview, feedToday, checkSilence,
 };

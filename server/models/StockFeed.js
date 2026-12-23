@@ -15,6 +15,10 @@ const stockFeedSchema = new Schema({
   keyAt:    { type: Date, default: null },
   // Последняя посылка, которая легла на сайт: с ней сравниваем следующую
   baseline: { type: new Schema({ at: Date, stocked: Number, warehouses: [String] }, { _id: false }), default: null },
+  // Скрипт запускается по расписанию раз в everyHours (0 — только руками, ждать посылок незачем)
+  everyHours: { type: Number, default: 0 },
+  heardAt:   { type: Date, default: null },                   // последняя посылка, кроме пробных
+  silentAt:  { type: Date, default: null },                   // когда сообщили, что посылок нет
 }, { timestamps: true });
 
 const stockFeedRunSchema = new Schema({

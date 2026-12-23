@@ -25,8 +25,8 @@ function feedModels(state) {
   const apply = (o, u) => { for (const [k, v] of Object.entries(u.$set || {})) o[k] = v; for (const k of Object.keys(u.$unset || {})) delete o[k]; };
   const StockFeed = {
     findOne: f => last(state.feeds.find(x => x.base === f.base) || null),
-    find: f => last(state.feeds.filter(x => !f.mode || x.mode === f.mode)),
-    async updateOne(f, u) { let x = state.feeds.find(y => y.base === f.base); if (!x) state.feeds.push(x = { base: f.base, mode: 'preview', baseline: null }); apply(x, u); },
+    find: f => last(state.feeds.filter(x => (!f.mode || x.mode === f.mode) && (f.everyHours ? x.everyHours > 0 && !x.silentAt : true))),
+    async updateOne(f, u) { let x = state.feeds.find(y => y.base === f.base); if (!x) state.feeds.push(x = { base: f.base, mode: 'preview', baseline: null }); if ('silentAt' in f && x.silentAt) return { modifiedCount: 0 }; apply(x, u); return { modifiedCount: 1 }; },
     async findOneAndUpdate(f, u) { await this.updateOne(f, u); return state.feeds.find(x => x.base === f.base); },
   };
   const StockFeedRun = {
@@ -99,7 +99,7 @@ function makeStand(db, libDir = path.join(__dirname, '../lib'), { withFeed = fal
     delete stubs.xlsx;
     stubs['../models/StockFeed'] = feedModels(state);
     stubs['../models/User'] = { find: () => chain([{ telegramChatId: '1' }]) };
-    stubs['./telegram'].sendTelegramMessage = async (_, t) => state.sent.push(t);
+    stubs['./telegram'].sendTelegramMessage = async (_, t) => (state.telegramDown ? null : state.sent.push(t));
   }
   const load = Module._load;
   const wrap = fn => { Module._load = (id, parent, main) => (id in stubs ? stubs[id] : load(id, parent, main)); try { return fn(); } finally { Module._load = load; } };

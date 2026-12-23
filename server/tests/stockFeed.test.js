@@ -181,7 +181,7 @@ test('скрипт: первый запуск создаёт настройки;
   const first = runScript({ mode: 'check', settings: null });
   assert.equal(first.code, 0);
   assert.match(first.files[SETTINGS_FILE], /Пароль 1С = /);
-  assert.match(first.out, /icacls .*%USERDOMAIN%\\%USERNAME%:F/);
+  assert.match(first.out, /icacls .*FIRMA\\ivan & co:F/);
   assert.match(runScript({ mode: 'send', settings: { 'Ключ сайта': '' } }).out, /не заполнено: Ключ сайта/);
   const no = runScript({ mode: 'send', world: { items: [], refuse: { text: 'Неправильное имя или пароль', number: -2147352567 } } });
   assert.equal(no.code, 1);
@@ -197,6 +197,7 @@ test('скрипт: не все строки, нет счетов, нет под
   assert.match(runScript({ mode: 'check', noCom: true, last: true }).out, /COMConnector/);
   assert.equal(runScript({ input: '1', world: world() }).code, 0);
   assert.equal(runScript({ input: 'х' }).code, 1);
+  assert.equal(runScript({ mode: 'plan', settings: null, files: {} }).code, 0);
 });
 
 test('скрипт: сайт отказал или ответил чужой страницей — код ошибки', () => {
@@ -242,7 +243,7 @@ test('скрипт: причины из текста 1С; пароль не вы
     ['Версии клиента и сервера различаются', /regsvr32/, 43],
   ]) { const r = say(text); assert.match(r.out, hint); assert.equal(r.code, code, text); }
   const leak = say('Ошибка Srvr="s";Usr="u";Pwd="Tайна77"; и ещё Tайна77');
-  assert.ok(!(leak.out + leak.files['C:\\matkasym\\ostatki.log']).includes('Tайна77'), leak.out);
+  assert.ok(!(leak.out + leak.files['C:\\matkasym\\log\\ostatki.log']).includes('Tайна77'), leak.out);
   const short = say('Версия 8.3.1.12, Pwd="1"; пароль 1.', '1');
   assert.match(short.out, /8\.3\.1\.12, Pwd=\*\*\*; пароль \*\*\*\./);
 });
@@ -255,4 +256,67 @@ test('файл для сервера: один, латиницей, и для cm
   assert.equal(b.indexOf('*/'), b.indexOf('*/', b.indexOf('exit /b')), 'часть cmd не закрывает комментарий раньше времени');
   const old = 'Впишите значения\r\n\r\nСервер 1С = s\r\nБаза 1С = b\r\nПользователь 1С = u\r\nПароль 1С = \r\nСчета = 1611; 1620; 1640\r\nСклады = склад гп; склад сырья\r\nАдрес сайта = https://x.test\r\nБаза на сайте = matkasym\r\nКлюч сайта = \r\n';
   assert.equal(runScript({ mode: 'check', world: world(), settings: null, files: { [SETTINGS_FILE]: old } }).code, 0);
+});
+
+test('1С замолчала: одно сообщение за остановку, днём; пришла посылка — отсчёт заново', async () => {
+  const s = await stand(cards());
+  const H = 3600e3, f = s.state.feeds[0];
+  const quiet = () => s.state.sent.filter(x => /не присылает остатки/.test(x)).length;
+  const noon = new Date('2026-12-24T06:00:00Z');                       // 12:00 в Бишкеке
+  const at = (d, h) => { f.heardAt = new Date(d.getTime() - h * H); f.silentAt = f.silentAt || null; };
+  const check = d => s.quiet(() => s.feed.checkSilence(d));
+
+  await s.exchange(world(), 'send');                                   // отправили руками — расписания ещё нет
+  at(noon, 100); assert.equal(await check(noon), 0);
+
+  await s.exchange(world(), 'auto');
+  assert.equal(f.everyHours, 3);
+  at(noon, 6); assert.equal(await check(noon), 0, 'один пропуск — ещё не остановка');
+  const night = new Date('2026-12-24T18:00:00Z');
+  at(night, 8); assert.equal(await check(night), 0, 'ночью не пишем');
+  at(noon, 8);
+  s.state.telegramDown = true;  assert.equal(await check(noon), 0);
+  s.state.telegramDown = false; assert.equal(await check(noon), 1, 'не дошло — повторяем');
+  assert.equal(await check(new Date(noon.getTime() + H)), 0);
+  assert.equal(quiet(), 1);
+  at(new Date(), 8); assert.equal((await s.feed.overview())[0].silent, true);
+
+  await s.exchange(world(), 'try');
+  assert.ok(f.silentAt, 'проба тишину не прерывает');
+  await s.exchange(world(), 'auto');
+  assert.equal(f.silentAt, null);
+  at(noon, 8); await check(noon);
+  assert.equal(quiet(), 2, 'новая остановка — новое сообщение');
+  f.silentAt = null; f.mode = 'off';
+  assert.equal(await check(noon), 0, 'обмен выключен — не ждём');
+});
+
+test('скрипт: без человека ждёт сервер 1С, но не при неверном пароле', () => {
+  const refuse = (text, opt = {}) => runScript({ mode: 'auto', world: { items: [], refuse: { text, number: -2147352567 } }, ...opt });
+  const down = refuse('Сервер 1С:Предприятия не обнаружен');
+  assert.equal(down.connects.length, 5); assert.equal(down.code, 1);
+  assert.equal(refuse('Идентификация пользователя не выполнена').connects.length, 1);
+  assert.equal(refuse('', { last: true, retry: true }).connects.length, 1);
+  assert.equal(refuse('').code, 44);
+  assert.equal(runScript({ mode: 'send', world: { items: [], refuse: { text: 'Сервер 1С:Предприятия не обнаружен', number: 1 } } }).connects.length, 1, 'человека не держим');
+});
+
+test('скрипт: файл расписания — служебная запись, догоняет пропуск, без пароля; сам ничего не ставит', () => {
+  const plan = (user, settings = {}) => runScript({ input: ['4', user], settings });
+  const r = plan('SRV\\obmen & co', { 'Раз в сколько часов': '6' });
+  assert.equal(r.code, 0, r.out);
+  const xml = r.files['C:\\matkasym\\raspisanie.xml'];
+  for (const part of ['<Interval>PT6H</Interval>', '<StartWhenAvailable>true<', '<BootTrigger>', '<Delay>PT10M<', 'IgnoreNew', 'LeastPrivilege', '<UserId>SRV\\obmen &amp; co<', '<Arguments>auto<']) assert.ok(xml.includes(part), part);
+  assert.ok(!xml.includes('p"1') && !xml.includes('ivan'), 'ни пароля, ни личной записи');
+  assert.ok(r.out.includes('/RU "SRV\\obmen & co" /RP *'));
+  assert.ok(!r.out.includes('RUN '), 'задание ставит администратор');
+  assert.equal(r.connects.length + r.requests.length, 0);
+  for (const bad of ['', 'obmen', 'NT AUTHORITY\\SYSTEM', 'a\\b" /X']) assert.equal(plan(bad).code, 1, bad);
+  assert.match(plan('S\\o', { 'Раз в сколько часов': 'часто' }).out, /целым числом/);
+});
+
+test('скрипт: проверка называет права 1С по-настоящему найденным именам', () => {
+  const r = runScript({ mode: 'check', world: world() });
+  assert.match(r.out, /внешнее соединение; чтение регистра бухгалтерии Хозрасчетный; чтение плана счетов Хозрасчетный; чтение плана видов характеристик ВидыСубконтоХозрасчетные; чтение справочников Номенклатура и Склады/);
+  assert.ok(r.files['C:\\matkasym\\log\\ostatki.log'].includes('Права отдельному'));
 });

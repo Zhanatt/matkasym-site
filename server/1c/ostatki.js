@@ -6,7 +6,7 @@
  * Пароль и ключ лежат в C:\matkasym\nastroiki.txt на самом сервере, не в этом файле.
  *
  *   ostatki.cmd         меню
- *   ostatki.cmd send    отправить (для Планировщика заданий)
+ *   ostatki.cmd auto    отправить без человека: ждёт, пока поднимется сервер 1С (для Планировщика)
  *
  * Язык — JScript, старый диалект (ES3): без const, стрелок и JSON. Члены объектов 1С зовём
  * через ["…"], русские буквы — только в строках, регулярках и комментариях: build.js собирает
@@ -16,13 +16,20 @@
 
 var DIR      = 'C:\\matkasym\\';
 var SETTINGS = DIR + 'nastroiki.txt';
-var LOG      = DIR + 'ostatki.log';
+// Отдельной папкой: учётной записи расписания нужна запись только сюда, сам скрипт ей менять незачем
+var LOG_DIR  = DIR + 'log';
+var LOG      = LOG_DIR + '\\ostatki.log';
 var COPY     = DIR + 'ostatki-iz-1c.json';
 var DEPTH    = 8;               // сколько папок над товаром читать
 // По этим кодам ostatki.cmd запускает нас ещё раз 32-битными: подключения к 1С нет вовсе
 // или оно не сработало (тогда код помнит выбранный пункт меню)
 var EXIT_NO_COM = 32;
-var EXIT_RETRY  = { check: 41, 'try': 42, send: 43 };
+var EXIT_RETRY  = { check: 41, 'try': 42, send: 43, auto: 44 };
+
+var TASK_XML   = DIR + 'raspisanie.xml';
+var EVERY      = 'Раз в сколько часов';   // необязательная настройка: в старых файлах её нет
+var EVERY_DEF  = 3;
+var WAIT_TIMES = 5, WAIT_MINUTES = 3;     // после включения компьютера 1С поднимается не сразу
 
 var fso = new ActiveXObject('Scripting.FileSystemObject');
 
@@ -111,7 +118,10 @@ function describeConnector() {
 
 var LIB_NOT_REGISTERED = '0x8002801D';
 
-/** Почему 1С могла не пустить. info — describeConnector(). → { final: 32-битная попытка не поможет, text } */
+/**
+ * Почему 1С могла не пустить. info — describeConnector().
+ * → { final: 32-битная попытка не поможет, wait: само может пройти, когда поднимется сервер 1С, text }
+ */
 function explainRefusal(text, code, info) {
   // Объект создаётся, а описание библиотеки (type library) пропало: так бывает, когда рядом
   // ставили или удаляли другую версию платформы. Регистрировать надо версию сервера 1С
@@ -132,14 +142,14 @@ function explainRefusal(text, code, info) {
     return { final: true, text: 'Такой базы на этом сервере нет. Возьмите сервер и базу из окна запуска 1С.' };
   }
   if (/сервер.*(не обнаружен|не найден|недоступ)|server_addr/i.test(text)) {
-    return { final: true, text: 'Сервер 1С с таким именем не отвечает. Возьмите сервер и базу из окна запуска 1С.' };
+    return { final: true, wait: true, text: 'Сервер 1С с таким именем не отвечает. Возьмите сервер и базу из окна запуска 1С.' };
   }
   var same = false;
   each(info.server, function (v) { if (v === info.own) same = true; });
   if (/верси|version/i.test(text) || (info.own && info.server.length && !same)) {
     return { final: false, text: 'Версия библиотеки 1С' + (info.own ? ' (' + info.own + ')' : '') + ' не совпадает с версией сервера 1С' + (info.server.length ? ' (' + info.server.join(', ') + ')' : '') + '. Тот, кто ведёт сервер, регистрирует библиотеку нужной версии: regsvr32 comcntr.dll из её папки bin.' };
   }
-  return { final: false, text: 'Причину 1С не назвала. Обычно это одно из четырёх:\n' +
+  return { final: false, wait: true, text: 'Причину 1С не назвала. Обычно это одно из четырёх:\n' +
     '    неверны пользователь или пароль;\n' +
     '    у пользователя нет права «Внешнее соединение»;\n' +
     '    версия библиотеки 1С не такая, как у сервера 1С;\n' +
@@ -154,7 +164,8 @@ var FIELDS = [
   ['Склады', 'склад гп; склад сырья'],
   ['Адрес сайта', 'https://matkasym-site.onrender.com'],
   ['База на сайте', 'matkasym'],
-  ['Ключ сайта', '']
+  ['Ключ сайта', ''],
+  [EVERY, String(EVERY_DEF)]
 ];
 
 /** → объект настроек или null, если файла не было: тогда создаёт его и открывает в Блокноте */
@@ -176,11 +187,16 @@ function readSettings(needKey) {
   if (!out['Сервер 1С'] && !out['Счета']) out = parseSettings(readText(0));   // Блокнот сохранил не в Юникоде
   var empty = [];
   each(FIELDS, function (x) {
-    if (!out[x[0]] && x[0] !== 'Пароль 1С' && (needKey || x[0] !== 'Ключ сайта')) empty.push(x[0]);
+    if (!out[x[0]] && x[0] !== 'Пароль 1С' && x[0] !== EVERY && (needKey || x[0] !== 'Ключ сайта')) empty.push(x[0]);
   });
   SECRETS = [out['Пароль 1С'], out['Ключ сайта']];
   if (empty.length) throw fail('В файле ' + SETTINGS + ' не заполнено: ' + empty.join(', ') + '.');
   return out;
+}
+function everyHours(s) {
+  var n = Number(s[EVERY] || EVERY_DEF);
+  if (!(n >= 1 && n <= 24 && n === Math.floor(n))) throw fail('В файле ' + SETTINGS + ' «' + EVERY + '» должно быть целым числом от 1 до 24.');
+  return n;
 }
 function readText(format) {
   var f = fso.OpenTextFile(SETTINGS, 1, false, format);
@@ -213,7 +229,20 @@ function connect(s) {
     var info = describeConnector(), why = explainRefusal(hide(e.description || e.message || ''), hex(e), info);
     var err = fail('1С не пустила: ' + errText(e) + '\n' + info.lines.join('\n') + '\n  ' + why.text);
     err.retry = !why.final;
+    err.wait  = !!why.wait;
     throw err;
+  }
+}
+
+/** Без человека: сервер 1С мог ещё не подняться после включения компьютера — ждём и пробуем снова */
+function connectPatiently(s) {
+  for (var i = 1; ; i++) {
+    try { return connect(s); }
+    catch (e) {
+      if (!e.wait || i >= WAIT_TIMES || LAST) throw e;
+      say(errText(e) + '\nСледующая попытка через ' + WAIT_MINUTES + ' мин.');
+      WScript.Sleep(WAIT_MINUTES * 60000);
+    }
   }
 }
 
@@ -271,6 +300,7 @@ function findSource(ib, accounts) {
   found.kinds = ib['NewObject']('Массив');
   found.kinds['Добавить'](found.item);
   found.kinds['Добавить'](found.store);
+  found.kindsName = found.item['Метаданные']()['Имя'];
   query(ib,
     'ВЫБРАТЬ ПЕРВЫЕ 1 Ост.Субконто1, Ост.Субконто2 ИЗ РегистрБухгалтерии.' + found.reg + '.Остатки(, ' + found.where + ', &Виды) КАК Ост ' +
     'ГДЕ Ост.Субконто1.Наименование ЕСТЬ НЕ NULL И Ост.Субконто2.Наименование ЕСТЬ НЕ NULL',
@@ -359,7 +389,10 @@ function readStock(ib, s, now) {
 
   each(items, function (it) { for (var w = 0; w < stores.length; w++) it[3][w] = it[3][w] || 0; });
   return {
-    source: 'регистр ' + src.reg + ', справочник ' + src.items, other: other, stocked: stocked,
+    source: 'регистр ' + src.reg + ', справочник ' + src.items,
+    rights: ['внешнее соединение', 'чтение регистра бухгалтерии ' + src.reg, 'чтение плана счетов ' + src.chart,
+      'чтение плана видов характеристик ' + src.kindsName, 'чтение справочников ' + src.items + ' и ' + src.stores],
+    other: other, stocked: stocked,
     batch: {
       v: 1, base: s['База на сайте'], readAt: iso(now), warehouses: stores, folders: folders, items: items,
       check: { items: items.length, totals: totals }
@@ -420,19 +453,72 @@ function send(s, batch, dryRun) {
   return { status: status, text: h.ResponseText };
 }
 
+// ── Расписание ──────────────────────────────────────────────────────────────
+
+/**
+ * Задание для Планировщика Windows. Сами его не ставим: нужны права администратора.
+ *   StartWhenAvailable — пропущенный запуск выполнится, как только компьютер включится;
+ *   BootTrigger        — и ещё один через 10 минут после включения;
+ *   IgnoreNew          — пока один запуск идёт, второй не начнётся;
+ *   LeastPrivilege и отдельная служебная запись: личную удалят вместе с уволившимся, а от
+ *   SYSTEM нельзя — папку может менять не только администратор.
+ */
+function schedule(s, now) {
+  var hours = everyHours(s), sh = new ActiveXObject('WScript.Shell');
+  WScript.Echo('Служебная учётная запись Windows для обмена, как СЕРВЕР\\имя или ДОМЕН\\имя:');
+  var user = trim(WScript.StdIn.ReadLine());
+  if (!/^[^\\\/"%]+\\[^\\\/"%]+$/.test(user)) throw fail('Учётную запись нужно написать полностью, например SERVER\\matkasym-obmen.');
+  if (/\\(system|система)$/i.test(user)) throw fail('От имени SYSTEM запускать нельзя: файл в этой папке может изменить не только администратор.');
+  var esc  = function (x) { return x.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;'); };
+  var day  = now.getFullYear() + '-' + two(now.getMonth() + 1) + '-' + two(now.getDate());
+  var xml = [
+    '<?xml version="1.0" encoding="UTF-16"?>',
+    '<Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">',
+    '  <RegistrationInfo><Description>Остатки из 1С на сайт. Только читает 1С.</Description></RegistrationInfo>',
+    '  <Triggers>',
+    '    <TimeTrigger><Repetition><Interval>PT' + hours + 'H</Interval><StopAtDurationEnd>false</StopAtDurationEnd></Repetition>' +
+      '<StartBoundary>' + day + 'T08:00:00</StartBoundary><Enabled>true</Enabled></TimeTrigger>',
+    '    <BootTrigger><Enabled>true</Enabled><Delay>PT10M</Delay></BootTrigger>',
+    '  </Triggers>',
+    '  <Principals><Principal id="Author"><UserId>' + esc(user) + '</UserId><LogonType>Password</LogonType><RunLevel>LeastPrivilege</RunLevel></Principal></Principals>',
+    '  <Settings>',
+    '    <MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>',
+    '    <DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>',
+    '    <StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>',
+    '    <StartWhenAvailable>true</StartWhenAvailable>',
+    '    <Enabled>true</Enabled>',
+    '    <ExecutionTimeLimit>PT1H</ExecutionTimeLimit>',
+    '  </Settings>',
+    '  <Actions Context="Author"><Exec><Command>' + DIR + 'ostatki.cmd</Command><Arguments>auto</Arguments></Exec></Actions>',
+    '</Task>'
+  ];
+  var f = fso.CreateTextFile(TASK_XML, true, true);
+  f.Write(xml.join('\r\n'));
+  f.Close();
+  say('Готов файл расписания: ' + TASK_XML + '\n' +
+    'Раз в ' + hours + ' ч, а также через 10 минут после включения сервера. Само расписание ещё не включено.\n' +
+    'Администратор сервера включает его одной командой (командная строка от имени администратора):\n\n' +
+    'schtasks /Create /TN "Ostatki na sait" /XML "' + TASK_XML + '" /RU "' + user + '" /RP * /F\n\n' +
+    'Программа спросит пароль от «' + user + '».');
+  return 0;
+}
+
 // ── Запуск ──────────────────────────────────────────────────────────────────
 
-/** mode: check — только прочитать 1С; try — пробная отправка; send — отправить. → код выхода */
+/** mode: check — только прочитать 1С; try — пробная отправка; send — отправить; auto — то же без человека; plan — файл расписания. → код выхода */
 function run(mode) {
   try {
-    var s = readSettings(mode !== 'check');
+    var s = readSettings(mode !== 'check' && mode !== 'plan');
     if (!s) {
       WScript.Echo('Создан файл ' + SETTINGS + '. Заполните его, сохраните и запустите снова.');
       new ActiveXObject('WScript.Shell').Run('notepad.exe "' + SETTINGS + '"', 1, false);
       return 0;
     }
+    if (mode === 'plan') return schedule(s, new Date());
     say('Читаю 1С, это может занять пару минут...');
-    var got = readStock(connect(s), s, new Date());
+    var got = readStock(mode === 'auto' ? connectPatiently(s) : connect(s), s, new Date());
+    // По этому сайт знает, что посылки идут по расписанию и когда их хватиться
+    if (mode === 'auto') got.batch.every = everyHours(s);
     var b = got.batch, lines = ['Прочитано из 1С: ' + got.source];
     each(b.warehouses, function (w, i) { lines.push('  Склад «' + w + '»: ' + round2(b.check.totals[i])); });
     if (!b.warehouses.length) lines.push('  Нужных складов с остатками нет.');
@@ -442,6 +528,7 @@ function run(mode) {
       var f = fso.CreateTextFile(COPY, true, false);
       f.Write(json(b));
       f.Close();
+      lines.push('  Права отдельному пользователю 1С, только эти: ' + got.rights.join('; '));
       lines.push('На сайт ничего не отправлено. Копия для сверки: ' + COPY);
       say(lines.join('\n'));
       return 0;
@@ -451,18 +538,19 @@ function run(mode) {
     say(r.text);
     return /^(try|preview|applied|unchanged)$/.test(r.status) ? 0 : 1;
   } catch (e) {
-    say('ОШИБКА. Остатки не отправлены. ' + errText(e));
+    say('ОШИБКА. ' + (mode === 'plan' ? 'Расписание не подготовлено. ' : 'Остатки не отправлены. ') + errText(e));
     if (e.retry && !LAST) { say('Пробую ещё раз 32-битной программой...'); return EXIT_RETRY[mode]; }
     return 1;
   }
 }
 
 function menu() {
-  WScript.Echo('Остатки из 1С на сайт\n\n  1  Проверить 1С (на сайт ничего не уходит)\n  2  Пробная отправка (на сайте ничего не меняется)\n  3  Отправить\n\nВведите цифру и нажмите Enter:');
-  return { '1': 'check', '2': 'try', '3': 'send' }[trim(WScript.StdIn.ReadLine())];
+  WScript.Echo('Остатки из 1С на сайт\n\n  1  Проверить 1С (на сайт ничего не уходит)\n  2  Пробная отправка (на сайте ничего не меняется)\n  3  Отправить\n  4  Подготовить расписание (включает администратор)\n\nВведите цифру и нажмите Enter:');
+  return { '1': 'check', '2': 'try', '3': 'send', '4': 'plan' }[trim(WScript.StdIn.ReadLine())];
 }
 
 if (!fso.FolderExists(DIR)) fso.CreateFolder(DIR);
+if (!fso.FolderExists(LOG_DIR)) fso.CreateFolder(LOG_DIR);
 
 var LAST = WScript.Arguments.Named.Exists('last');
 
@@ -477,5 +565,5 @@ catch (e) {
 
 var args = WScript.Arguments.Unnamed;
 var chosen = args.length ? String(args.Item(0)) : menu();
-if (!/^(check|try|send)$/.test(chosen || '')) { WScript.Echo('Нужно 1, 2 или 3.'); WScript.Quit(1); }
+if (!/^(check|try|send|auto|plan)$/.test(chosen || '')) { WScript.Echo('Нужна цифра от 1 до 4.'); WScript.Quit(1); }
 WScript.Quit(run(chosen));

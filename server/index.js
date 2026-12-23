@@ -73,6 +73,11 @@ app.get(['/api/cron/tick', '/api/telegram-queue/tick'], async (req, res) => {
     console.error('[shopDealSync]', e.message);
     return 0;
   });
+  // 1С должна слать остатки по расписанию и замолчала — один раз на каждую остановку
+  const feedSilence = await require('./lib/stockFeed').checkSilence().catch(e => {
+    console.error('[stockFeed] silence check failed:', e.message);
+    return null;
+  });
   // Напоминание владельцу, если выгрузку остатков сегодня так и не прислали
   const { remindIfNoStockToday } = require('./lib/stockBot');
   const stockReminder = await remindIfNoStockToday().catch(e => {
@@ -85,7 +90,7 @@ app.get(['/api/cron/tick', '/api/telegram-queue/tick'], async (req, res) => {
     console.error('[stats] daily tick failed:', e.message);
     return null;
   });
-  res.json({ ok: true, publications, shopReplies, stockReminder, stats });
+  res.json({ ok: true, publications, shopReplies, feedSilence, stockReminder, stats });
 });
 
 // Telegram bot webhook
@@ -299,6 +304,9 @@ mongoose
       // Тем же тиком — ответы менеджера по заявкам магазина (см. lib/shopDealSync.js)
       require('./lib/shopDealSync').syncShopDeals()
         .catch(e => console.error('[shopDealSync] interval tick failed:', e.message));
+      // …не замолчала ли 1С (lib/stockFeed.js)
+      require('./lib/stockFeed').checkSilence()
+        .catch(e => console.error('[stockFeed] silence check failed:', e.message));
       // …и раз в сутки — отклик на посты (лайки, просмотры, охват)
       tickStats().catch(e => console.error('[stats] interval tick failed:', e.message));
     }, 60 * 1000);

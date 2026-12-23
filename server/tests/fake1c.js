@@ -21,7 +21,7 @@ function answer(world, text) {
   const up = it => Array.from({ length: 8 }, (_, i) => [...it.path].reverse()[i] ?? null);
   const table = 'ИЗ РегистрБухгалтерии.Хозрасчетный.Остатки(';
   if (/^ВЫБРАТЬ Сч\.Код ИЗ ПланСчетов\.Хозрасчетный КАК Сч ГДЕ/.test(text)) return accounts.filter(a => text.includes(`"${a}"`)).map(a => [a]);
-  if (/^ВЫБРАТЬ РАЗЛИЧНЫЕ Разрез\.ВидСубконто/.test(text)) return (world.kinds || ['Номенклатурные группы', 'Номенклатура', 'Склады']).map(k => [ref(k), k]);
+  if (/^ВЫБРАТЬ РАЗЛИЧНЫЕ Разрез\.ВидСубконто/.test(text)) return (world.kinds || ['Номенклатурные группы', 'Номенклатура', 'Склады']).map(k => [ref(k, 'ВидыСубконтоХозрасчетные'), k]);
   if (/^ВЫБРАТЬ ПЕРВЫЕ 1 /.test(text) && text.includes(table)) return items.length ? [[ref('', 'Номенклатура'), ref('', 'Склады')]] : [];
   if (/^ВЫБРАТЬ Ост\.Субконто2\.Наименование, СУММА/.test(text) && text.includes(table)) {
     const sum = {};
@@ -50,7 +50,7 @@ function runScript({ mode, last = false, retry = false, pc = {}, input = '', wor
     ReadAll: () => store[name], get AtEndOfStream() { return !store[name]; }, Close() {} });
   // pc — компьютер: { bits, dll, version, installed: [версии], server: 'версия службы' }
   const reg = { 'HKCR\\V83.COMConnector\\CLSID\\': '{1}', 'HKCR\\CLSID\\{1}\\InprocServer32\\': pc.dll };
-  const env = { PROCESS_ARCHITECTURE: pc.bits === 32 ? 'x86' : 'AMD64', ProgramFiles: 'C:\\PF', ProgramW6432: 'C:\\PF' };
+  const env = { PROCESS_ARCHITECTURE: pc.bits === 32 ? 'x86' : 'AMD64', ProgramFiles: 'C:\\PF', ProgramW6432: 'C:\\PF', USERDOMAIN: 'FIRMA', USERNAME: 'ivan & co' };
   class Enumerator { constructor(a) { this.a = a; this.i = 0; } atEnd() { return this.i >= this.a.length; } moveNext() { this.i++; } item() { return this.a[this.i]; } }
   const GetObject = () => ({ ExecQuery: () => (pc.server ? [{ State: 'Running', PathName: `"C:\\PF\\1cv8\\${pc.server}\\bin\\ragent.exe" -srvc` }] : []) });
   const fso = {
@@ -92,7 +92,7 @@ function runScript({ mode, last = false, retry = false, pc = {}, input = '', wor
   let code = null;
   const WScript = {
     Echo: t => out.push(String(t)), Sleep() {}, Quit(c) { code = c; throw new Quit(); },
-    StdIn: { ReadLine: () => input },
+    StdIn: { ReadLine: () => (Array.isArray(input) ? input.shift() ?? '' : input) },
     Arguments: { Unnamed: { length: mode ? 1 : 0, Item: () => mode }, Named: { Exists: n => (n === 'last' && last) || (n === 'retry' && retry) } },
   };
   // У cscript нет ни JSON, ни trim: случайно взятое из нового языка здесь должно упасть
