@@ -38,7 +38,7 @@ const {
   isCatalogProduct, findCatalogMatch, notifyStage, notifyRework, notifyAssigned,
 } = require('../lib/productLaunch');
 const {
-  BASES, BASE_KEYS, isBaseKey, parseStockRows, parsePriceRows, findCodeColumn, codeText, uniqueCodes, stripUnit, looksLikeGroup,
+  BASES, BASE_KEYS, isBaseKey, parseStockRows, parsePriceRows, findCodeColumn, stripUnit, looksLikeGroup,
   STOCK_SUM_BASES, basesOfCountry, PRICE_TYPES, isPriceType, currencyOf, writesShowcasePrice,
   normSku, normNameLoose, normName, toInt, crossedBuffer, signOf,
 } = require('../lib/stockBases');
@@ -2453,21 +2453,19 @@ router.post('/upload-prices', editor, upload.single('file'), async (req, res) =>
     const getText = () => xlsx.utils.sheet_to_json(ws, { header: 1, defval: '', raw: false });
 
     let priceMap, priceByCode;
-    if (BASES[baseKey].legacyParser) {
+    // Колонка «Код» сдвигает остальные, и по номерам взялась бы чужая цена — такой
+    // прайс Make-in разбираем по шапке; не нашлась нужная цена — ошибка, а не запись.
+    if (BASES[baseKey].legacyParser && findCodeColumn(rows.slice(0, 6).map(r => ['', ...r])) < 0) {
       // Make-in: формат его выгрузки известен — col 3 = name, col 32 = price, data from row 6
       priceMap = new Map();
-      const codeCol = findCodeColumn(rows.slice(0, 6));
-      const text    = codeCol >= 0 ? getText() : rows;
-      const codePrices = [];
       for (let i = 6; i < rows.length; i++) {
         const row   = rows[i];
         const name  = String(row[3] || '').trim();
         const price = Number(row[32]);
         if (!name || isNaN(price) || price <= 0) continue;
         priceMap.set(normName(name), Math.round(price));
-        if (codeCol >= 0) codePrices.push([codeText(row[codeCol], (text[i] || [])[codeCol]), Math.round(price)]);
       }
-      priceByCode = uniqueCodes(codePrices);
+      priceByCode = new Map();
     } else {
       ({ priceMap, priceByCode } = parsePriceRows(rows, type, normName, getText));
     }

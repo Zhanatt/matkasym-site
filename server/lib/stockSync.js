@@ -17,7 +17,7 @@ const { uploadRawBuffer } = require('./media');
 const { sendBufferStockAlerts, sendTelegramMessage } = require('./telegram');
 const { zoneOf } = require('./bufferZones');
 const {
-  BASES, BASE_KEYS, isBaseKey, parseStockRows, parseTurnoverRows, looksLikeGroup, detectColumns, findSkuColumn, findCodeColumn, codeText,
+  BASES, BASE_KEYS, isBaseKey, parseStockRows, parseTurnoverRows, looksLikeGroup, detectColumns, findSkuColumn, findCodeColumn, alignNameColumn, codeText,
   STOCK_SUM_BASES, normName, normSku, normNameLoose, toInt, crossedBuffer, PRICE_TYPES, stripUnitTail,
 } = require('./stockBases');
 const { keyOfName } = require('./tubes');
@@ -265,10 +265,13 @@ async function applyStockUpload(buffer, baseKey, user, opts = {}) {
 
   const wb   = xlsx.read(buffer, { type: 'buffer' });
   const ws   = wb.Sheets[wb.SheetNames[0]];
-  const rows = xlsx.utils.sheet_to_json(ws, { header: 1, defval: '' });
+  const sheet = xlsx.utils.sheet_to_json(ws, { header: 1, defval: '' });
+  // «Код» в отчёте встаёт перед названием — возвращаем название в колонку A
+  const align = alignNameColumn(sheet);
+  const rows  = align(sheet);
   // Тот же лист текстом, как в Excel на экране: у кода, сохранённого числом, ведущие
   // нули есть только там. Нужен лишь файлам с колонкой «Код», поэтому лениво.
-  const getText = () => xlsx.utils.sheet_to_json(ws, { header: 1, defval: '', raw: false });
+  const getText = () => align(xlsx.utils.sheet_to_json(ws, { header: 1, defval: '', raw: false }));
 
   // Файл не той базы — отказ, а не «попробуем». 16.12.2026 выгрузку Matkasym
   // («Товар, Ед.изм», склады ГП) загрузили кнопкой Make-in: шапку Make-in парсер не
@@ -856,7 +859,8 @@ async function lastBackups(limit = 5) {
 function detectBaseFromBuffer(buffer) {
   const wb   = xlsx.read(buffer, { type: 'buffer' });
   const ws   = wb.Sheets[wb.SheetNames[0]];
-  return detectBase(xlsx.utils.sheet_to_json(ws, { header: 1, defval: '' }));
+  const rows = xlsx.utils.sheet_to_json(ws, { header: 1, defval: '' });
+  return detectBase(alignNameColumn(rows)(rows));
 }
 
 module.exports = {

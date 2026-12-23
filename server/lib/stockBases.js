@@ -289,6 +289,43 @@ function codeText(value, text) {
 }
 
 /**
+ * Название — в колонку A, где его ждут все парсеры остатков.
+ *
+ * Когда в отчёт 1С добавляют «Код», он встаёт первым, а «Товар, Ед.изм» распадается
+ * на два столбца: «Код» | «Товар» | «Ед.изм» | склады… (Matkasym, 23.12.2026). Чтобы
+ * правила разбора не раздваивались, такой лист приводим к прежнему виду:
+ *   Matkasym — «Товар, Ед.изм» | «Код» | … ; единицу приклеиваем обратно, потому что
+ *              по ней отличаются товары от групп («02 Вешалки» — без единицы);
+ *   остальные — просто название первым.
+ * Номера строк не меняются. Прежний формат возвращается нетронутым.
+ * → функция для листа: ею же выравнивают текстовую копию (коды с нулями).
+ */
+const RE_NAME_HEAD = /^(товар|товар, ед\.изм|наименование)$/i;
+const RE_UNIT_HEAD = /^ед\.?\s*изм\.?$/i;
+function alignNameColumn(rows) {
+  const same = rs => rs;
+  const cell = v => String(v ?? '').trim();
+  let head = -1, col = -1;
+  for (let ri = 0; ri <= 12 && head < 0; ri++) {
+    col = (rows[ri] || []).findIndex(v => RE_NAME_HEAD.test(cell(v)));
+    if (col >= 0) head = ri;
+  }
+  if (head < 0) return same;
+
+  const unit = rows[head].findIndex(v => RE_UNIT_HEAD.test(cell(v)));
+  const glue = unit >= 0 && /^товар$/i.test(cell(rows[head][col]))
+    && rows[head].some(v => BASES.matkasym.warehouses.some(re => re.test(cell(v))));
+  if (col === 0 && !glue) return same;
+
+  return rs => rs.map((r, i) => {
+    const row  = r || [];
+    let   name = row[col] ?? '';
+    if (glue && cell(name) && i >= head) name = `${cell(name)}, ${cell(row[unit])}`;
+    return [name, ...row.filter((_, c) => c !== col)];
+  });
+}
+
+/**
  * Колонки складов выгрузки: шапка (headerCell) задаёт группы, следующая строка — их поля.
  * Возвращает { dataStart, stockCols, minCols } — только для складов из base.warehouses.
  */
@@ -508,6 +545,9 @@ function parsePriceRows(rows, priceType, normName, getText = () => rows) {
     );
   }
 
+  // Единица стоит отдельным столбцом — в названии её нет, и запятая там своя:
+  // stripUnit оставил бы от «Труба Ф25*0,9мм» только «Труба Ф25*0»
+  const unitApart = (rows[headRow] || []).some(v => RE_UNIT_HEAD.test(String(v || '').trim()));
   const codeCol = findPriceCodeColumn(rows, headRow);
   const text    = codeCol >= 0 ? getText() : rows;
 
@@ -520,7 +560,7 @@ function parsePriceRows(rows, priceType, normName, getText = () => rows) {
     const price = Number(String(row[priceCol] ?? '').toString().replace(/\s/g, '').replace(',', '.'));
     if (!price || isNaN(price) || price <= 0) continue;
     const value = Math.round(price * 100) / 100;
-    priceMap.set(normName(stripUnit(name)), value);
+    priceMap.set(normName(unitApart ? name : stripUnit(name)), value);
     if (codeCol >= 0) codePrices.push([codeText(row[codeCol], (text[i] || [])[codeCol]), value]);
   }
   return { priceMap, priceByCode: uniqueCodes(codePrices), nameCol, priceCol, headRow };
@@ -551,7 +591,7 @@ function uniqueCodes(pairs) {
 
 module.exports = {
   BASES, BASE_KEYS, isBaseKey, parseStockRows, parsePriceRows, parseTurnoverRows, stripUnit, stripUnitTail, stripPcsTail, looksLikeGroup,
-  normSku, normNameLoose, normName, toInt, crossedBuffer, detectColumns, findSkuColumn, findCodeColumn, codeText, uniqueCodes,
+  normSku, normNameLoose, normName, toInt, crossedBuffer, detectColumns, findSkuColumn, findCodeColumn, alignNameColumn, codeText, uniqueCodes,
   COUNTRIES, basesOfCountry, STOCK_SUM_BASES, showcasePriceBase, writesShowcasePrice,
   PRICE_TYPES, PRICE_TYPE_KEYS, isPriceType, currencyOf, CURRENCY_SIGN, signOf, fmtMoney,
 };
