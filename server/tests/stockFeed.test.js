@@ -343,3 +343,54 @@ test('скрипт: файл с паролем после переноса сн�
   assert.ok(!go('check', false).includes('nastroiki.txt"'), 'закрытый не трогаем');
   assert.ok(!go('auto', true).includes('RUN '));
 });
+
+// ── Единицы измерения ───────────────────────────────────────────────────────
+
+test('единица идёт пятым полем как в 1С; без неё или без прав остатки проходят', () => {
+  const w = world(4);
+  ['лист', ' пог. м ', undefined, 'кг'].forEach((u, i) => { w.items[i].unit = u; });
+  const go = (units, settings) => {
+    const r = runScript({ mode: 'check', world: { ...w, units }, settings });
+    assert.equal(r.code, 0, r.out);
+    return { out: r.out, units: JSON.parse(r.files[DIR + 'ostatki-iz-1c.json']).items.map(i => i[4]) };
+  };
+  const n = w.items.length, first = r => r.units.slice(0, 4);
+  const usual = go();
+  assert.deepEqual(first(usual), ['лист', 'пог. м', '', 'кг']);
+  assert.equal(usual.units.length, n);
+  assert.ok(usual.units.every(u => typeof u === 'string'));
+  assert.match(usual.out, new RegExp(`Единицы измерения: есть у 3 товаров из ${n}, на наших складах у 3 из \\d+ \\(реквизит ЕдиницаИзмерения\\)`));
+  assert.match(usual.out, /чтение Справочник\.КлассификаторЕдиницИзмерения/);
+
+  assert.match(go({ fields: { ЕдиницаДляОтчетов: 'Справочник.ЕдиницыИзмерения', ЕдиницаИзмерения: '', БазоваяЕдиницаИзмерения: 'Справочник.КлассификаторЕдиницИзмерения' } }).out, /реквизит БазоваяЕдиницаИзмерения/);
+  assert.deepEqual(first(go({ fields: { ЕдиницаИзмерения: '' } })), ['лист', 'пог. м', '', 'кг'], 'единица строкой');
+  assert.match(go({ fields: { ЕдиницаХранения: '' } }, { 'Реквизит единицы': 'единицахранения' }).out, /реквизит ЕдиницаХранения/);
+
+  const none = go({ fields: { ЕдиницаДляОтчетов: '' } }), denied = go({ denied: true });
+  assert.match(none.out, /не прочитались.*похожие: ЕдиницаДляОтчетов/);
+  assert.match(denied.out, /не прочитались.*Нарушение прав.*Проверьте права: чтение Справочник\.КлассификаторЕдиницИзмерения/);
+  for (const r of [none, denied]) { assert.ok(r.units.every(u => u === '')); assert.match(r.out, /Копия для сверки/); }
+});
+
+test('у полных тёзок с разными единицами единица пустая', () => {
+  const w = world(3);
+  Object.assign(w.items[0], { unit: 'кг' });
+  w.items.push({ ...w.items[0], unit: 'шт' }, { ...w.items[0], unit: 'кг' });
+  const r = runScript({ mode: 'check', world: w });
+  assert.equal(JSON.parse(r.files[DIR + 'ostatki-iz-1c.json']).items[0][4], '');
+});
+
+test('сайту единица безразлична: без неё, с любой и с испорченной итог один', async () => {
+  const results = [];
+  for (const unit of [undefined, '', 'лист', 'x'.repeat(5000), 5, null, { a: 1 }]) {
+    const s = await stand(cards());
+    const { sent } = await s.exchange(world(), 'try');
+    const b = JSON.parse(sent.body);
+    b.items = b.items.map(i => (unit === undefined ? i.slice(0, 4) : [...i.slice(0, 4), unit]));
+    const r = await s.quiet(() => s.feed.receive(s.state.feeds[0], Buffer.from(JSON.stringify(b))));
+    await s.applyByHand();
+    results.push(r.status + JSON.stringify(s.state.db.map(c => [c._id, c.stockByBase, c.codeByBase])));
+  }
+  assert.match(results[0], /^preview/);
+  assert.equal(new Set(results).size, 1);
+});

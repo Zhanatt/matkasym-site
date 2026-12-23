@@ -7,7 +7,8 @@
  * prices: { reg, type, currencyIn: 'reg' | 'type' | '', types: { название: валюта }, noSlice, denied, more: [ещё регистры] };
  * цена товара — items[].price: { название типа: число | [разные] }
  *
- * items: [{ code, name, path: [папки сверху вниз], qty: { склад: число }, deleted? }]
+ * units: { fields: { реквизит: имя справочника | '' (строка) }, denied } — чем в карточке товара задана единица
+ * items: [{ code, name, path: [папки сверху вниз], qty: { склад: число }, unit?, deleted? }]
  */
 const vm = require('vm');
 const { bundle } = require('../1c/build');
@@ -27,6 +28,15 @@ const metaObj = (full, attrs = []) => ({ 'Имя': full.split('.')[1], 'Полн
 const field = (name, ...refs) => ({ 'Имя': name, 'Тип': { 'Типы': () => metaList(refs.length ? refs : ['Число']) } });
 const CURRENCY = metaObj('Справочник.Валюты');
 const ITEMS = metaObj('Справочник.Номенклатура');
+const unitFields = w => w.units?.fields || { ЕдиницаИзмерения: 'Справочник.КлассификаторЕдиницИзмерения' };
+const itemsMeta = w => metaObj('Справочник.Номенклатура', Object.entries(unitFields(w)).map(([n, c]) => field(n, ...(c ? [metaObj(c)] : []))));
+function answerUnits(world, text) {
+  const m = /^ВЫБРАТЬ Тов\.Код, Тов\.Наименование, Тов\.([А-Яа-я]+)(\.Наименование)? ИЗ Справочник\.Номенклатура КАК Тов ГДЕ НЕ Тов\.ЭтоГруппа$/.exec(text);
+  if (!m || m[1] === 'Родитель') return null;
+  if (!(m[1] in unitFields(world)) || !!unitFields(world)[m[1]] !== !!m[2]) throw new Error('Поле не найдено ' + m[1]);
+  if (world.units?.denied) throw new Error('Нарушение прав доступа');
+  return world.items.map(it => [it.code, it.name, it.unit ?? null]);
+}
 function priceMeta(world) {
   const plain = { 'Имя': 'КурсыВалют', 'Измерения': metaList([field('Валюта', CURRENCY)]), 'Ресурсы': metaList([field('Курс')]), 'Реквизиты': metaList([]) };
   const all = world.prices ? [world.prices, ...(world.prices.more || [])] : [];
@@ -57,6 +67,8 @@ function answerPrices(world, text, params) {
 }
 
 function answer(world, text, params) {
+  const units = answerUnits(world, text);
+  if (units) return units;
   const prices = answerPrices(world, text, params);
   if (prices) return prices;
   const { items, accounts = ['1611', '1620', '1640'] } = world;
@@ -103,7 +115,7 @@ function runScript({ mode, last = false, retry = false, pc = {}, input = '', wor
   };
   const connection = {
     'Метаданные': { 'РегистрыБухгалтерии': metaList([{ 'Имя': 'Хозрасчетный', 'ПланСчетов': { 'Имя': 'Хозрасчетный' } }]),
-      'РегистрыСведений': priceMeta(world), 'НайтиПоТипу': t => (t === 'Число' ? undefined : t) },
+      'РегистрыСведений': priceMeta(world), 'НайтиПоПолномуИмени': n => (n === 'Справочник.Номенклатура' ? itemsMeta(world) : undefined), 'НайтиПоТипу': t => (t === 'Число' ? undefined : t) },
     'String': r => r.name,
     NewObject(kind) {
       if (kind === 'Массив') return { 'Добавить'() {} };

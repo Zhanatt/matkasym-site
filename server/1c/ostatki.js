@@ -370,7 +370,7 @@ function readStock(ib, s, now) {
         f = folderAt[fk];
       }
       itemAt[key] = items.length;
-      items.push([code, name, f, []]);
+      items.push([code, name, f, [], '']);
     }
     return items[itemAt[key]];
   };
@@ -438,6 +438,48 @@ function json(v) {
   if (v instanceof Array) { each(v, function (x) { out.push(json(x)); }); return '[' + out.join(',') + ']'; }
   for (var k in v) out.push(json(k) + ':' + json(v[k]));
   return '{' + out.join(',') + '}';
+}
+
+// ── Единицы измерения ───────────────────────────────────────────────────────
+
+var UNIT_FIELD = 'Реквизит единицы';     // строка в nastroiki.txt, если нужный реквизит называется необычно
+
+/**
+ * Единицы товаров, пятым полем: 'кг' как в 1С, '' — нет. Остатки в бухгалтерии считаются в базовой
+ * единице, поэтому она первая, а «для отчётов» или «мест» не берём. Ошибка здесь ничему не мешает.
+ */
+function readUnits(ib, s, src, items, stocked, indexOf) {
+  var out = { line: '', rights: [] };
+  try {
+    var attrs = ib['Метаданные']['НайтиПоПолномуИмени']('Справочник.' + src.items)['Реквизиты'], best = null, rank = 9, near = [];
+    eachMeta(attrs, function (f) {
+      var name = String(f['Имя']);
+      if (/единиц/i.test(name)) near.push(name);
+      var n = s[UNIT_FIELD] ? (name.toLowerCase() === s[UNIT_FIELD].toLowerCase() ? 1 : 9)
+        : /^базов[а-яё]*единиц[а-яё]*$/i.test(name) ? 1 : /^единиц[а-яё]*измерения$/i.test(name) ? 2 : 9;
+      if (n < rank) { rank = n; best = f; }
+    });
+    if (!best) throw fail('в карточке товара нет ' + (s[UNIT_FIELD] ? 'реквизита «' + s[UNIT_FIELD] + '»' : 'такого реквизита') + (near.length ? ', похожие: ' + near.join(', ') : ''));
+    var refs = fieldRefs(ib, best), field = String(best['Имя']);
+    each(refs, function (r) { out.rights.push('чтение ' + r.name); });
+
+    var seen = {};
+    query(ib, 'ВЫБРАТЬ Тов.Код, Тов.Наименование, Тов.' + field + (refs.length ? '.Наименование' : '') + ' ИЗ Справочник.' + src.items + ' КАК Тов ГДЕ НЕ Тов.ЭтоГруппа', {},
+      function (r) {
+        var i = indexOf(trim(r(0)), trim(r(1))), unit = trim(r(2));
+        if (i === undefined) return;
+        // Полные тёзки с разными единицами: какая верна, не знаем
+        items[i][4] = seen[i] === undefined || seen[i] === unit ? unit : '';
+        if (seen[i] === undefined) seen[i] = unit; else if (seen[i] !== unit) seen[i] = null;
+      });
+    var all = 0, here = 0;
+    each(items, function (it, i) { if (it[4]) { all++; if (i < stocked) here++; } });
+    out.line = 'Единицы измерения: есть у ' + all + ' товаров из ' + items.length + ', на наших складах у ' + here + ' из ' + stocked + ' (реквизит ' + field + ')';
+  } catch (e) {
+    each(items, function (it) { it[4] = ''; });
+    out.line = 'Единицы измерения не прочитались, остаткам и ценам это не мешает: ' + errText(e) + (out.rights.length ? '. Проверьте права: ' + out.rights.join('; ') : '');
+  }
+  return out;
 }
 
 // ── Цены ────────────────────────────────────────────────────────────────────
@@ -710,12 +752,14 @@ function run(mode) {
     var got = readStock(ib, s, new Date());
     var prices = readPrices(ib, s, got.src, got.indexOf, new Date());
     got.batch.prices = prices.data;
+    var units = readUnits(ib, s, got.src, got.batch.items, got.stocked, got.indexOf);
     // По этому сайт знает, что посылки идут по расписанию и когда их хватиться
     if (mode === 'auto') got.batch.every = everyHours(s);
     var b = got.batch, lines = ['Прочитано из 1С: ' + got.source];
     each(b.warehouses, function (w, i) { lines.push('  Склад «' + w + '»: ' + round2(b.check.totals[i])); });
     if (!b.warehouses.length) lines.push('  Нужных складов с остатками нет.');
     lines.push('  Товаров на этих складах: ' + got.stocked + ', всего в справочнике: ' + b.items.length);
+    lines.push('  ' + units.line);
     if (mode === 'check') {
       if (got.other.length) lines.push('  На сайт не идёт: ' + got.other.join('; '));
       var f = fso.CreateTextFile(COPY, true, false);
@@ -723,7 +767,7 @@ function run(mode) {
       f.Close();
       protect(COPY);      // в копии оптовые и дилерские цены
       lines = lines.concat(prices.lines);
-      lines.push('Права отдельному пользователю 1С, только эти: ' + got.rights.concat(prices.rights).join('; '));
+      lines.push('Права отдельному пользователю 1С, только эти: ' + got.rights.concat(units.rights, prices.rights).join('; '));
       lines.push('На сайт ничего не отправлено. Копия для сверки: ' + COPY);
       say(lines.join('\n'));
       return 0;
