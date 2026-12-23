@@ -280,13 +280,17 @@ async function remindIfNoStockToday() {
 
   // Начало суток по Бишкеку в UTC
   const dayStart = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()) - BISHKEK_OFFSET_H * 3600 * 1000);
-  const uploaded = await StockLog.exists({ source: 'excel', createdAt: { $gte: dayStart } });
+  // Автообмен с 1С в день без движений в журнал остатков ничего не пишет — спрашиваем его самого
+  const feed = await require('./stockFeed').feedToday(dayStart);
+  const uploaded = feed === 'ok' || await StockLog.exists({ source: 'excel', createdAt: { $gte: dayStart } });
   if (uploaded) { remindedOn = day; return null; }
 
   const owners = await User.find({ role: 'owner', telegramChatId: { $nin: [null, ''] } }, 'telegramChatId').lean();
   for (const o of owners) {
     await sendTelegramMessage(o.telegramChatId,
-      '⏰ Остатки сегодня ещё не обновлялись.\n\nПришлите выгрузку из 1С сюда файлом — обновлю сам.');
+      '⏰ Остатки сегодня ещё не обновлялись.\n\n' + (feed === 'silent'
+        ? '1С должна была прислать их сама. Проверьте журнал обмена в админке и сервер 1С. Пока можно прислать выгрузку сюда файлом.'
+        : 'Пришлите выгрузку из 1С сюда файлом — обновлю сам.'));
   }
   remindedOn = day;
   return owners.length;

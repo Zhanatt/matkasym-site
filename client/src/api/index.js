@@ -145,7 +145,8 @@ export const adminUploadPrices  = (file, type, base, onProgress)  => {
 };
 export const adminConfirmStockItems = (base, items, backupId) => api.post('/admin/confirm-stock-items', { base, items, backupId });
 // mode: 'preview' — только посчитать, 'confirm' — записать (после предпросмотра)
-// decisions — решения из предпросмотра: { links: [{ id, line, name }], keepIds: [id] }
+// decisions — решения из предпросмотра: { links: [{ id, line, name }], keepIds: [id] },
+// feedRun — лист прислала сама 1С, это id её посылки
 export const adminUploadStock   = (file, base, onProgress, mode = 'preview', decisions = null)  => {
   const fd = new FormData();
   fd.append('file', file);
@@ -155,6 +156,11 @@ export const adminUploadStock   = (file, base, onProgress, mode = 'preview', dec
     onUploadProgress: e => onProgress && onProgress(Math.round((e.loaded * 100) / e.total)),
   });
 };
+// Автообмен с 1С: посылки, которые сервер 1С шлёт сам
+export const adminStockFeed     = () => api.get('/admin/stock-feed');
+export const adminStockFeedMode = (base, mode) => api.post(`/admin/stock-feed/${base}/mode`, { mode });
+export const adminStockFeedKey  = (base) => api.post(`/admin/stock-feed/${base}/key`);
+export const adminStockFeedFile = (id) => api.get(`/admin/stock-feed/runs/${id}/file`, { responseType: 'blob' });
 export const adminUndoStockUpload = (base) => api.post('/admin/undo-stock-upload', { base });
 export const adminStockBackups    = (limit = 10) => api.get(`/admin/stock-backups?limit=${limit}`);
 export const adminRestoreStockBackup = (id) => api.post(`/admin/stock-backups/${id}/restore`);

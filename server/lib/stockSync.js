@@ -22,6 +22,7 @@ const {
 } = require('./stockBases');
 const { keyOfName } = require('./tubes');
 const { matchProducts, codeOf } = require('./stockMatch');
+const { withStockLock } = require('./stockLock');
 
 // ── Make-in: старый формат выгрузки ─────────────────────────────────────────
 // Шапка ищется по строке, где в колонке A стоит «Товар»:
@@ -265,9 +266,16 @@ async function notifyRenames(baseKey, renamed, suspects) {
  * @param {object} opts    — { notifyTelegram } слать ли владельцам письмо о переименованиях
  *   links   — [{ id, line, name }]: «эта карточка — вот эта строка файла», решено в предпросмотре
  *   keepIds — карточки, которым оставить прежний остаток базы, хотя в файле их нет
+ *   auto    — прислала сама 1С (lib/stockFeed.js): снимки таких загрузок считаем отдельно
+ *   locked  — замок на запись уже взял вызывающий
  * @returns отчёт: сколько совпало, обнулилось, какие позиции 1С не найдены в каталоге
  */
 async function applyStockUpload(buffer, baseKey, user, opts = {}) {
+  if (opts.dryRun || opts.locked) return runUpload(buffer, baseKey, user, opts);
+  return withStockLock(() => runUpload(buffer, baseKey, user, opts));
+}
+
+async function runUpload(buffer, baseKey, user, opts) {
   if (!isBaseKey(baseKey)) throw new Error(`Неизвестная база 1С: ${baseKey}`);
   // dryRun — предпросмотр: всё посчитать, ничего не записать и никому не написать
   const dryRun = !!opts.dryRun;
@@ -532,7 +540,7 @@ async function applyStockUpload(buffer, baseKey, user, opts = {}) {
       excelSourceUrl = await uploadRawBuffer(buffer, 'matkasym/stock-uploads', `stock_${Date.now()}`);
     } catch (_) {}
     // Снимок до записи. Без него загрузку не применяем: откатить было бы нечем.
-    backupId = await saveBackup(products, baseKey, user, excelSourceUrl, opts.fileName);
+    backupId = await saveBackup(products, baseKey, user, excelSourceUrl, opts.fileName, !!opts.auto);
   }
   if (!dryRun && ops.length) await Product.bulkWrite(ops, { ordered: false });
 
@@ -792,11 +800,13 @@ function findSimilar({ items, byToken }, name, limit) {
 
 // ── Снимок перед загрузкой ──────────────────────────────────────────────────
 const BACKUP_KEEP = 30;
+// Автообмен пишет по нескольку раз в день: вместе с ручными он вытеснил бы их за пару дней
+const BACKUP_KEEP_AUTO = 20;
 const plain = v => (v && typeof v.toObject === 'function' ? v.toObject() : (v || {}));
 
-async function saveBackup(products, baseKey, user, sourceUrl, fileName) {
+async function saveBackup(products, baseKey, user, sourceUrl, fileName, auto = false) {
   const doc = await StockBackup.create({
-    base: baseKey, sourceUrl, fileName: fileName || '',
+    base: baseKey, sourceUrl, fileName: fileName || '', auto,
     createdBy: user ? { id: user._id, name: user.name, email: user.email } : {},
     items: products.map(p => ({
       p: p._id, name: p.fullName || p.name || '', sku: p.sku || '', set: p.set || '',
@@ -807,7 +817,8 @@ async function saveBackup(products, baseKey, user, sourceUrl, fileName) {
     })),
   });
   // Старые снимки чистим: каждый — весь каталог, а база на бесплатном тарифе
-  const old = await StockBackup.find({}, '_id').sort({ createdAt: -1 }).skip(BACKUP_KEEP).lean();
+  const old = await StockBackup.find({ auto: auto || { $ne: true } }, '_id')
+    .sort({ createdAt: -1 }).skip(auto ? BACKUP_KEEP_AUTO : BACKUP_KEEP).lean();
   if (old.length) await StockBackup.deleteMany({ _id: { $in: old.map(o => o._id) } });
   return doc._id;
 }
@@ -818,6 +829,10 @@ async function saveBackup(products, baseKey, user, sourceUrl, fileName) {
  * не наполнили (нет фото и цены). Комплекты возвращаются вместе со всеми: они в снимке.
  */
 async function restoreBackup(backupId, user) {
+  return withStockLock(() => runRestore(backupId, user));
+}
+
+async function runRestore(backupId, user) {
   const b = await StockBackup.findById(backupId);
   if (!b) throw new Error('Снимок не найден');
   if (b.restoredAt) throw new Error('Эту загрузку уже откатили');

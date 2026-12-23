@@ -1,0 +1,345 @@
+/**
+ * Остатки, которые присылает сама 1С (скрипт server/1c/ostatki.js на её сервере).
+ *
+ * Своих правил, какой товар какой и какой склад считать, здесь нет: посылка
+ * превращается в такой же лист, какой 1С сохраняет в Excel («Код | Товар | Ед.изм |
+ * склады», папки — вложенностью строк), и идёт через applyStockUpload. Поэтому
+ * остаток получается тот же, что от загрузки руками, а «Откатить» и предпросмотр
+ * с решениями работают без изменений.
+ *
+ * Здесь только то, чего у ручной загрузки нет: человек не смотрит на цифры, и
+ * подозрительную посылку надо остановить самим (judge).
+ */
+const crypto = require('crypto');
+const xlsx   = require('xlsx');
+const { BASES, normNameLoose } = require('./stockBases');
+const { applyStockUpload } = require('./stockSync');
+const { withStockLock } = require('./stockLock');
+const { StockFeed, StockFeedRun } = require('../models/StockFeed');
+const Product     = require('../models/Product');
+const StockBackup = require('../models/StockBackup');
+
+const SITE_URL = process.env.SITE_URL || 'https://matkasym-site.onrender.com';
+
+// Пока только Matkasym: у остальных баз отчёт устроен иначе, их запрос к 1С не проверен
+const FEED_BASES = ['matkasym'];
+
+const LIMITS = {
+  zeroCards:  100,    // столько же, сколько красное предупреждение в предпросмотре
+  zeroShare:  0.2,    // …или пятая часть карточек с остатком
+  stockedDrop: 0.8,   // товаров с остатком стало меньше 80% прошлого раза
+  sumDrop:    0.5,    // общий остаток базы упал вдвое
+  sumRise:    3,      // …или вырос втрое
+  fileHours:  24,     // посылку старше суток руками не применяем: остатки уже другие
+};
+const KEEP_RUNS = 200;
+
+const sha     = s => crypto.createHash('sha256').update(String(s)).digest('hex');
+const isFeedBase = b => FEED_BASES.includes(b);
+const BOT     = { name: 'Автообмен с 1С', email: '' };
+
+// ── Посылка ─────────────────────────────────────────────────────────────────
+
+/**
+ * Разбор и проверка целостности. Формат:
+ *   { v: 1, base, readAt, warehouses: [имя], folders: [[папка, подпапка…]],
+ *     items: [[код, название, номер папки | -1, [остаток по складам]]],
+ *     check: { items, totals: [сумма по складам] } }
+ * check скрипт считает отдельно при чтении: не сошлось — посылка неполная.
+ */
+function parseBatch(raw, base) {
+  let b;
+  try { b = JSON.parse(Buffer.isBuffer(raw) ? raw.toString('utf8') : String(raw)); }
+  catch { throw new Error('Посылка пришла не целиком или испорчена.'); }
+  if (b?.v !== 1) throw new Error('Скрипт на сервере 1С другой версии. Обновите его.');
+  if (b.base !== base) throw new Error(`Посылка от базы «${b.base}», а ключ от «${base}».`);
+  const ok = Array.isArray(b.warehouses) && Array.isArray(b.folders) && Array.isArray(b.items) && b.check
+    && b.items.every(i => Array.isArray(i) && typeof i[0] === 'string' && typeof i[1] === 'string' && i[1].trim()
+      && Array.isArray(i[3]) && i[3].length === b.warehouses.length && i[3].every(Number.isFinite)
+      && (i[2] === -1 || Array.isArray(b.folders[i[2]])));
+  if (!ok) throw new Error('В посылке не хватает данных.');
+  if (!b.items.length) throw new Error('1С не вернула ни одного товара.');
+
+  const { warehouses, groupWarehouses = [] } = BASES[base];
+  if ([...warehouses, ...groupWarehouses.flatMap(g => g.warehouses)].some(re => !b.warehouses.some(w => re.test(w)))) {
+    throw new Error(`Не хватает нужного склада. Пришли: ${b.warehouses.join(', ') || 'ни одного'}.`);
+  }
+
+  const totals = b.warehouses.map((_, w) => b.items.reduce((n, i) => n + i[3][w], 0));
+  const same = b.check.items === b.items.length
+    && totals.every((t, w) => Math.abs(t - Number(b.check.totals?.[w])) < 0.01);
+  if (!same) throw new Error('Посылка неполная: суммы по складам не сходятся с 1С.');
+  const readAt = new Date(b.readAt);
+  return {
+    ...b, totals, readAt: isNaN(readAt) ? null : readAt,
+    stocked: b.items.filter(i => i[3].some(q => q > 0)).length,
+  };
+}
+
+/**
+ * Какие строки взять. 1С отдаёт весь справочник, а в отчёте нет позиций, по которым
+ * давно ничего не было. Такая пустая тёзка перебила бы настоящий товар у карточки
+ * без кода, поэтому нулевую позицию с занятым названием пропускаем — если только
+ * её код не записан у карточки: тогда ноль и есть её настоящий остаток.
+ */
+function pickItems(items, ownedCodes) {
+  const has  = i => i[3].some(q => q !== 0);
+  const names = new Set(items.filter(has).map(i => normNameLoose(i[1])));
+  return items.filter(i => has(i) || ownedCodes.has(i[0].trim()) || !names.has(normNameLoose(i[1])));
+}
+
+/** Посылка → Excel в виде отчёта 1С. */
+function buildWorkbook(batch, items) {
+  const root = { kids: new Map(), items: [] };
+  for (const it of items) {
+    let node = root;
+    for (const name of (it[2] >= 0 ? batch.folders[it[2]] : [])) {
+      if (!node.kids.has(name)) node.kids.set(name, { kids: new Map(), items: [] });
+      node = node.kids.get(name);
+    }
+    node.items.push(it);
+  }
+  const blank = batch.warehouses.map(() => '');
+  const rows = [['Код', 'Товар', 'Ед.изм', ...batch.warehouses], ['', '', '', ...batch.warehouses.map(() => 'Остаток')]];
+  const levels = [0, 0];
+  const add = (row, level) => { rows.push(row); levels.push(Math.min(level, 7)); };
+  // Единица у товара условная: сайт её отрезает, но по пустой узнаёт папку.
+  const walk = (node, level) => {
+    for (const [code, name, , qty] of node.items) add([code.trim(), name.trim(), 'шт', ...qty], level);
+    for (const [name, kid] of node.kids) { add(['', name, '', ...blank], level); walk(kid, level + 1); }
+  };
+  walk(root, 0);
+
+  const ws = xlsx.utils.aoa_to_sheet(rows);
+  ws['!rows'] = levels.map(level => (level ? { level } : {}));
+  const wb = xlsx.utils.book_new();
+  xlsx.utils.book_append_sheet(wb, ws, 'Остатки 1С');
+  return xlsx.write(wb, { type: 'buffer', bookType: 'xlsx', compression: true });
+}
+
+// ── Проверки ────────────────────────────────────────────────────────────────
+
+/** Можно ли записать без человека. before/after — остаток базы: Map<id, число>. → причины, если нельзя */
+function judge({ batch, result, before, after, baseline }) {
+  const out = [];
+  if (baseline) {
+    const gone  = baseline.warehouses.filter(w => !batch.warehouses.includes(w));
+    const extra = batch.warehouses.filter(w => !baseline.warehouses.includes(w));
+    if (gone.length)  out.push(`Пропал склад: ${gone.join(', ')}.`);
+    if (extra.length) out.push(`Появился новый склад: ${extra.join(', ')}.`);
+    if (batch.stocked < baseline.stocked * LIMITS.stockedDrop) out.push(`Товаров с остатком стало ${batch.stocked}, в прошлый раз было ${baseline.stocked}.`);
+  } else out.push('Первая посылка: её нужно посмотреть и применить вручную.');
+
+  if (batch.items.some(i => !i[0].trim() && i[3].some(q => q > 0))) out.push('У части товаров с остатком нет кода.');
+  if (!result.matched) out.push('Ни один товар не совпал с карточками сайта.');
+
+  const had   = [...before].filter(([, n]) => n > 0);
+  const zeros = had.filter(([id]) => !(after.get(id) > 0)).length;
+  if (zeros > LIMITS.zeroCards || (zeros >= 10 && zeros > had.length * LIMITS.zeroShare)) {
+    out.push(`Обнулится карточек: ${zeros} из ${had.length} с остатком.`);
+  }
+  const sum = m => [...m.values()].reduce((n, x) => n + x, 0);
+  const was = sum(before), now = sum(after);
+  if (was >= 100 && now < was * LIMITS.sumDrop) out.push(`Общий остаток упал с ${was} до ${now}.`);
+  if (was >= 100 && now > was * LIMITS.sumRise) out.push(`Общий остаток вырос с ${was} до ${now}.`);
+  return out;
+}
+
+// ── Приём ───────────────────────────────────────────────────────────────────
+
+async function checkKey(base, key) {
+  const feed = isFeedBase(base) && key ? await StockFeed.findOne({ base }) : null;
+  if (!feed?.keyHash) return null;
+  return crypto.timingSafeEqual(Buffer.from(sha(key)), Buffer.from(feed.keyHash)) ? feed : null;
+}
+
+/** Загрузку откатили после включения — сама 1С её повторить не должна. */
+const rolledBack = feed => StockBackup.exists({ base: feed.base, restoredAt: { $gt: feed.modeAt || new Date(0) } });
+
+/**
+ * Принять посылку. → { status, run, text } — text печатает скрипт на сервере 1С.
+ * dryRun — пробная отправка: посчитать и ничего не менять, даже если включена автозапись.
+ */
+async function receive(feed, raw, { dryRun = false } = {}) {
+  const base = feed.base;
+  if (feed.mode === 'off' && !dryRun) return { status: 'off', text: 'Приём остатков выключен на сайте.' };
+  try {
+    return await withStockLock(() => handle(feed, raw, dryRun));
+  } catch (e) {
+    if (e.code === 'STOCK_BUSY') return { status: 'busy', text: e.message };
+    console.error('[stockFeed]', e.message);
+    const prev = await lastRun(base);
+    const run  = await saveRun(feed, { status: dryRun ? 'try' : 'failed', reasons: [e.message] }, null);
+    if (!dryRun && !stopped(prev)) await alertOwners(feed, run);
+    return { status: 'failed', run, text: `Остатки не изменены. ${e.message}` };
+  }
+}
+
+// О первой остановке пишем владельцу, о каждой следующей подряд — нет: посылки идут по расписанию
+const lastRun = base => StockFeedRun.findOne({ base, status: { $ne: 'try' } }).sort({ createdAt: -1 }).lean();
+const stopped = run => ['blocked', 'failed'].includes(run?.status);
+
+async function handle(feed, raw, dryRun) {
+  const base  = feed.base;
+  const batch = parseBatch(raw, base);
+
+  const cards = await Product.find({ isKit: { $ne: true } }, '_id stockByBase codeByBase').lean();
+  const owned = new Set(cards.map(p => String(p.codeByBase?.[base] || '').trim()).filter(Boolean));
+  const file  = buildWorkbook(batch, pickItems(batch.items, owned));
+  const fileName = `1С сама ${stamp(batch.readAt || new Date())}.xlsx`;
+
+  // Два расчёта: первый находит переименования, второй — уже с прежним остатком у них.
+  // Человека рядом нет, а обнулить товар из-за нового названия хуже, чем подождать решения.
+  const first   = await applyStockUpload(file, base, BOT, { dryRun: true });
+  const keepIds = first.renameSuspects.filter(r => r.cardStock > 0).map(r => r.id);
+  const result  = await applyStockUpload(file, base, BOT, { dryRun: true, returnStocks: true, keepIds });
+
+  const before = new Map(cards.map(p => [String(p._id), p.stockByBase?.[base] || 0]));
+  const after  = new Map(Object.entries(result.stocksByBase).map(([id, s]) => [id, s[base] || 0]));
+  const reasons = judge({ batch, result, before, after, baseline: feed.baseline });
+  const same    = !result.preview.changed && !result.codeLearned && [...after].every(([id, n]) => n === before.get(id));
+
+  let status = 'preview', backupId = '';
+  if (dryRun) status = 'try';
+  else if (feed.mode === 'auto') {
+    if (await rolledBack(feed)) reasons.unshift('Прошлую загрузку откатили, автозапись ждёт. Включите её заново.');
+    status = reasons.length ? 'blocked' : same ? 'unchanged' : 'applied';
+  }
+  const prev = await lastRun(base);
+  const disputes = result.renameSuspects.filter(r => r.kept).map(r => `${r.card} → ${r.now}`);
+
+  if (status === 'applied') {
+    const fresh = result.renamed.length || disputes.join() !== (prev?.disputes || []).join();
+    const r = await applyStockUpload(file, base, BOT, { locked: true, auto: true, keepIds, fileName, notifyTelegram: !!fresh });
+    backupId = r.backupId || '';
+  }
+  if (status === 'applied' || status === 'unchanged') await setBaseline(base, batch.stocked, batch.warehouses);
+
+  const run = await saveRun(feed, {
+    status, reasons, readAt: batch.readAt, stocked: batch.stocked, disputes, backupId,
+    warehouses: batch.warehouses.map((name, w) => ({ name, total: Math.round(batch.totals[w] * 100) / 100 })),
+    summary: {
+      matched: result.matched, byCode: result.matchedBy.code, codeIssues: result.codeIssues.length,
+      codeLearned: result.codeLearned, ...result.preview,
+    },
+  }, status === 'preview' || status === 'blocked' ? file : null);
+  if (status === 'blocked' && !stopped(prev)) await alertOwners(feed, run);
+  return { status, run, text: describe(run) };
+}
+
+const setBaseline = (base, stocked, warehouses) =>
+  StockFeed.updateOne({ base }, { $set: { baseline: { at: new Date(), stocked, warehouses } } });
+
+async function saveRun(feed, data, file) {
+  // Применить можно только свежую посылку, поэтому лист держим у неё одной.
+  // Пробная и нечитаемая ничего не заменяют.
+  if (!['try', 'failed'].includes(data.status)) {
+    await StockFeedRun.updateMany({ base: feed.base, hasFile: true }, { $set: { hasFile: false }, $unset: { file: 1 } });
+  }
+  const run = await StockFeedRun.create({ base: feed.base, ...data, ...(file ? { file, hasFile: true } : {}) });
+  const old = await StockFeedRun.find({ base: feed.base }, '_id').sort({ createdAt: -1 }).skip(KEEP_RUNS).lean();
+  if (old.length) await StockFeedRun.deleteMany({ _id: { $in: old.map(o => o._id) } });
+  return run;
+}
+
+// ── Посылку применяет человек (тем же окном, что и Excel) ───────────────────
+
+/** Свежая посылка с листом; иначе ошибка. */
+async function pendingRun(id) {
+  const run = await StockFeedRun.findById(id).select('+file');
+  if (!run?.hasFile || !run.file) throw new Error('Эту посылку уже сменила новая. Обновите страницу.');
+  if (Date.now() - run.createdAt > LIMITS.fileHours * 3600e3) throw new Error('Посылке больше суток, остатки в 1С уже другие. Отправьте новую.');
+  return run;
+}
+
+async function markApplied(run, user, result) {
+  await setBaseline(run.base, run.stocked, run.warehouses.map(w => w.name));
+  await StockFeedRun.updateOne({ _id: run._id }, {
+    $set: { status: 'applied', appliedBy: user?.name || user?.email || '', backupId: result.backupId || '', hasFile: false },
+    $unset: { file: 1 },
+  });
+}
+
+// ── Настройка ───────────────────────────────────────────────────────────────
+
+async function setMode(base, mode, user) {
+  if (!isFeedBase(base) || !['off', 'preview', 'auto'].includes(mode)) throw new Error('Неизвестная база или режим');
+  const feed = await StockFeed.findOne({ base });
+  if (mode === 'auto' && !feed?.baseline) throw new Error('Сначала примените одну посылку вручную: с ней сайт сравнивает следующие.');
+  return StockFeed.findOneAndUpdate({ base }, { $set: { mode, modeAt: new Date(), modeBy: user?.name || '' } }, { new: true, upsert: true });
+}
+
+/** Новый ключ базы. Показывается один раз, прежний сразу перестаёт работать. */
+async function newKey(base) {
+  if (!isFeedBase(base)) throw new Error('Для этой базы автообмен ещё не сделан');
+  const key = crypto.randomBytes(24).toString('hex');
+  await StockFeed.updateOne({ base }, { $set: { keyHash: sha(key), keyAt: new Date() } }, { upsert: true });
+  return key;
+}
+
+async function overview() {
+  return Promise.all(FEED_BASES.map(async base => {
+    const feed = (await StockFeed.findOne({ base }).lean()) || { base, mode: 'preview' };
+    const runs = await StockFeedRun.find({ base }).sort({ createdAt: -1 }).limit(10).lean();
+    return {
+      base, label: BASES[base].label, mode: feed.mode, modeAt: feed.modeAt || null,
+      hasKey: !!feed.keyHash, keyAt: feed.keyAt || null, canAuto: !!feed.baseline,
+      paused: feed.mode === 'auto' && !!(await rolledBack(feed)), runs,
+    };
+  }));
+}
+
+/** Для ежедневного напоминания: 'ok' — сегодня 1С прислала сама, 'silent' — должна была и молчит, '' — автообмена нет */
+async function feedToday(dayStart) {
+  const feeds = await StockFeed.find({ mode: 'auto' }, 'base').lean();
+  if (!feeds.length) return '';
+  const done = await StockFeedRun.exists({ base: { $in: feeds.map(f => f.base) }, status: { $in: ['applied', 'unchanged'] }, createdAt: { $gte: dayStart } });
+  return done ? 'ok' : 'silent';
+}
+
+// ── Тексты ──────────────────────────────────────────────────────────────────
+const stamp = d => new Date(d.getTime() + 6 * 3600e3).toISOString().slice(0, 16).replace(/(\d+)-(\d+)-(\d+)T(\d+):(\d+)/, '$3.$2.$1 $4-$5');
+
+const HEAD = {
+  try:       'ПРОБА. На сайте ничего не изменилось. Вот что было бы:',
+  preview:   'Принято. Остатки пока не изменены: посмотрите посылку в админке и нажмите «Применить».',
+  blocked:   'ОСТАНОВЛЕНО. Остатки не изменены.',
+  applied:   'ГОТОВО. Остатки на сайте обновлены.',
+  unchanged: 'Остатки на сайте уже такие же, менять нечего.',
+};
+
+function describe(run) {
+  const s = run.summary || {};
+  const lines = [HEAD[run.status] || ''];
+  for (const w of run.warehouses) lines.push(`  Склад «${w.name}»: ${w.total}`);
+  lines.push(
+    `  Товаров с остатком в 1С: ${run.stocked}`,
+    `  Карточек нашлось: ${s.matched || 0}, из них по коду: ${s.byCode || 0}`,
+    `  Изменится карточек: ${s.changed || 0} (больше ${s.increased || 0}, меньше ${s.decreased || 0}, в ноль ${s.toZero || 0})`,
+    `  Нет карточки на сайте: ${s.newRows || 0}`,
+  );
+  for (const z of (s.zeroedSample || []).slice(0, 10)) lines.push(`    в ноль: ${z.name} (было ${z.from})`);
+  if (run.disputes.length) {
+    lines.push(`  Похоже на переименование, остаток оставлен прежним: ${run.disputes.length}`);
+    for (const d of run.disputes.slice(0, 10)) lines.push(`    ${d}`);
+  }
+  for (const r of run.reasons) lines.push(`  ! ${r}`);
+  return lines.join('\n');
+}
+
+async function alertOwners(feed, run) {
+  try {
+    const User = require('../models/User');
+    const { sendTelegramMessage } = require('./telegram');
+    const esc = t => String(t || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+    const owners = await User.find({ role: 'owner', telegramChatId: { $nin: [null, ''] } }, 'telegramChatId').lean();
+    const text = [`🛑 <b>Остатки «${esc(BASES[feed.base].label)}» из 1С остановлены</b>, на сайте ничего не изменилось.`, '',
+      ...run.reasons.map(r => `• ${esc(r)}`), '', `<a href="${SITE_URL}/admin">Посмотреть в админке →</a>`].join('\n');
+    for (const o of owners) await sendTelegramMessage(o.telegramChatId, text, { disablePreview: true });
+  } catch (e) { console.error('[stockFeed] уведомление:', e.message); }
+}
+
+module.exports = {
+  FEED_BASES, LIMITS, isFeedBase, parseBatch, pickItems, buildWorkbook, judge, describe,
+  checkKey, receive, pendingRun, markApplied, setMode, newKey, overview, feedToday,
+};

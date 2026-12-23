@@ -18,8 +18,35 @@ const card = (id, fullName, extra = {}) => {
   return c;
 };
 
-/** Загружает stockSync.js из libDir. db — массив карточек; file — { rows, text? }. */
-function makeStand(db, libDir = path.join(__dirname, '../lib')) {
+/** Автообмен (lib/stockFeed.js) в памяти: настройка базы и журнал посылок. */
+function feedModels(state) {
+  state.feeds = []; state.runs = [];
+  const last = v => { const q = { sort: () => q, select: () => q, limit: () => q, skip: () => last([]), lean: () => Promise.resolve(clone(v)), then: (a, b) => Promise.resolve(v).then(a, b) }; return q; };
+  const apply = (o, u) => { for (const [k, v] of Object.entries(u.$set || {})) o[k] = v; for (const k of Object.keys(u.$unset || {})) delete o[k]; };
+  const StockFeed = {
+    findOne: f => last(state.feeds.find(x => x.base === f.base) || null),
+    find: f => last(state.feeds.filter(x => !f.mode || x.mode === f.mode)),
+    async updateOne(f, u) { let x = state.feeds.find(y => y.base === f.base); if (!x) state.feeds.push(x = { base: f.base, mode: 'preview', baseline: null }); apply(x, u); },
+    async findOneAndUpdate(f, u) { await this.updateOne(f, u); return state.feeds.find(x => x.base === f.base); },
+  };
+  const StockFeedRun = {
+    async create(d) { const r = { disputes: [], reasons: [], warehouses: [], ...d, _id: 'r' + (state.runs.length + 1), createdAt: new Date() }; state.runs.push(r); return r; },
+    findOne: () => last([...state.runs].reverse().find(r => r.status !== 'try') || null),
+    findById: id => last(state.runs.find(r => r._id === id) || null),
+    find: () => last([...state.runs].reverse()),
+    async updateOne(f, u) { apply(state.runs.find(r => r._id === f._id), u); },
+    async updateMany(f, u) { state.runs.filter(r => r.hasFile).forEach(r => apply(r, u)); },
+    deleteMany: async () => ({}),
+    exists: async f => state.runs.some(r => f.status.$in.includes(r.status) && r.createdAt >= f.createdAt.$gte),
+  };
+  return { StockFeed, StockFeedRun };
+}
+
+/**
+ * Загружает stockSync.js из libDir. db — массив карточек; file — { rows, text? }.
+ * withFeed — ещё и stockFeed.js, тогда xlsx настоящий (нужен npm ci).
+ */
+function makeStand(db, libDir = path.join(__dirname, '../lib'), { withFeed = false } = {}) {
   const state = { db, backups: [], logs: [], sent: [], file: null };
   const doc = p => {
     const d = clone(p);
@@ -48,6 +75,7 @@ function makeStand(db, libDir = path.join(__dirname, '../lib')) {
     async create(d) { const b = { ...clone(d), _id: 'b' + (state.backups.length + 1), save: async () => {} }; state.backups.push(b); return b; },
     findById: async id => state.backups.find(b => b._id === id),
     find: () => chain([]), deleteMany: async () => ({}), updateOne: async () => ({}),
+    exists: async f => state.backups.some(b => b.base === f.base && b.restoredAt > f.restoredAt.$gt),
   };
   const StockLog = { insertMany: async d => state.logs.push(...clone(d)), deleteMany: async () => ({ deletedCount: 0 }) };
   const xlsx = {
@@ -67,11 +95,20 @@ function makeStand(db, libDir = path.join(__dirname, '../lib')) {
     './media': { uploadRawBuffer: async () => 'url' }, './telegram': { sendBufferStockAlerts: async a => state.sent.push(a), sendTelegramMessage: async () => {} },
     './shopNotify': { notifyRestocked: async () => {} },
   };
+  if (withFeed) {
+    delete stubs.xlsx;
+    stubs['../models/StockFeed'] = feedModels(state);
+    stubs['../models/User'] = { find: () => chain([{ telegramChatId: '1' }]) };
+    stubs['./telegram'].sendTelegramMessage = async (_, t) => state.sent.push(t);
+  }
   const load = Module._load;
   const wrap = fn => { Module._load = (id, parent, main) => (id in stubs ? stubs[id] : load(id, parent, main)); try { return fn(); } finally { Module._load = load; } };
   const file = path.join(libDir, 'stockSync.js');
   delete require.cache[require.resolve(file)];
   const sync = wrap(() => require(file));
+  const feedFile = path.join(libDir, 'stockFeed.js');
+  if (withFeed) delete require.cache[require.resolve(feedFile)];
+  const feed = withFeed ? wrap(() => require(feedFile)) : null;
   const log = console.log;
   const quiet = async fn => {
     console.log = () => {};
@@ -79,7 +116,7 @@ function makeStand(db, libDir = path.join(__dirname, '../lib')) {
     try { return await fn(); } finally { console.log = log; Module._load = load; }
   };
   return {
-    state, sync,
+    state, sync, feed, quiet,
     upload(file, base, opts) { state.file = file; return quiet(() => sync.applyStockUpload(Buffer.from(''), base, null, opts)); },
     restore: id => quiet(() => sync.restoreBackup(id, null)),
     card: id => state.db.find(p => p._id === id),

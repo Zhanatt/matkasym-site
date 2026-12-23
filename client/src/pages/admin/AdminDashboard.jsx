@@ -8,6 +8,7 @@ import { adminGetBrands, adminStats, adminGetProducts, adminUploadStock, adminUp
 import { useAuth } from '../../context/AuthContext';
 import { canEditCatalog } from '../../constants/roles';
 import SearchSelect from '../../components/SearchSelect';
+import StockFeedPanel from './StockFeedPanel';
 import StockPreviewDecisions, { decisionsToPayload } from './StockPreviewDecisions';
 
 // PDF.js worker. Берём его из сборки, а не с CDN: на cdnjs выкладывают не
@@ -332,6 +333,7 @@ export default function AdminDashboard() {
   };
 
   // Откат последней загрузки базы — по снимку, сделанному перед ней
+  const [feedReload, setFeedReload] = useState(0);
   const undoLastStockUpload = async (base) => {
     const label = STOCK_BASES.find(b => b.key === base)?.label || base;
     let last;
@@ -346,6 +348,7 @@ export default function AdminDashboard() {
     setUndoingStock(true);
     try {
       const r = await adminRestoreStockBackup(last._id);
+      setFeedReload(n => n + 1);   // после отката автозапись встаёт на паузу
       setSyncResult({ ok: true, msg: `↩️ Загрузка «${label}» от ${when} откачена — возвращено ${r.data.restored} карточек${r.data.removedCards?.length ? `, удалено пустых новых: ${r.data.removedCards.length}` : ''}` });
       setNewItems(null); setRenames(null);
       adminStats().then(r => setStats(r.data)).catch(() => {});
@@ -373,14 +376,21 @@ export default function AdminDashboard() {
     }
   };
 
+  // То же для посылки, которую прислала сама 1С
+  const openFeedRun = async ({ file, base, feedRun }) => {
+    const r = await adminUploadStock(file, base, null, 'preview');
+    setStockPreview({ file, base, feedRun, data: r.data, decisions: {} });
+  };
+
   // Шаг 2: «Применить» в предпросмотре — запись (сервер сначала делает снимок для отката)
   const applyStockPreview = async () => {
-    const { file, base, decisions } = stockPreview;
+    const { file, base, decisions, feedRun } = stockPreview;
     setApplyingStock(true);
     setSyncLoading(true);
     try {
-      const r = await adminUploadStock(file, base, pct => setProgress('stock', pct), 'confirm', decisionsToPayload(decisions));
+      const r = await adminUploadStock(file, base, pct => setProgress('stock', pct), 'confirm', { ...decisionsToPayload(decisions), feedRun });
       setStockPreview(null);
+      setFeedReload(n => n + 1);
       setSyncResult({ ok: true, ...r.data });
       adminStats().then(r => setStats(r.data)).catch(() => {});
       // Новые строки: сначала предлагаем связать с похожей старой карточкой.
@@ -839,6 +849,8 @@ export default function AdminDashboard() {
           )}
         </div>
       </div>
+
+      {isOwner && <StockFeedPanel onOpen={openFeedRun} reload={feedReload} />}
 
       {/* Предпросмотр загрузки остатков: цифры до записи. Применяется только по кнопке. */}
       {stockPreview && (() => {

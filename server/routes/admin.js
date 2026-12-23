@@ -44,6 +44,7 @@ const {
 } = require('../lib/stockBases');
 const { applyStockUpload, restoreBackup, lastBackups } = require('../lib/stockSync');
 const StockBackup = require('../models/StockBackup');
+const stockFeed    = require('../lib/stockFeed');
 const { setMatch, viewForSet, SET_VIEW_FIELDS } = require('../lib/setView');
 const { attachUrnVolume } = require('../lib/urnVolume');
 const { BRIEF_FIELDS, attachKitPrices } = require('../lib/productBrief');
@@ -121,7 +122,7 @@ const FIELD_LABELS = {
   specs: 'Характеристики',
 };
 
-// ── SYNC STOCK FROM 1C (PowerShell на wins1 отправляет сюда данные) ──────────
+// ── ПРОДАЖИ ИЗ 1C (PowerShell на wins1 отправляет сюда данные) ───────────────
 // Объявлен ДО router.use(protect, ...): у скрипта нет JWT, он авторизуется по x-api-key.
 const SYNC_KEY = process.env.SYNC_API_KEY || 'matkasym-sync-2026';
 
@@ -182,67 +183,8 @@ function countryFilter(country) {
     : { $and: [{ $or: keys.map(k => ({ [`inBase.${k}`]: true })) }] };
 }
 
-// POST /api/admin/sync-stock
-// Body: { apiKey?, stocks: [{name, osnovnoy, kommercheskiy}] }
-// Header: x-api-key: <SYNC_KEY>
-router.post('/sync-stock', async (req, res) => {
-  const key = req.headers['x-api-key'] || req.body.apiKey;
-  if (key !== SYNC_KEY) return res.status(401).json({ error: 'Неверный API ключ' });
-
-  const { stocks } = req.body;
-  if (!Array.isArray(stocks) || stocks.length === 0) {
-    return res.status(400).json({ error: 'stocks должен быть непустым массивом' });
-  }
-
-  // Build map: norm(name) → stock
-  const stockMap = new Map();
-  for (const item of stocks) {
-    const name = String(item.name || '').trim();
-    if (!name) continue;
-    const osnNum  = toInt(item.osnovnoy);
-    const kommRaw = Number(item.kommercheskiy);
-    const kommNum = (!isNaN(kommRaw) && Number.isInteger(kommRaw)) ? Math.max(0, kommRaw) : 0;
-    stockMap.set(normName(name), osnNum + kommNum);
-  }
-
-  const products = await Product.find({});
-  let matched = 0, zeroed = 0;
-  const stockLogDocs = [];
-  const bufferAlerts = [];
-
-  for (const p of products) {
-    const key2     = normName(p.fullName || p.name || '');
-    const newStock = stockMap.has(key2) ? stockMap.get(key2) : 0;
-    const inStock  = newStock > 0;
-    const oldStock = p.stock || 0;
-    await Product.updateOne({ _id: p._id }, {
-      $set: { stock: newStock, inStock, stockStatus: inStock ? 'in_stock' : 'out_of_stock' }
-    });
-    if (stockMap.has(key2)) matched++; else zeroed++;
-    if (newStock !== oldStock) {
-      stockLogDocs.push({
-        productId:   p._id,
-        productName: p.fullName || p.name || '',
-        sku:         p.sku || '',
-        delta:       newStock - oldStock,
-        fromStock:   oldStock,
-        toStock:     newStock,
-        source:      'sync_1c',
-        notInFile:   !stockMap.has(key2),
-        changedBy:   {},
-      });
-      // Алерт только если товар реально есть в выгрузке (обнуление "не найден" — не продажа)
-      if (stockMap.has(key2) && crossedBuffer(oldStock, newStock, p.bufferStock)) {
-        bufferAlerts.push({ name: p.fullName || p.name, sku: p.sku, stock: newStock, bufferStock: p.bufferStock, zone: zoneOf(p) });
-      }
-    }
-  }
-  if (stockLogDocs.length) await StockLog.insertMany(stockLogDocs, { ordered: false });
-  if (bufferAlerts.length) sendBufferStockAlerts(bufferAlerts).catch(e => console.error('[BufferAlert]', e.message));
-
-  console.log(`[sync-stock] ${new Date().toISOString()} matched=${matched} zeroed=${zeroed}`);
-  res.json({ success: true, matched, zeroed, total: matched + zeroed, date: new Date().toISOString() });
-});
+// Старый POST /sync-stock убран: искал товары только по названию и обнулял всё, чего не нашёл.
+// Остатки из 1С принимает routes/stockFeed.js.
 
 // POST /api/admin/sync-sales — приём продаж по агентам из 1С (документы «Реализация ТМЗ и услуг»)
 // Header: x-api-key: <SYNC_KEY>
@@ -2144,11 +2086,16 @@ router.post('/upload-stock', editor, upload.single('file'), async (req, res) => 
     catch { return res.status(400).json({ error: 'Не разобрал решения из предпросмотра — загрузите файл заново' }); }
   }
   try {
-    res.json(await applyStockUpload(req.file.buffer, baseKey, req.user, {
+    // Лист прислала сама 1С (lib/stockFeed.js), а применяет человек: пока он смотрел,
+    // могла прийти посылка новее — тогда эту не пишем
+    const run = !dryRun && decisions.feedRun ? await stockFeed.pendingRun(decisions.feedRun) : null;
+    const report = await applyStockUpload(run ? run.file : req.file.buffer, run ? run.base : baseKey, req.user, {
       notifyTelegram: !dryRun, dryRun, fileName: req.file.originalname || '',
       links:   Array.isArray(decisions.links)   ? decisions.links   : [],
       keepIds: Array.isArray(decisions.keepIds) ? decisions.keepIds : [],
-    }));
+    });
+    if (run) await stockFeed.markApplied(run, req.user, report);
+    res.json(report);
   } catch (e) {
     res.status(500).json({ error: 'Ошибка обработки файла: ' + e.message });
   }

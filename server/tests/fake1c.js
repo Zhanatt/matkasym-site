@@ -1,0 +1,99 @@
+/**
+ * Сервер 1С для проверки server/1c/ostatki.js: скрипт выполняется настоящий, а Windows
+ * и 1С подменены. Ответы на запросы собираются из каталога items по тексту запроса,
+ * поэтому опечатка в имени таблицы или поля проверку не пройдёт, но синтаксис самой 1С
+ * здесь не проверяется — это делает только запуск на живой базе.
+ *
+ * items: [{ code, name, path: [папки сверху вниз], qty: { склад: число }, deleted? }]
+ */
+const fs   = require('fs');
+const path = require('path');
+const vm   = require('vm');
+
+const SCRIPT = path.join(__dirname, '../1c/ostatki.js');
+const SETTINGS_FILE = 'C:\\matkasym\\nastroiki.txt';
+
+const metaList = arr => ({ 'Количество': () => arr.length, 'Получить': i => arr[i] });
+const ref = (name, catalog) => ({ name, 'Метаданные': () => ({ 'Имя': catalog }) });
+
+function answer(world, text) {
+  const { items, accounts = ['1611', '1620', '1640'] } = world;
+  const up = it => Array.from({ length: 8 }, (_, i) => [...it.path].reverse()[i] ?? null);
+  const table = 'ИЗ РегистрБухгалтерии.Хозрасчетный.Остатки(';
+  if (/^ВЫБРАТЬ Сч\.Код ИЗ ПланСчетов\.Хозрасчетный КАК Сч ГДЕ/.test(text)) return accounts.filter(a => text.includes(`"${a}"`)).map(a => [a]);
+  if (/^ВЫБРАТЬ РАЗЛИЧНЫЕ Разрез\.ВидСубконто/.test(text)) return (world.kinds || ['Номенклатурные группы', 'Номенклатура', 'Склады']).map(k => [ref(k), k]);
+  if (/^ВЫБРАТЬ ПЕРВЫЕ 1 /.test(text) && text.includes(table)) return items.length ? [[ref('', 'Номенклатура'), ref('', 'Склады')]] : [];
+  if (/^ВЫБРАТЬ Ост\.Субконто2\.Наименование, СУММА/.test(text) && text.includes(table)) {
+    const sum = {};
+    for (const it of items) for (const [w, q] of Object.entries(it.qty)) sum[w] = (sum[w] || 0) + q;
+    return Object.entries(sum);
+  }
+  if (/^ВЫБРАТЬ ВЫРАЗИТЬ\(Ост\.Субконто1 КАК Справочник\.Номенклатура\)\.Код/.test(text) && text.includes(table)) {
+    return items.flatMap(it => Object.entries(it.qty).filter(([, q]) => q).map(([w, q]) => [it.code, it.name, w, q, ...up(it)]));
+  }
+  if (/^ВЫБРАТЬ Тов\.Код, Тов\.Наименование.* ИЗ Справочник\.Номенклатура КАК Тов ГДЕ НЕ Тов\.ЭтоГруппа И НЕ Тов\.ПометкаУдаления$/.test(text)) {
+    return items.filter(it => !it.deleted).map(it => [it.code, it.name, ...up(it)]);
+  }
+  throw new Error('1С не поняла запрос: ' + text);
+}
+
+/** Запустить скрипт. site(req) → { status, headers, body } — ответ сайта. → { code, out, files, requests, queries } */
+function runScript({ mode, last = false, input = '', world = { items: [] }, settings = {}, site, noCom = false, files = {} }) {
+  const out = [], requests = [], queries = [], connects = [];
+  const store = { ...files };
+  if (settings) {
+    const all = { 'Сервер 1С': 's', 'База 1С': 'b', 'Пользователь 1С': 'u', 'Пароль 1С': 'p"1', 'Счета': '1611; 1620; 1640',
+      'Склады': 'склад гп; склад сырья', 'Адрес сайта': 'https://site.test/', 'База на сайте': 'matkasym', 'Ключ сайта': 'k', ...settings };
+    store[SETTINGS_FILE] = 'Подсказка\r\n' + Object.entries(all).map(([k, v]) => `${k} = ${v}`).join('\r\n');
+  }
+  const stream = name => ({ WriteLine(t) { store[name] = (store[name] || '') + t + '\r\n'; }, Write(t) { store[name] = (store[name] || '') + t; },
+    ReadAll: () => store[name], get AtEndOfStream() { return !store[name]; }, Close() {} });
+  const fso = {
+    FileExists: f => f in store, FolderExists: () => true, CreateFolder() {}, GetFile: f => ({ Size: (store[f] || '').length }),
+    CopyFile() {}, DeleteFile() {}, CreateTextFile: f => { store[f] = ''; return stream(f); }, OpenTextFile: f => stream(f),
+  };
+  const connection = {
+    'Метаданные': { 'РегистрыБухгалтерии': metaList([{ 'Имя': 'Хозрасчетный', 'ПланСчетов': { 'Имя': 'Хозрасчетный' } }]) },
+    NewObject(kind) {
+      if (kind === 'Массив') return { 'Добавить'() {} };
+      if (kind !== 'Запрос') throw new Error('Неизвестный объект ' + kind);
+      const q = { params: {}, 'УстановитьПараметр'(k, v) { q.params[k] = v; }, 'Выполнить': () => ({ 'Выбрать'() {
+        const text = q['Текст'];
+        for (const m of text.matchAll(/&([А-Яа-я]+)/g)) if (!(m[1] in q.params)) throw new Error('Нет параметра ' + m[1]);
+        queries.push(text);
+        const rows = answer(world, text);
+        let i = -1;
+        const shown = world.cut && /Ост\.Субконто1 КАК/.test(text) ? rows.length - world.cut : rows.length;
+        return { 'Количество': () => rows.length, 'Следующий': () => ++i < shown, 'Получить': n => rows[i][n] };
+      } }) };
+      return q;
+    },
+  };
+  function ActiveXObject(id) {
+    if (id === 'Scripting.FileSystemObject') return fso;
+    if (id === 'WScript.Shell') return { Run(cmd) { out.push('RUN ' + cmd); }, ExpandEnvironmentStrings: x => x };
+    if (id === 'V83.COMConnector') { if (noCom) throw new Error("can't create object"); return { Connect(s) { connects.push(s); if (world.refuse) throw new Error(world.refuse); return connection; } }; }
+    if (id === 'WinHttp.WinHttpRequest.5.1') {
+      const h = { headers: {}, SetTimeouts() {}, Open(m, u) { h.method = m; h.url = u; }, SetRequestHeader(k, v) { h.headers[k] = v; }, Option() {},
+        Send(body) { const r = /\/api\/health$/.test(h.url) ? { status: 200 } : site((requests.push({ url: h.url, headers: h.headers, body }), requests.at(-1)));
+          h.Status = r.status; h.ResponseText = r.body || ''; h.GetResponseHeader = k => { if (!r.headers?.[k]) throw new Error('no header'); return r.headers[k]; }; } };
+      return h;
+    }
+    throw new Error('Неизвестный объект ' + id);
+  }
+  class Quit extends Error {}
+  let code = null;
+  const WScript = {
+    Echo: t => out.push(String(t)), Sleep() {}, Quit(c) { code = c; throw new Quit(); },
+    StdIn: { ReadLine: () => input },
+    Arguments: { Unnamed: { length: mode ? 1 : 0, Item: () => mode }, Named: { Exists: n => n === 'last' && last } },
+  };
+  // У cscript нет ни JSON, ни trim: случайно взятое из нового языка здесь должно упасть
+  const sandbox = vm.createContext({ ActiveXObject, WScript });
+  vm.runInContext('delete this.JSON; delete String.prototype.trim; delete Array.prototype.map; delete Array.prototype.forEach; delete Array.prototype.filter; delete Array.prototype.indexOf; delete Object.keys; delete Date.prototype.toISOString;', sandbox);
+  try { vm.runInContext(fs.readFileSync(SCRIPT, 'utf8'), sandbox, { filename: 'ostatki.js' }); }
+  catch (e) { if (!(e instanceof Quit)) throw e; }
+  return { code, out: out.join('\n'), files: store, requests, queries, connects };
+}
+
+module.exports = { runScript, SETTINGS_FILE };

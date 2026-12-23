@@ -29,6 +29,9 @@ app.use('/api/admin/site-changes', siteChanges.admin);
 // Короткие ссылки со счётчиком переходов (био Instagram) — ДО /api/admin
 const shortLinks = require('./routes/shortLinks');
 app.use('/api/admin/links', shortLinks.admin);
+const stockFeed = require('./routes/stockFeed');       // остатки, которые 1С присылает сама — ДО /api/admin
+app.use('/api/admin/stock-feed', stockFeed.admin);
+app.use('/api/stock-feed', stockFeed.hook);            // сюда шлёт скрипт с сервера 1С, по ключу
 app.use('/api/site-changes', siteChanges.hook);       // отчёты воркфлоу, по секрету
 app.use('/api/admin',    require('./routes/admin'));
 app.use('/api/auth',     require('./routes/auth'));

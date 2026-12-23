@@ -31,6 +31,7 @@ const itemSchema = new Schema({
 const stockBackupSchema = new Schema({
   base:      { type: String, required: true },   // makein | matkasym | tubes | qtop
   fileName:  { type: String, default: '' },
+  auto:      { type: Boolean, default: false },  // прислала сама 1С (lib/stockFeed.js), а не человек
   sourceUrl: { type: String, default: '' },      // файл выгрузки в R2 — им же помечены записи StockLog
   createdBy: {
     id:    { type: Schema.Types.ObjectId, ref: 'User' },
