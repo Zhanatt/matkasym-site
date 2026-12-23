@@ -3,7 +3,8 @@
  *
  * В 1С ничего не пишет: только подключается и выполняет запросы на чтение.
  * Какой товар какой и какие склады считать, решает сайт (server/lib/stockFeed.js).
- * Пароль и ключ лежат в C:\matkasym\nastroiki.txt на самом сервере, не в этом файле.
+ * Всё своё держит в той папке, где лежит сам: nastroiki.txt (пароль 1С и ключ сайта, в этом
+ * файле их нет), журнал log\ostatki.log, копию для сверки и файл расписания.
  *
  *   ostatki.cmd         меню
  *   ostatki.cmd auto    отправить без человека: ждёт, пока поднимется сервер 1С (для Планировщика)
@@ -14,7 +15,7 @@
  * Проверка: node --test server/tests/stockFeed.test.js
  */
 
-var DIR      = 'C:\\matkasym\\';
+var DIR      = String(WScript.ScriptFullName).replace(/[^\\]*$/, '');   // со «\» на конце
 var SETTINGS = DIR + 'nastroiki.txt';
 // Отдельной папкой: учётной записи расписания нужна запись только сюда, сам скрипт ей менять незачем
 var LOG_DIR  = DIR + 'log';
@@ -40,6 +41,14 @@ function round2(n) { return Math.round(n * 100) / 100; }
 
 function say(text) {
   WScript.Echo(text);
+  try { writeLog(text); }
+  catch (e) {
+    if (!LOG_BROKEN) WScript.Echo('Журнал не записан: нет доступа к ' + LOG + '.');
+    LOG_BROKEN = true;
+  }
+}
+var LOG_BROKEN = false;
+function writeLog(text) {
   var d = new Date();
   var stamp = d.getFullYear() + '-' + two(d.getMonth() + 1) + '-' + two(d.getDate()) + ' ' + two(d.getHours()) + ':' + two(d.getMinutes());
   if (fso.FileExists(LOG) && fso.GetFile(LOG).Size > 5000000) fso.CopyFile(LOG, LOG + '.old', true), fso.DeleteFile(LOG);
@@ -168,6 +177,21 @@ var FIELDS = [
   [EVERY, String(EVERY_DEF)]
 ];
 
+/**
+ * В файле пароль, а на сервер заходят по удалённому столу и другие. Доступ — вам, администраторам,
+ * системе. Файл, перенесённый с другого диска, получает права новой папки, поэтому проверяем и
+ * готовый. Права, выданные явно (служебной записи), остаются.
+ */
+function protect() {
+  var sh = new ActiveXObject('WScript.Shell');
+  sh.Run(sh.ExpandEnvironmentStrings('icacls "' + SETTINGS + '" /inheritance:r /grant:r "%USERDOMAIN%\\%USERNAME%:F" *S-1-5-32-544:F *S-1-5-18:F'), 0, true);
+}
+function isOpenToOthers() {
+  // (I) в ответе icacls — право пришло от папки, а не выдано на сам файл
+  try { return /\(I\)/.test(new ActiveXObject('WScript.Shell').Exec('icacls "' + SETTINGS + '"').StdOut.ReadAll()); }
+  catch (e) { return false; }
+}
+
 /** → объект настроек или null, если файла не было: тогда создаёт его и открывает в Блокноте */
 function readSettings(needKey) {
   if (!fso.FileExists(SETTINGS)) {
@@ -178,9 +202,7 @@ function readSettings(needKey) {
     f.WriteLine('');
     each(FIELDS, function (x) { f.WriteLine(x[0] + ' = ' + x[1]); });
     f.Close();
-    // В файле пароль: на сервер заходят по удалённому столу и другие. Доступ — вам, администраторам, системе
-    var sh = new ActiveXObject('WScript.Shell');
-    sh.Run(sh.ExpandEnvironmentStrings('icacls "' + SETTINGS + '" /inheritance:r /grant:r "%USERDOMAIN%\\%USERNAME%:F" *S-1-5-32-544:F *S-1-5-18:F'), 0, true);
+    protect();
     return null;
   }
   var out = parseSettings(readText(-1));
@@ -489,7 +511,9 @@ function schedule(s, now) {
     '    <Enabled>true</Enabled>',
     '    <ExecutionTimeLimit>PT1H</ExecutionTimeLimit>',
     '  </Settings>',
-    '  <Actions Context="Author"><Exec><Command>' + DIR + 'ostatki.cmd</Command><Arguments>auto</Arguments></Exec></Actions>',
+    // Через cmd /s /c в двойных кавычках: так запускается и путь с пробелами
+    '  <Actions Context="Author"><Exec><Command>%windir%\\System32\\cmd.exe</Command><Arguments>' +
+      esc('/d /s /c ""' + WScript.ScriptFullName + '" auto"') + '</Arguments></Exec></Actions>',
     '</Task>'
   ];
   var f = fso.CreateTextFile(TASK_XML, true, true);
@@ -515,6 +539,7 @@ function run(mode) {
       return 0;
     }
     if (mode === 'plan') return schedule(s, new Date());
+    if (mode !== 'auto' && isOpenToOthers()) protect();
     say('Читаю 1С, это может занять пару минут...');
     var got = readStock(mode === 'auto' ? connectPatiently(s) : connect(s), s, new Date());
     // По этому сайт знает, что посылки идут по расписанию и когда их хватиться
@@ -549,8 +574,12 @@ function menu() {
   return { '1': 'check', '2': 'try', '3': 'send', '4': 'plan' }[trim(WScript.StdIn.ReadLine())];
 }
 
-if (!fso.FolderExists(DIR)) fso.CreateFolder(DIR);
-if (!fso.FolderExists(LOG_DIR)) fso.CreateFolder(LOG_DIR);
+// Первым делом: без права записи не создать ни настройки, ни журнал
+try { if (!fso.FolderExists(LOG_DIR)) fso.CreateFolder(LOG_DIR); }
+catch (e) {
+  WScript.Echo('В папку ' + DIR + ' нельзя записывать. Перенесите скрипт в папку, где у вас есть права на запись.');
+  WScript.Quit(1);
+}
 
 var LAST = WScript.Arguments.Named.Exists('last');
 

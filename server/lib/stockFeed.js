@@ -318,7 +318,7 @@ async function checkSilence(now = new Date()) {
     const sent = await tellOwners([
       `🔕 <b>1С не присылает остатки «${BASES[feed.base].label}»</b>. Последние пришли ${stamp(new Date(feed.heardAt)).replace(/-(\d+)$/, ':$1')}.`, '',
       `Должны приходить раз в ${feed.everyHours} ч. На сайте пока прежние остатки.`,
-      'Проверьте, включён ли сервер 1С. Причина записана на нём в C:\\matkasym\\log\\ostatki.log.'].join('\n'));
+      'Проверьте, включены ли сервер 1С и компьютер со скриптом. Причина записана в папке скрипта, в файле log\\ostatki.log.'].join('\n'));
     // Не дошло ни до кого — попробуем со следующим тиком
     if (sent) told++; else await StockFeed.updateOne({ base: feed.base }, { $set: { silentAt: null } });
   }

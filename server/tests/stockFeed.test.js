@@ -3,7 +3,7 @@
 const test   = require('node:test');
 const assert = require('node:assert/strict');
 const { makeStand, card } = require('./stockHarness');
-const { runScript, SETTINGS_FILE } = require('./fake1c');
+const { runScript, SETTINGS_FILE, DIR } = require('./fake1c');
 
 const GP = '11. Склад  ГП Маткасым Шаар', RAW = '8. Склад сырья и комплектующих';
 const it = (code, name, gp = 0, extra = {}) => ({ code, name, path: ['1 Готовая продукция/1640', '02 Вешалки'], qty: { [GP]: gp }, ...extra });
@@ -171,7 +171,7 @@ test('скрипт: проверка читает 1С, ничего не шлё�
   assert.equal(r.code, 0, r.out);
   assert.equal(r.requests.length, 0);
   assert.match(r.out, /Склад «11\. Склад {2}ГП Маткасым Шаар»: 210/);
-  assert.equal(JSON.parse(r.files['C:\\matkasym\\ostatki-iz-1c.json']).items.length, 21);
+  assert.equal(JSON.parse(r.files[DIR + 'ostatki-iz-1c.json']).items.length, 21);
   assert.ok(r.queries.every(q => q.startsWith('ВЫБРАТЬ ')));
   assert.match(r.connects[0], /Pwd="p""1"/);
   assert.ok(!Object.entries(r.files).some(([f, t]) => f !== SETTINGS_FILE && t.includes('p"1')), 'пароль не попадает ни в журнал, ни в копию');
@@ -237,13 +237,14 @@ test('скрипт: причины из текста 1С; пароль не вы
   const say = (text, pass = 'Tайна77') => runScript({ mode: 'send', world: { items: [], refuse: { text, number: -2147352567 } }, settings: { 'Пароль 1С': pass } });
   for (const [text, hint, code] of [
     ['Идентификация пользователя не выполнена', /неверны пользователь или пароль/, 1],
+    ['Внешнее соединение не разрешено для указанного пользователя 1С:Предприятия', /права «Внешнее соединение»/, 1],
     ['Недостаточно прав: внешнее соединение', /права «Внешнее соединение»/, 1],
     ['Информационная база не обнаружена', /Такой базы/, 1],
     ['Сервер 1С:Предприятия не обнаружен', /не отвечает/, 1],
     ['Версии клиента и сервера различаются', /regsvr32/, 43],
   ]) { const r = say(text); assert.match(r.out, hint); assert.equal(r.code, code, text); }
   const leak = say('Ошибка Srvr="s";Usr="u";Pwd="Tайна77"; и ещё Tайна77');
-  assert.ok(!(leak.out + leak.files['C:\\matkasym\\log\\ostatki.log']).includes('Tайна77'), leak.out);
+  assert.ok(!(leak.out + leak.files[DIR + 'log\\ostatki.log']).includes('Tайна77'), leak.out);
   const short = say('Версия 8.3.1.12, Pwd="1"; пароль 1.', '1');
   assert.match(short.out, /8\.3\.1\.12, Pwd=\*\*\*; пароль \*\*\*\./);
 });
@@ -305,8 +306,8 @@ test('скрипт: файл расписания — служебная зап�
   const plan = (user, settings = {}) => runScript({ input: ['4', user], settings });
   const r = plan('SRV\\obmen & co', { 'Раз в сколько часов': '6' });
   assert.equal(r.code, 0, r.out);
-  const xml = r.files['C:\\matkasym\\raspisanie.xml'];
-  for (const part of ['<Interval>PT6H</Interval>', '<StartWhenAvailable>true<', '<BootTrigger>', '<Delay>PT10M<', 'IgnoreNew', 'LeastPrivilege', '<UserId>SRV\\obmen &amp; co<', '<Arguments>auto<']) assert.ok(xml.includes(part), part);
+  const xml = r.files[DIR + 'raspisanie.xml'];
+  for (const part of ['<Interval>PT6H</Interval>', '<StartWhenAvailable>true<', '<BootTrigger>', '<Delay>PT10M<', 'IgnoreNew', 'LeastPrivilege', '<UserId>SRV\\obmen &amp; co<', '<Command>%windir%\\System32\\cmd.exe<', '<Arguments>/d /s /c ""D:\\Обмен &amp; сайт\\Остатки 1С\\ostatki.cmd" auto"<']) assert.ok(xml.includes(part), part);
   assert.ok(!xml.includes('p"1') && !xml.includes('ivan'), 'ни пароля, ни личной записи');
   assert.ok(r.out.includes('/RU "SRV\\obmen & co" /RP *'));
   assert.ok(!r.out.includes('RUN '), 'задание ставит администратор');
@@ -318,5 +319,27 @@ test('скрипт: файл расписания — служебная зап�
 test('скрипт: проверка называет права 1С по-настоящему найденным именам', () => {
   const r = runScript({ mode: 'check', world: world() });
   assert.match(r.out, /внешнее соединение; чтение регистра бухгалтерии Хозрасчетный; чтение плана счетов Хозрасчетный; чтение плана видов характеристик ВидыСубконтоХозрасчетные; чтение справочников Номенклатура и Склады/);
-  assert.ok(r.files['C:\\matkasym\\log\\ostatki.log'].includes('Права отдельному'));
+  assert.ok(r.files[DIR + 'log\\ostatki.log'].includes('Права отдельному'));
+});
+
+test('скрипт: всё держит в своей папке; нет прав на запись — говорит понятно', () => {
+  const files = r => Object.keys(r.files);
+  for (const o of [{ mode: 'check', world: world() }, { input: ['4', 'S\\o'] }, { mode: 'check', settings: null }]) {
+    const r = runScript(o);
+    assert.equal(r.code, 0, r.out);
+    assert.ok(files(r).length && files(r).every(f => f.startsWith(DIR)), files(r).join());
+    assert.ok(!/matkasym\\/i.test(r.out.replace(/SERVER\\matkasym-obmen/g, '')), r.out);
+  }
+  const ro = runScript({ mode: 'check', world: world(), readOnly: DIR });
+  assert.equal(ro.code, 1); assert.match(ro.out, /нельзя записывать/);
+  const noLog = runScript({ mode: 'send', world: world(), readOnly: DIR + 'log\\ostatki.log', site: () => ({ status: 200, headers: { 'X-Feed-Status': 'applied' }, body: 'ГОТОВО' }) });
+  assert.equal(noLog.code, 0, 'из-за журнала обмен не встаёт');
+  assert.equal(noLog.out.match(/Журнал не записан/g).length, 1);
+});
+
+test('скрипт: файл с паролем после переноса снова закрывает от других, расписание прав не трогает', () => {
+  const go = (mode, inherited) => runScript({ mode, world: world(), inherited, site: () => ({ status: 200, headers: { 'X-Feed-Status': 'applied' }, body: '' }) }).out;
+  assert.match(go('check', true), /RUN icacls "D:\\Обмен & сайт\\Остатки 1С\\nastroiki\.txt" \/inheritance:r/);
+  assert.ok(!go('check', false).includes('RUN '));
+  assert.ok(!go('auto', true).includes('RUN '));
 });

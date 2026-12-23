@@ -67,7 +67,7 @@ export default function StockFeedPanel({ onOpen, reload }) {
         <button type="button" disabled={busy} onClick={() => makeKey(f)} style={btn(false)}>{f.hasKey ? 'Сменить ключ' : 'Создать ключ'}</button>
       </div>
 
-      {f.silent && <div style={{ marginTop: 10, fontSize: 13, color: '#c0392b' }}>1С давно не присылала остатки, последние пришли {fmt(f.heardAt)}. Должны приходить раз в {f.everyHours} ч. Проверьте, включён ли сервер 1С.</div>}
+      {f.silent && <div style={{ marginTop: 10, fontSize: 13, color: '#c0392b' }}>1С давно не присылала остатки, последние пришли {fmt(f.heardAt)}. Должны приходить раз в {f.everyHours} ч. Проверьте, включены ли сервер 1С и компьютер со скриптом.</div>}
       {f.paused && <div style={{ marginTop: 10, fontSize: 13, color: '#c0392b' }}>Загрузку откатили, поэтому сайт сам больше не пишет. Чтобы продолжить, нажмите «Записывать самим».</div>}
       {key?.base === f.base && (
         <div style={{ marginTop: 10, padding: 10, borderRadius: 8, background: '#fffbeb', fontSize: 13 }}>
