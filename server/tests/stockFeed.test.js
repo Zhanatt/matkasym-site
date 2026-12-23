@@ -183,7 +183,7 @@ test('скрипт: первый запуск создаёт настройки;
   assert.match(first.files[SETTINGS_FILE], /Пароль 1С = /);
   assert.match(first.out, /icacls .*%USERDOMAIN%\\%USERNAME%:F/);
   assert.match(runScript({ mode: 'send', settings: { 'Ключ сайта': '' } }).out, /не заполнено: Ключ сайта/);
-  const no = runScript({ mode: 'send', world: { items: [], refuse: 'Неправильное имя или пароль' } });
+  const no = runScript({ mode: 'send', world: { items: [], refuse: { text: 'Неправильное имя или пароль', number: -2147352567 } } });
   assert.equal(no.code, 1);
   assert.match(no.out, /1С не пустила: Неправильное имя/);
 });
@@ -204,4 +204,44 @@ test('скрипт: сайт отказал или ответил чужой с�
   assert.equal(go(() => ({ status: 401, headers: { 'X-Feed-Status': 'denied' }, body: 'Сайт не принял ключ' })).code, 1);
   assert.match(go(() => ({ status: 200, body: '<html>' })).out, /ответил непонятно/);
   assert.equal(go(() => ({ status: 200, headers: { 'X-Feed-Status': 'applied' }, body: 'ГОТОВО' })).code, 0);
+});
+
+test('скрипт: отказ 1С без текста — номер, библиотека, версии, причины; затем попытка 32-битной', () => {
+  const pc = { dll: 'C:\\PF\\1cv8\\8.3.20.1\\bin\\comcntr.dll', version: '8.3.20.1', installed: ['8.3.20.1', '8.3.24.5'], server: '8.3.24.5' };
+  const silent = { items: [], refuse: { text: '', number: -2147467259 } };
+  const r = runScript({ mode: 'check', world: silent, pc });
+  assert.equal(r.code, 41);
+  for (const part of ['0x80004005', '64-битная', pc.dll, 'Её версия: 8.3.20.1', '8.3.20.1, 8.3.24.5', 'на этом компьютере: 8.3.24.5', 'не совпадает с версией сервера']) {
+    assert.ok(r.out.includes(part), part + '\n' + r.out);
+  }
+  const x86 = runScript({ mode: 'check', world: silent, pc: { bits: 32 }, last: true, retry: true });
+  assert.equal(x86.code, 1, 'второй раз не повторяем');
+  assert.match(x86.out, /32-битная[^]*не указана[^]*Обычно это одно из четырёх/);
+  assert.match(runScript({ mode: 'check', noCom: true, last: true, retry: true }).out, /32-битного подключения/);
+  assert.equal(runScript({ input: '2', world: silent, settings: {} }).code, 42, 'пункт меню помнит код');
+});
+
+test('скрипт: причины из текста 1С; пароль не выходит ни на экран, ни в журнал', () => {
+  const say = (text, pass = 'Tайна77') => runScript({ mode: 'send', world: { items: [], refuse: { text, number: -2147352567 } }, settings: { 'Пароль 1С': pass } });
+  for (const [text, hint, code] of [
+    ['Идентификация пользователя не выполнена', /неверны пользователь или пароль/, 1],
+    ['Недостаточно прав: внешнее соединение', /права «Внешнее соединение»/, 1],
+    ['Информационная база не обнаружена', /Такой базы/, 1],
+    ['Сервер 1С:Предприятия не обнаружен', /не отвечает/, 1],
+    ['Версии клиента и сервера различаются', /regsvr32/, 43],
+  ]) { const r = say(text); assert.match(r.out, hint); assert.equal(r.code, code, text); }
+  const leak = say('Ошибка Srvr="s";Usr="u";Pwd="Tайна77"; и ещё Tайна77');
+  assert.ok(!(leak.out + leak.files['C:\\matkasym\\ostatki.log']).includes('Tайна77'), leak.out);
+  const short = say('Версия 8.3.1.12, Pwd="1"; пароль 1.', '1');
+  assert.match(short.out, /8\.3\.1\.12, Pwd=\*\*\*; пароль \*\*\*\./);
+});
+
+test('файл для сервера: один, латиницей, и для cmd, и для cscript; прежние настройки читаются', () => {
+  const b = require('../1c/build').bundle();
+  assert.ok(!/[^\x00-\x7f]/.test(b));
+  assert.ok(!/[^\r]\n/.test(b), 'cmd нужны CRLF');
+  assert.match(b, /^@if \(@X\)==\(@Y\) @end \/\*/);
+  assert.equal(b.indexOf('*/'), b.indexOf('*/', b.indexOf('exit /b')), 'часть cmd не закрывает комментарий раньше времени');
+  const old = 'Впишите значения\r\n\r\nСервер 1С = s\r\nБаза 1С = b\r\nПользователь 1С = u\r\nПароль 1С = \r\nСчета = 1611; 1620; 1640\r\nСклады = склад гп; склад сырья\r\nАдрес сайта = https://x.test\r\nБаза на сайте = matkasym\r\nКлюч сайта = \r\n';
+  assert.equal(runScript({ mode: 'check', world: world(), settings: null, files: { [SETTINGS_FILE]: old } }).code, 0);
 });

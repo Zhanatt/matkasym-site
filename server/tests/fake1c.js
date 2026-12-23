@@ -6,11 +6,11 @@
  *
  * items: [{ code, name, path: [папки сверху вниз], qty: { склад: число }, deleted? }]
  */
-const fs   = require('fs');
-const path = require('path');
-const vm   = require('vm');
+const vm = require('vm');
+const { bundle } = require('../1c/build');
 
-const SCRIPT = path.join(__dirname, '../1c/ostatki.js');
+// Проверяем то, что уходит на сервер, а не исходник. Первую строку до «/*» JScript пропускает сам
+const SCRIPT = bundle().replace(/^@if [^\n]*? @end /, '');
 const SETTINGS_FILE = 'C:\\matkasym\\nastroiki.txt';
 
 const metaList = arr => ({ 'Количество': () => arr.length, 'Получить': i => arr[i] });
@@ -38,7 +38,7 @@ function answer(world, text) {
 }
 
 /** Запустить скрипт. site(req) → { status, headers, body } — ответ сайта. → { code, out, files, requests, queries } */
-function runScript({ mode, last = false, input = '', world = { items: [] }, settings = {}, site, noCom = false, files = {} }) {
+function runScript({ mode, last = false, retry = false, pc = {}, input = '', world = { items: [] }, settings = {}, site, noCom = false, files = {} }) {
   const out = [], requests = [], queries = [], connects = [];
   const store = { ...files };
   if (settings) {
@@ -48,8 +48,14 @@ function runScript({ mode, last = false, input = '', world = { items: [] }, sett
   }
   const stream = name => ({ WriteLine(t) { store[name] = (store[name] || '') + t + '\r\n'; }, Write(t) { store[name] = (store[name] || '') + t; },
     ReadAll: () => store[name], get AtEndOfStream() { return !store[name]; }, Close() {} });
+  // pc — компьютер: { bits, dll, version, installed: [версии], server: 'версия службы' }
+  const reg = { 'HKCR\\V83.COMConnector\\CLSID\\': '{1}', 'HKCR\\CLSID\\{1}\\InprocServer32\\': pc.dll };
+  const env = { PROCESS_ARCHITECTURE: pc.bits === 32 ? 'x86' : 'AMD64', ProgramFiles: 'C:\\PF', ProgramW6432: 'C:\\PF' };
+  class Enumerator { constructor(a) { this.a = a; this.i = 0; } atEnd() { return this.i >= this.a.length; } moveNext() { this.i++; } item() { return this.a[this.i]; } }
+  const GetObject = () => ({ ExecQuery: () => (pc.server ? [{ State: 'Running', PathName: `"C:\\PF\\1cv8\\${pc.server}\\bin\\ragent.exe" -srvc` }] : []) });
   const fso = {
-    FileExists: f => f in store, FolderExists: () => true, CreateFolder() {}, GetFile: f => ({ Size: (store[f] || '').length }),
+    GetFileVersion: () => pc.version || '', GetFolder: () => ({ SubFolders: ['common', ...(pc.installed || [])].map(Name => ({ Name })) }),
+    FileExists: f => f in store || (!!pc.dll && f === pc.dll), FolderExists: f => !/1cv8$/.test(f) || (f === 'C:\\PF\\1cv8' && !!pc.installed), CreateFolder() {}, GetFile: f => ({ Size: (store[f] || '').length }),
     CopyFile() {}, DeleteFile() {}, CreateTextFile: f => { store[f] = ''; return stream(f); }, OpenTextFile: f => stream(f),
   };
   const connection = {
@@ -71,8 +77,9 @@ function runScript({ mode, last = false, input = '', world = { items: [] }, sett
   };
   function ActiveXObject(id) {
     if (id === 'Scripting.FileSystemObject') return fso;
-    if (id === 'WScript.Shell') return { Run(cmd) { out.push('RUN ' + cmd); }, ExpandEnvironmentStrings: x => x };
-    if (id === 'V83.COMConnector') { if (noCom) throw new Error("can't create object"); return { Connect(s) { connects.push(s); if (world.refuse) throw new Error(world.refuse); return connection; } }; }
+    if (id === 'WScript.Shell') return { Run(cmd) { out.push('RUN ' + cmd); }, ExpandEnvironmentStrings: x => x.replace(/%(\w+)%/g, (m, k) => env[k] || m),
+      RegRead(k) { if (!reg[k]) throw new Error('нет ключа'); return reg[k]; } };
+    if (id === 'V83.COMConnector') { if (noCom) throw new Error("can't create object"); return { Connect(s) { connects.push(s); if (world.refuse) throw Object.assign(new Error(world.refuse.text), { number: world.refuse.number }); return connection; } }; }
     if (id === 'WinHttp.WinHttpRequest.5.1') {
       const h = { headers: {}, SetTimeouts() {}, Open(m, u) { h.method = m; h.url = u; }, SetRequestHeader(k, v) { h.headers[k] = v; }, Option() {},
         Send(body) { const r = /\/api\/health$/.test(h.url) ? { status: 200 } : site((requests.push({ url: h.url, headers: h.headers, body }), requests.at(-1)));
@@ -86,12 +93,12 @@ function runScript({ mode, last = false, input = '', world = { items: [] }, sett
   const WScript = {
     Echo: t => out.push(String(t)), Sleep() {}, Quit(c) { code = c; throw new Quit(); },
     StdIn: { ReadLine: () => input },
-    Arguments: { Unnamed: { length: mode ? 1 : 0, Item: () => mode }, Named: { Exists: n => n === 'last' && last } },
+    Arguments: { Unnamed: { length: mode ? 1 : 0, Item: () => mode }, Named: { Exists: n => (n === 'last' && last) || (n === 'retry' && retry) } },
   };
   // У cscript нет ни JSON, ни trim: случайно взятое из нового языка здесь должно упасть
-  const sandbox = vm.createContext({ ActiveXObject, WScript });
+  const sandbox = vm.createContext({ ActiveXObject, WScript, Enumerator, GetObject });
   vm.runInContext('delete this.JSON; delete String.prototype.trim; delete Array.prototype.map; delete Array.prototype.forEach; delete Array.prototype.filter; delete Array.prototype.indexOf; delete Object.keys; delete Date.prototype.toISOString;', sandbox);
-  try { vm.runInContext(fs.readFileSync(SCRIPT, 'utf8'), sandbox, { filename: 'ostatki.js' }); }
+  try { vm.runInContext(SCRIPT, sandbox, { filename: 'ostatki.js' }); }
   catch (e) { if (!(e instanceof Quit)) throw e; }
   return { code, out: out.join('\n'), files: store, requests, queries, connects };
 }

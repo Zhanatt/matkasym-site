@@ -9,8 +9,9 @@
  *   ostatki.cmd send    отправить (для Планировщика заданий)
  *
  * Язык — JScript, старый диалект (ES3): без const, стрелок и JSON. Члены объектов 1С зовём
- * через ["…"]. Windows читает этот файл только в UTF-16, поэтому на сервер идёт копия,
- * собранная server/1c/build.js. Проверка: node --test server/tests/stockFeed1c.test.js
+ * через ["…"], русские буквы — только в строках, регулярках и комментариях: build.js собирает
+ * этот файл и ostatki.cmd в один и заменяет их на \uXXXX. На сервер идёт собранный.
+ * Проверка: node --test server/tests/stockFeed.test.js
  */
 
 var DIR      = 'C:\\matkasym\\';
@@ -18,7 +19,10 @@ var SETTINGS = DIR + 'nastroiki.txt';
 var LOG      = DIR + 'ostatki.log';
 var COPY     = DIR + 'ostatki-iz-1c.json';
 var DEPTH    = 8;               // сколько папок над товаром читать
-var EXIT_NO_COM = 32;           // ostatki.cmd по этому коду пробует 32-битный cscript
+// По этим кодам ostatki.cmd запускает нас ещё раз 32-битными: подключения к 1С нет вовсе
+// или оно не сработало (тогда код помнит выбранный пункт меню)
+var EXIT_NO_COM = 32;
+var EXIT_RETRY  = { check: 41, 'try': 42, send: 43 };
 
 var fso = new ActiveXObject('Scripting.FileSystemObject');
 
@@ -35,6 +39,100 @@ function say(text) {
   var f = fso.OpenTextFile(LOG, 8, true, -1);
   f.WriteLine(stamp + '  ' + String(text).replace(/\r?\n/g, '\r\n'));
   f.Close();
+}
+
+// ── Ошибки ──────────────────────────────────────────────────────────────────
+
+var SECRETS = [];               // пароль и ключ: чужой текст ошибки может их содержать
+
+function hide(text) {
+  text = String(text).replace(/(pwd\s*=\s*)("(""|[^"])*"|[^;]*)/ig, '$1***');
+  each(SECRETS, function (x) {
+    if (!x) return;
+    // Короткий пароль ищем только отдельным словом, иначе «1» вымарал бы все номера версий
+    var p = x.replace(/[.*+?^${}()|\[\]\\]/g, '\\$&');
+    text = x.length > 3 ? text.split(x).join('***')
+      : text.replace(new RegExp('(^|[\\s"\'=:])' + p + '(?=$|[\\s"\';,.])', 'g'), '$1***');
+  });
+  return text;
+}
+function hex(e) {
+  if (typeof e.number !== 'number') return '';
+  return '0x' + ('0000000' + (e.number < 0 ? e.number + 4294967296 : e.number).toString(16).toUpperCase()).slice(-8);
+}
+/** Текст ошибки с номером: у ошибок COM текст бывает пустым, номер есть всегда */
+function errText(e) {
+  var text = trim(hide(e.description || e.message || '')), code = e.plain ? '' : hex(e);
+  return (text || 'без объяснения') + (code ? ' [' + code + ']' : '');
+}
+/** Наша собственная ошибка: текст уже понятный, номер не нужен */
+function fail(text) { var e = new Error(text); e.plain = true; return e; }
+
+/** Чем подключаемся: разрядность, библиотека 1С и её версия, какие платформы стоят и какая у сервера 1С */
+function describeConnector() {
+  var sh = new ActiveXObject('WScript.Shell'), lines = [];
+  var reg = function (key) { try { return trim(sh.RegRead(key)); } catch (e) { return ''; } };
+  var bits = sh.ExpandEnvironmentStrings('%PROCESS_ARCHITECTURE%') === 'x86' ? 32 : 64;
+  var dll = reg('HKCR\\CLSID\\' + reg('HKCR\\V83.COMConnector\\CLSID\\') + '\\InprocServer32\\').replace(/^"|"$/g, '');
+  var own = '';
+  if (dll) {
+    dll = sh.ExpandEnvironmentStrings(dll);
+    try { own = trim(fso.GetFileVersion(dll)); } catch (e2) {}
+  }
+  lines.push('  Программа: ' + bits + '-битная');
+  lines.push('  Библиотека 1С: ' + (dll ? dll + (fso.FileExists(dll) ? '' : ' (файла нет)') : 'не указана, возможно, подключение идёт через COM+'));
+  lines.push('  Её версия: ' + (own || 'не определилась'));
+
+  var installed = [];
+  each(['%ProgramW6432%', '%ProgramFiles%', '%ProgramFiles(x86)%'], function (root) {
+    var dir = sh.ExpandEnvironmentStrings(root) + '\\1cv8';
+    if (!fso.FolderExists(dir)) return;
+    var names = [];
+    for (var f = new Enumerator(fso.GetFolder(dir).SubFolders); !f.atEnd(); f.moveNext()) {
+      if (/^8\.\d+\.\d+\.\d+$/.test(f.item().Name)) names.push(f.item().Name);
+    }
+    var line = '  Установлено в ' + dir + ': ' + (names.join(', ') || 'ничего');
+    if (('\n' + installed.join('\n') + '\n').indexOf('\n' + line + '\n') < 0) installed.push(line);
+  });
+  lines = lines.concat(installed);
+
+  // Служба сервера 1С, если он на этом же компьютере. Из её команды берём только версию
+  var server = [];
+  try {
+    var found = GetObject('winmgmts:root\\cimv2').ExecQuery("SELECT PathName, State FROM Win32_Service WHERE PathName LIKE '%ragent%'");
+    for (var q = new Enumerator(found); !q.atEnd(); q.moveNext()) {
+      var m = /\\(8\.\d+\.\d+\.\d+)\\/.exec(String(q.item().PathName));
+      if (m && String(q.item().State) === 'Running') server.push(m[1]);
+    }
+  } catch (e3) {}
+  if (server.length) lines.push('  Сервер 1С на этом компьютере: ' + server.join(', '));
+  return { lines: lines, own: own, server: server };
+}
+
+/** Почему 1С могла не пустить. info — describeConnector(). → { login: дело во входе, text } */
+function explainRefusal(text, info) {
+  if (/идентификац|неправильн.*(имя|парол)|парол|password|not authenticated/i.test(text)) {
+    return { login: true, text: 'Похоже, неверны пользователь или пароль. Впишите их в ' + SETTINGS + ' так же, как при входе в 1С.' };
+  }
+  if (/внешне\S* соединени|external connection|недостаточно прав|нарушение прав/i.test(text)) {
+    return { login: true, text: 'У этого пользователя 1С нет права «Внешнее соединение». Его даёт тот, кто ведёт 1С.' };
+  }
+  if (/(база|infobase).*(не обнаружен|не найден|not found)/i.test(text)) {
+    return { login: true, text: 'Такой базы на этом сервере нет. Возьмите сервер и базу из окна запуска 1С.' };
+  }
+  if (/сервер.*(не обнаружен|не найден|недоступ)|server_addr/i.test(text)) {
+    return { login: true, text: 'Сервер 1С с таким именем не отвечает. Возьмите сервер и базу из окна запуска 1С.' };
+  }
+  var same = false;
+  each(info.server, function (v) { if (v === info.own) same = true; });
+  if (/верси|version/i.test(text) || (info.own && info.server.length && !same)) {
+    return { login: false, text: 'Версия библиотеки 1С' + (info.own ? ' (' + info.own + ')' : '') + ' не совпадает с версией сервера 1С' + (info.server.length ? ' (' + info.server.join(', ') + ')' : '') + '. Тот, кто ведёт сервер, регистрирует библиотеку нужной версии: regsvr32 comcntr.dll из её папки bin.' };
+  }
+  return { login: false, text: 'Причину 1С не назвала. Обычно это одно из четырёх:\n' +
+    '    неверны пользователь или пароль;\n' +
+    '    у пользователя нет права «Внешнее соединение»;\n' +
+    '    версия библиотеки 1С не такая, как у сервера 1С;\n' +
+    '    сервер или база названы не так, как в окне запуска 1С.' };
 }
 
 // ── Настройки ───────────────────────────────────────────────────────────────
@@ -69,7 +167,8 @@ function readSettings(needKey) {
   each(FIELDS, function (x) {
     if (!out[x[0]] && x[0] !== 'Пароль 1С' && (needKey || x[0] !== 'Ключ сайта')) empty.push(x[0]);
   });
-  if (empty.length) throw new Error('В файле ' + SETTINGS + ' не заполнено: ' + empty.join(', ') + '.');
+  SECRETS = [out['Пароль 1С'], out['Ключ сайта']];
+  if (empty.length) throw fail('В файле ' + SETTINGS + ' не заполнено: ' + empty.join(', ') + '.');
   return out;
 }
 function readText(format) {
@@ -96,12 +195,14 @@ function list(s) {
 // ── 1С ──────────────────────────────────────────────────────────────────────
 
 function connect(s) {
-  var connector = new ActiveXObject('V83.COMConnector');
   var q = function (v) { return '"' + String(v).replace(/"/g, '""') + '"'; };
   try {
-    return connector['Connect']('Srvr=' + q(s['Сервер 1С']) + ';Ref=' + q(s['База 1С']) + ';Usr=' + q(s['Пользователь 1С']) + ';Pwd=' + q(s['Пароль 1С']) + ';');
-  } catch (e2) {
-    throw new Error('1С не пустила: ' + (e2.description || e2.message));
+    return new ActiveXObject('V83.COMConnector')['Connect']('Srvr=' + q(s['Сервер 1С']) + ';Ref=' + q(s['База 1С']) + ';Usr=' + q(s['Пользователь 1С']) + ';Pwd=' + q(s['Пароль 1С']) + ';');
+  } catch (e) {
+    var info = describeConnector(), why = explainRefusal(hide(e.description || e.message || ''), info);
+    var err = fail('1С не пустила: ' + errText(e) + '\n' + info.lines.join('\n') + '\n  ' + why.text);
+    err.retry = !why.login;     // с логином 32-битная попытка кончится тем же
+    throw err;
   }
 }
 
@@ -116,7 +217,7 @@ function query(ib, text, params, fn) {
     fn(function (i) { return rows['Получить'](i); });
     n++;
   }
-  if (n !== rows['Количество']()) throw new Error('1С отдала не все строки. Повторите позже.');
+  if (n !== rows['Количество']()) throw fail('1С отдала не все строки. Повторите позже.');
   return n;
 }
 
@@ -153,7 +254,7 @@ function findSource(ib, accounts) {
     seen.push('  разрезы счетов: ' + all.join(', '));
     if (item && store) found = { reg: reg['Имя'], chart: chart, item: item, store: store };
   }
-  if (!found) throw new Error('Не нашёл в 1С остатки по товарам и складам на счетах ' + accounts.join(', ') + '.\n' + seen.join('\n'));
+  if (!found) throw fail('Не нашёл в 1С остатки по товарам и складам на счетах ' + accounts.join(', ') + '.\n' + seen.join('\n'));
 
   found.where = 'Счет В ИЕРАРХИИ (ВЫБРАТЬ Сч.Ссылка ИЗ ПланСчетов.' + found.chart + ' КАК Сч ГДЕ Сч.Код В (' + quoted(accounts) + '))';
   found.kinds = ib['NewObject']('Массив');
@@ -167,7 +268,7 @@ function findSource(ib, accounts) {
       found.items  = r(0)['Метаданные']()['Имя'];
       found.stores = r(1)['Метаданные']()['Имя'];
     });
-  if (!found.items) throw new Error('На счетах ' + accounts.join(', ') + ' в 1С нет остатков.');
+  if (!found.items) throw fail('На счетах ' + accounts.join(', ') + ' в 1С нет остатков.');
   return found;
 }
 
@@ -289,22 +390,22 @@ function wake(site) {
   var why = '';
   for (var i = 0; i < 6; i++) {
     try { if (http('GET', site + '/api/health', {}, null, 90).Status === 200) return; why = 'сайт ещё не готов'; }
-    catch (e) { why = e.description || e.message; }
+    catch (e) { why = errText(e); }
     WScript.Sleep(20000);
   }
-  throw new Error('Сайт не отвечает: ' + why);
+  throw fail('Сайт не отвечает: ' + why);
 }
 
 /** Повторно не шлём: не дошёл ответ — следующий запуск всё равно пришлёт свежие остатки. */
 function send(s, batch, dryRun) {
   var site = s['Адрес сайта'].replace(/\/+$/, '');
-  if (!/^https:\/\//i.test(site)) throw new Error('Адрес сайта должен начинаться с https://');
+  if (!/^https:\/\//i.test(site)) throw fail('Адрес сайта должен начинаться с https://');
   wake(site);
   var h = http('POST', site + '/api/stock-feed/' + s['База на сайте'] + (dryRun ? '?dryRun=1' : ''),
     { 'Content-Type': 'application/octet-stream', 'x-feed-key': s['Ключ сайта'] }, json(batch), 900);
   var status = '';
   try { status = h.GetResponseHeader('X-Feed-Status'); } catch (e) {}
-  if (!status) throw new Error('Сайт ответил непонятно (код ' + h.Status + '). Возможно, приём остатков на сайте ещё не включён.');
+  if (!status) throw fail('Сайт ответил непонятно (код ' + h.Status + '). Возможно, приём остатков на сайте ещё не включён.');
   return { status: status, text: h.ResponseText };
 }
 
@@ -339,7 +440,8 @@ function run(mode) {
     say(r.text);
     return /^(try|preview|applied|unchanged)$/.test(r.status) ? 0 : 1;
   } catch (e) {
-    say('ОШИБКА. Остатки не отправлены. ' + (e.description || e.message));
+    say('ОШИБКА. Остатки не отправлены. ' + errText(e));
+    if (e.retry && !LAST) { say('Пробую ещё раз 32-битной программой...'); return EXIT_RETRY[mode]; }
     return 1;
   }
 }
@@ -351,10 +453,13 @@ function menu() {
 
 if (!fso.FolderExists(DIR)) fso.CreateFolder(DIR);
 
+var LAST = WScript.Arguments.Named.Exists('last');
+
 // До меню: ostatki.cmd перезапустит нас 32-битными, и спрашивать цифру дважды незачем
 try { new ActiveXObject('V83.COMConnector'); }
 catch (e) {
-  if (!WScript.Arguments.Named.Exists('last')) WScript.Quit(EXIT_NO_COM);
+  if (!LAST) WScript.Quit(EXIT_NO_COM);
+  if (WScript.Arguments.Named.Exists('retry')) { say('32-битного подключения к 1С на этом сервере нет. Причина указана выше.'); WScript.Quit(1); }
   say('На этом сервере не включено подключение к 1С (V83.COMConnector). Его включает тот, кто ведёт сервер: regsvr32 comcntr.dll из папки bin платформы 1С.');
   WScript.Quit(1);
 }
