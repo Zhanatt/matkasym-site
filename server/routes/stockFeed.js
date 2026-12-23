@@ -6,6 +6,7 @@
 const express = require('express');
 const { protect, admin } = require('../middleware/auth');
 const feed = require('../lib/stockFeed');
+const prices = require('../lib/feedPrices');
 
 const hook = express.Router();
 
@@ -38,6 +39,14 @@ const run = fn => async (req, res) => {
 router.get('/', run(() => feed.overview()));
 router.post('/:base/mode', run(async req => { await feed.setMode(req.params.base, req.body?.mode, req.user); return { ok: true }; }));
 router.post('/:base/key',  run(async req => ({ key: await feed.newKey(req.params.base) })));
+// Цены: в списке оптовые и дилерские, поэтому, как и весь раздел, только владелец
+router.post('/:base/price-mode', run(async req => { await prices.setPriceMode(req.params.base, req.body?.mode); return { ok: true }; }));
+router.get('/runs/:id/prices', run(req => prices.priceList(req.params.id)));
+router.post('/runs/:id/prices', run(req => {
+  if (!Array.isArray(req.body?.accept)) throw new Error('Нет списка цен');
+  return prices.applyPrices(req.params.id, req.body.accept.map(String), req.user);
+}));
+router.post('/runs/:id/prices/undo', run(req => prices.undoPrices(req.params.id, req.user)));
 // Лист посылки — дальше он идёт обычной загрузкой Excel с предпросмотром и решениями
 router.get('/runs/:id/file', async (req, res) => {
   try {

@@ -39,12 +39,13 @@ const {
 } = require('../lib/productLaunch');
 const {
   BASES, BASE_KEYS, isBaseKey, parseStockRows, parsePriceRows, findCodeColumn, stripUnit, looksLikeGroup,
-  STOCK_SUM_BASES, basesOfCountry, PRICE_TYPES, isPriceType, currencyOf, writesShowcasePrice,
+  STOCK_SUM_BASES, basesOfCountry, PRICE_TYPES, isPriceType, currencyOf,
   normSku, normNameLoose, normName, toInt, crossedBuffer, signOf,
 } = require('../lib/stockBases');
 const { applyStockUpload, restoreBackup, lastBackups } = require('../lib/stockSync');
 const StockBackup = require('../models/StockBackup');
 const stockFeed    = require('../lib/stockFeed');
+const { findPrice, priceUpdate } = require('../lib/prices');
 const { setMatch, viewForSet, SET_VIEW_FIELDS } = require('../lib/setView');
 const { attachUrnVolume } = require('../lib/urnVolume');
 const { BRIEF_FIELDS, attachKitPrices } = require('../lib/productBrief');
@@ -2386,11 +2387,8 @@ router.post('/upload-prices', editor, upload.single('file'), async (req, res) =>
     return res.status(400).json({ error: `У базы «${BASES[baseKey].label}» нет цены «${PRICE_TYPES[type].label}»` });
   }
 
-  const path  = `pricesByBase.${baseKey}.${type}`;
   // Старое поле товара под этот тип цены (у экспортного прайса его нет)
   const field = PRICE_TYPES[type].legacyField || null;
-  // Продажная цена — та, что показывается на витрине; закупочную флаг не касается
-  const isSalePrice = ['retail', 'wholesale', 'dealer'].includes(type);
 
   try {
     const wb   = xlsx.read(req.file.buffer, { type: 'buffer' });
@@ -2418,29 +2416,15 @@ router.post('/upload-prices', editor, upload.single('file'), async (req, res) =>
     }
 
     const products = await Product.find({}, `_id fullName name sku brand pricesByBase inBase nameByBase codeByBase priceUndefined ${field || ''}`);
-    // Имя из 1С, которое носит другая карточка, — не повод отдавать нам её цену
     const cardNames = new Set(products.map(p => normName(p.fullName || p.name || '')));
     let matched = 0, skipped = 0;
     const ops = [];
     const priceLogDocs = [];
     for (const p of products) {
-      const key      = normName(p.fullName || p.name || '');
-      // Код 1С → название карточки → название этой базы из последней загрузки остатков.
-      // Раньше сверяли только название карточки: переименовали на сайте — и цена
-      // переставала обновляться, хотя остаток приходил.
-      const prevKey  = normName(p.nameByBase?.[baseKey] || '');
-      const newPrice = priceByCode.get(p.codeByBase?.[baseKey] || '')
-        ?? priceMap.get(key)
-        ?? (prevKey && !cardNames.has(prevKey) ? priceMap.get(prevKey) : undefined);
+      const newPrice = findPrice(p, baseKey, { priceMap, priceByCode, cardNames });
       if (newPrice === undefined) { skipped++; continue; }
       const oldPrice = Number(p.pricesByBase?.[baseKey]?.[type]) || 0;
-      const set      = { [path]: newPrice };
-      if (field && writesShowcasePrice(p, baseKey)) {
-        set[field] = newPrice;
-        // Флаг ставили, пока цены не было (импорт привозных: «узнаем у поставщика») —
-        // цена пришла, значит он устарел, иначе карточка так и пишет «не определена»
-        if (isSalePrice && newPrice > 0 && p.priceUndefined) set.priceUndefined = false;
-      }
+      const set      = priceUpdate(p, baseKey, type, newPrice);
       ops.push({ updateOne: { filter: { _id: p._id }, update: { $set: set } } });
       if (newPrice !== oldPrice) {
         priceLogDocs.push({

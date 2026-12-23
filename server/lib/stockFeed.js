@@ -15,6 +15,7 @@ const xlsx   = require('xlsx');
 const { BASES, normNameLoose } = require('./stockBases');
 const { applyStockUpload } = require('./stockSync');
 const { withStockLock } = require('./stockLock');
+const { parsePrices, handlePrices, describePrices, dropOldUndo } = require('./feedPrices');
 const { StockFeed, StockFeedRun } = require('../models/StockFeed');
 const Product     = require('../models/Product');
 const StockBackup = require('../models/StockBackup');
@@ -45,7 +46,8 @@ const BOT     = { name: 'Автообмен с 1С', email: '' };
  * Разбор и проверка целостности. Формат:
  *   { v: 1, base, readAt, warehouses: [имя], folders: [[папка, подпапка…]],
  *     items: [[код, название, номер папки | -1, [остаток по складам]]],
- *     check: { items, totals: [сумма по складам] } }
+ *     check: { items, totals: [сумма по складам] },
+ *     prices?: { types: [{ key, name, currency }], rows: [[номер товара, розн., опт., дилер.]], counts } | { error } }
  * check скрипт считает отдельно при чтении: не сошлось — посылка неполная.
  */
 function parseBatch(raw, base) {
@@ -73,7 +75,7 @@ function parseBatch(raw, base) {
   const every  = Number.isInteger(b.every) && b.every >= 1 && b.every <= 24 ? b.every : 0;
   const readAt = new Date(b.readAt);
   return {
-    ...b, totals, every, readAt: isNaN(readAt) ? null : readAt,
+    ...b, totals, every, prices: parsePrices(b.prices, b.items, base), readAt: isNaN(readAt) ? null : readAt,
     stocked: b.items.filter(i => i[3].some(q => q > 0)).length,
   };
 }
@@ -219,8 +221,16 @@ async function handle(feed, raw, dryRun) {
   }
   if (status === 'applied' || status === 'unchanged') await setBaseline(base, batch.stocked, batch.warehouses);
 
+  // Цены — после остатков: коды, которые запомнила эта посылка, уже на карточках
+  let prices = {};
+  try { prices = await handlePrices(feed, batch.prices, { dryRun, user: BOT, hold: status === 'blocked' ? 'Остатки этой посылки остановлены.' : '' }); }
+  catch (e) {
+    console.error('[feedPrices]', e);
+    prices = { prices: { status: 'failed', reasons: [e.message] } };
+  }
+
   const run = await saveRun(feed, {
-    status, reasons, readAt: batch.readAt, stocked: batch.stocked, disputes, backupId,
+    ...prices, status, reasons, readAt: batch.readAt, stocked: batch.stocked, disputes, backupId,
     warehouses: batch.warehouses.map((name, w) => ({ name, total: Math.round(batch.totals[w] * 100) / 100 })),
     summary: {
       matched: result.matched, byCode: result.matchedBy.code, codeIssues: result.codeIssues.length,
@@ -228,6 +238,13 @@ async function handle(feed, raw, dryRun) {
     },
   }, status === 'preview' || status === 'blocked' ? file : null);
   if (status === 'blocked' && !stopped(prev)) await alertOwners(feed, run);
+  // По расписанию человек окна не видит. Тоже один раз, а не с каждой посылкой; цифры в чат не пишем
+  const now = prices.prices?.status;
+  if (batch.every && ['preview', 'failed'].includes(now) && prev?.prices?.status !== now) {
+    await tellOwners([now === 'failed' ? `⚠️ <b>Цены «${esc(BASES[base].label)}» из 1С не приняты</b>, на сайте прежние. Остатки идут отдельно.`
+      : `💰 <b>Цены «${esc(BASES[base].label)}» из 1С ждут вас</b>. Изменится: ${prices.prices.changed}. Пока на сайте прежние.`,
+    ...prices.prices.reasons.map(r => `• ${esc(r)}`), '', `<a href="${SITE_URL}/admin">Посмотреть в админке →</a>`].join('\n'));
+  }
   return { status, run, text: describe(run) };
 }
 
@@ -240,9 +257,14 @@ async function saveRun(feed, data, file) {
   if (!['try', 'failed'].includes(data.status)) {
     await StockFeedRun.updateMany({ base: feed.base, hasFile: true }, { $set: { hasFile: false }, $unset: { file: 1 } });
   }
+  // Пришли новые цены — прошлый список устарел. Не прочитались — он ещё годится
+  if (data.prices && data.status !== 'try' && !['failed', 'off'].includes(data.prices.status)) {
+    await StockFeedRun.updateMany({ base: feed.base, 'prices.status': 'preview' }, { $set: { 'prices.status': 'replaced' }, $unset: { priceList: 1 } });
+  }
   const run = await StockFeedRun.create({ base: feed.base, ...data, ...(file ? { file, hasFile: true } : {}) });
   const old = await StockFeedRun.find({ base: feed.base }, '_id').sort({ createdAt: -1 }).skip(KEEP_RUNS).lean();
   if (old.length) await StockFeedRun.deleteMany({ _id: { $in: old.map(o => o._id) } });
+  if (data.priceDone) await dropOldUndo(feed.base);
   return run;
 }
 
@@ -288,6 +310,7 @@ async function overview() {
     return {
       base, label: BASES[base].label, mode: feed.mode, modeAt: feed.modeAt || null,
       hasKey: !!feed.keyHash, keyAt: feed.keyAt || null, canAuto: !!feed.baseline,
+      priceMode: feed.priceMode || 'ask', canAutoPrices: !!feed.priceBaseline,
       everyHours: feed.everyHours || 0, heardAt: feed.heardAt || null, silent: isSilent(feed),
       paused: feed.mode === 'auto' && !!(await rolledBack(feed)), runs,
     };
@@ -364,11 +387,13 @@ function describe(run) {
     for (const d of run.disputes.slice(0, 10)) lines.push(`    ${d}`);
   }
   for (const r of run.reasons) lines.push(`  ! ${r}`);
+  lines.push(...describePrices(run.prices));
   return lines.join('\n');
 }
 
+const esc = t => String(t || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+
 async function alertOwners(feed, run) {
-  const esc = t => String(t || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
   await tellOwners([`🛑 <b>Остатки «${esc(BASES[feed.base].label)}» из 1С остановлены</b>, на сайте ничего не изменилось.`, '',
     ...run.reasons.map(r => `• ${esc(r)}`), '', `<a href="${SITE_URL}/admin">Посмотреть в админке →</a>`].join('\n'));
 }

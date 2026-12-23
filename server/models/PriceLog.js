@@ -9,7 +9,7 @@ const PriceLogSchema = new Schema({
   currency:    { type: String, default: 'KGS' },     // KGS | KZT | USD — экспортный прайс в долларах
   fromPrice:   { type: Number, default: 0 },
   toPrice:     { type: Number, default: 0 },
-  source:      { type: String, enum: ['manual', 'excel'], default: 'manual' },
+  source:      { type: String, enum: ['manual', 'excel', 'sync_1c'], default: 'manual' },
   sourceUrl:   { type: String, default: '' },
   changedBy: {
     id:    { type: Schema.Types.ObjectId, ref: 'User' },

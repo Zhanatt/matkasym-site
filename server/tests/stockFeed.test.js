@@ -340,6 +340,6 @@ test('скрипт: всё держит в своей папке; нет пра�
 test('скрипт: файл с паролем после переноса снова закрывает от других, расписание прав не трогает', () => {
   const go = (mode, inherited) => runScript({ mode, world: world(), inherited, site: () => ({ status: 200, headers: { 'X-Feed-Status': 'applied' }, body: '' }) }).out;
   assert.match(go('check', true), /RUN icacls "D:\\Обмен & сайт\\Остатки 1С\\nastroiki\.txt" \/inheritance:r/);
-  assert.ok(!go('check', false).includes('RUN '));
+  assert.ok(!go('check', false).includes('nastroiki.txt"'), 'закрытый не трогаем');
   assert.ok(!go('auto', true).includes('RUN '));
 });

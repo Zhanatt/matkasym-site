@@ -22,7 +22,8 @@ const card = (id, fullName, extra = {}) => {
 function feedModels(state) {
   state.feeds = []; state.runs = [];
   const last = v => { const q = { sort: () => q, select: () => q, limit: () => q, skip: () => last([]), lean: () => Promise.resolve(clone(v)), then: (a, b) => Promise.resolve(v).then(a, b) }; return q; };
-  const apply = (o, u) => { for (const [k, v] of Object.entries(u.$set || {})) o[k] = v; for (const k of Object.keys(u.$unset || {})) delete o[k]; };
+  const apply = (o, u) => { for (const [k, v] of Object.entries(u.$set || {})) put(o, k, v); for (const k of Object.keys(u.$unset || {})) delete o[k]; };
+  const hit = (r, f) => Object.entries(f).every(([k, v]) => { const x = get(r, k); return v?.$in ? v.$in.includes(x) : v?.$gt !== undefined ? x > v.$gt : v?.$gte !== undefined ? x >= v.$gte : v?.$ne !== undefined ? x !== v.$ne : x === v; });
   const StockFeed = {
     findOne: f => last(state.feeds.find(x => x.base === f.base) || null),
     find: f => last(state.feeds.filter(x => (!f.mode || x.mode === f.mode) && (f.everyHours ? x.everyHours > 0 && !x.silentAt : true))),
@@ -31,13 +32,13 @@ function feedModels(state) {
   };
   const StockFeedRun = {
     async create(d) { const r = { disputes: [], reasons: [], warehouses: [], ...d, _id: 'r' + (state.runs.length + 1), createdAt: new Date() }; state.runs.push(r); return r; },
-    findOne: () => last([...state.runs].reverse().find(r => r.status !== 'try') || null),
+    findOne: f => last([...state.runs].reverse().find(r => hit(r, f)) || null),
     findById: id => last(state.runs.find(r => r._id === id) || null),
-    find: () => last([...state.runs].reverse()),
+    find: f => last([...state.runs].reverse().filter(r => hit(r, f))),
     async updateOne(f, u) { apply(state.runs.find(r => r._id === f._id), u); },
-    async updateMany(f, u) { state.runs.filter(r => r.hasFile).forEach(r => apply(r, u)); },
+    async updateMany(f, u) { state.runs.filter(r => hit(r, f)).forEach(r => apply(r, u)); },
     deleteMany: async () => ({}),
-    exists: async f => state.runs.some(r => f.status.$in.includes(r.status) && r.createdAt >= f.createdAt.$gte),
+    exists: async f => state.runs.some(r => hit(r, f)),
   };
   return { StockFeed, StockFeedRun };
 }
@@ -98,6 +99,11 @@ function makeStand(db, libDir = path.join(__dirname, '../lib'), { withFeed = fal
   if (withFeed) {
     delete stubs.xlsx;
     stubs['../models/StockFeed'] = feedModels(state);
+    state.priceLogs = [];
+    stubs['../models/PriceLog'] = {
+      insertMany: async d => state.priceLogs.push(...clone(d)),
+      find: f => chain(state.priceLogs.filter(l => l.source === f.source && f.productId.$in.includes(l.productId))),
+    };
     stubs['../models/User'] = { find: () => chain([{ telegramChatId: '1' }]) };
     stubs['./telegram'].sendTelegramMessage = async (_, t) => (state.telegramDown ? null : state.sent.push(t));
   }
@@ -108,7 +114,10 @@ function makeStand(db, libDir = path.join(__dirname, '../lib'), { withFeed = fal
   const sync = wrap(() => require(file));
   const feedFile = path.join(libDir, 'stockFeed.js');
   if (withFeed) delete require.cache[require.resolve(feedFile)];
+  const pricesFile = path.join(libDir, 'feedPrices.js');
+  if (withFeed) delete require.cache[require.resolve(pricesFile)];
   const feed = withFeed ? wrap(() => require(feedFile)) : null;
+  const prices = withFeed ? wrap(() => require(pricesFile)) : null;
   const log = console.log;
   const quiet = async fn => {
     console.log = () => {};
@@ -116,7 +125,7 @@ function makeStand(db, libDir = path.join(__dirname, '../lib'), { withFeed = fal
     try { return await fn(); } finally { console.log = log; Module._load = load; }
   };
   return {
-    state, sync, feed, quiet,
+    state, sync, feed, prices, quiet,
     upload(file, base, opts) { state.file = file; return quiet(() => sync.applyStockUpload(Buffer.from(''), base, null, opts)); },
     restore: id => quiet(() => sync.restoreBackup(id, null)),
     card: id => state.db.find(p => p._id === id),

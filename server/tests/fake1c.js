@@ -4,6 +4,9 @@
  * поэтому опечатка в имени таблицы или поля проверку не пройдёт, но синтаксис самой 1С
  * здесь не проверяется — это делает только запуск на живой базе.
  *
+ * prices: { reg, type, currencyIn: 'reg' | 'type' | '', types: { название: валюта }, noSlice, denied, more: [ещё регистры] };
+ * цена товара — items[].price: { название типа: число | [разные] }
+ *
  * items: [{ code, name, path: [папки сверху вниз], qty: { склад: число }, deleted? }]
  */
 const vm = require('vm');
@@ -18,7 +21,44 @@ const SETTINGS_FILE = DIR + 'nastroiki.txt';
 const metaList = arr => ({ 'Количество': () => arr.length, 'Получить': i => arr[i] });
 const ref = (name, catalog) => ({ name, 'Метаданные': () => ({ 'Имя': catalog }) });
 
-function answer(world, text) {
+// ── Метаданные цен ──────────────────────────────────────────────────────────
+const CUR = { KGS: '417', USD: '840' };
+const metaObj = (full, attrs = []) => ({ 'Имя': full.split('.')[1], 'ПолноеИмя': () => full, 'Реквизиты': metaList(attrs) });
+const field = (name, ...refs) => ({ 'Имя': name, 'Тип': { 'Типы': () => metaList(refs.length ? refs : ['Число']) } });
+const CURRENCY = metaObj('Справочник.Валюты');
+const ITEMS = metaObj('Справочник.Номенклатура');
+function priceMeta(world) {
+  const plain = { 'Имя': 'КурсыВалют', 'Измерения': metaList([field('Валюта', CURRENCY)]), 'Ресурсы': metaList([field('Курс')]), 'Реквизиты': metaList([]) };
+  const all = world.prices ? [world.prices, ...(world.prices.more || [])] : [];
+  return metaList([plain, ...all.map(p => {
+    const full = p.type || 'Справочник.ТипыЦенНоменклатуры';
+    const types = metaObj(full, p.currencyIn === 'type' ? [field('ВалютаЦены', CURRENCY)] : []);
+    return { 'Имя': p.reg || 'ЦеныНоменклатуры', 'Измерения': metaList([field('ТипЦен', types), field('Номенклатура', ITEMS)].slice(0, p.noItem ? 1 : 2)),
+      'Ресурсы': metaList([field('Цена'), ...((p.currencyIn ?? 'reg') === 'reg' ? [field('Валюта', CURRENCY)] : [])]), 'Реквизиты': metaList([]) };
+  })]);
+}
+function answerPrices(world, text, params) {
+  const m = /РегистрСведений\.([А-Яа-я]+)(\.СрезПоследних\(ДАТАВРЕМЯ\(\d+(, \d+){5}\)\))? КАК Ц ГДЕ/.exec(text);
+  if (!m) return null;
+  const p = [world.prices, ...(world.prices?.more || [])].find(x => x && (x.reg || 'ЦеныНоменклатуры') === m[1]);
+  if (!p) throw new Error('Таблица не найдена ' + m[1]);
+  if (p.denied) throw new Error('Нарушение прав доступа');
+  if (m[2] && p.noSlice) throw new Error('Таблица не найдена СрезПоследних');
+  const cur = { reg: 'Ц.Валюта', type: 'Ц.ТипЦен.ВалютаЦены', '': '' }[p.currencyIn ?? 'reg'];
+  if (cur && !text.includes(cur)) throw new Error('Не спросили валюту');
+  const priced = t => world.items.map(it => [it, [].concat(it.price?.[t] ?? [])]).filter(([, v]) => v.length);
+  if (/КОЛИЧЕСТВО\(РАЗЛИЧНЫЕ Ц\.Номенклатура\)/.test(text)) {
+    return Object.entries(p.types).filter(([t]) => priced(t).length).map(([t, c]) => [ref(t), ...(p.type?.startsWith('Перечисление') ? [] : [t]),
+      ...(cur ? [ref(c), CUR[c], c] : []), priced(t).length]);
+  }
+  if (!text.includes('ВЫРАЗИТЬ(Ц.Номенклатура КАК Справочник.Номенклатура).Код')) throw new Error('1С не поняла запрос: ' + text);
+  if (cur && params['Валюта']?.name !== p.types[params['ТипЦены'].name]) return [];
+  return priced(params['ТипЦены'].name).map(([it, v]) => [it.code, it.name, Math.min(...v), Math.max(...v)]);
+}
+
+function answer(world, text, params) {
+  const prices = answerPrices(world, text, params);
+  if (prices) return prices;
   const { items, accounts = ['1611', '1620', '1640'] } = world;
   const up = it => Array.from({ length: 8 }, (_, i) => [...it.path].reverse()[i] ?? null);
   const table = 'ИЗ РегистрБухгалтерии.Хозрасчетный.Остатки(';
@@ -62,7 +102,9 @@ function runScript({ mode, last = false, retry = false, pc = {}, input = '', wor
     CopyFile() {}, DeleteFile() {}, CreateTextFile: f => { store[f] = ''; return stream(f); }, OpenTextFile: (f, how) => stream(how === 8 ? deny(f) : f),
   };
   const connection = {
-    'Метаданные': { 'РегистрыБухгалтерии': metaList([{ 'Имя': 'Хозрасчетный', 'ПланСчетов': { 'Имя': 'Хозрасчетный' } }]) },
+    'Метаданные': { 'РегистрыБухгалтерии': metaList([{ 'Имя': 'Хозрасчетный', 'ПланСчетов': { 'Имя': 'Хозрасчетный' } }]),
+      'РегистрыСведений': priceMeta(world), 'НайтиПоТипу': t => (t === 'Число' ? undefined : t) },
+    'String': r => r.name,
     NewObject(kind) {
       if (kind === 'Массив') return { 'Добавить'() {} };
       if (kind !== 'Запрос') throw new Error('Неизвестный объект ' + kind);
@@ -70,7 +112,7 @@ function runScript({ mode, last = false, retry = false, pc = {}, input = '', wor
         const text = q['Текст'];
         for (const m of text.matchAll(/&([А-Яа-я]+)/g)) if (!(m[1] in q.params)) throw new Error('Нет параметра ' + m[1]);
         queries.push(text);
-        const rows = answer(world, text);
+        const rows = answer(world, text, q.params);
         let i = -1;
         const shown = world.cut && /Ост\.Субконто1 КАК/.test(text) ? rows.length - world.cut : rows.length;
         return { 'Количество': () => rows.length, 'Следующий': () => ++i < shown, 'Получить': n => rows[i][n] };

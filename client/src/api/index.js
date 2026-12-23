@@ -161,6 +161,11 @@ export const adminStockFeed     = () => api.get('/admin/stock-feed');
 export const adminStockFeedMode = (base, mode) => api.post(`/admin/stock-feed/${base}/mode`, { mode });
 export const adminStockFeedKey  = (base) => api.post(`/admin/stock-feed/${base}/key`);
 export const adminStockFeedFile = (id) => api.get(`/admin/stock-feed/runs/${id}/file`, { responseType: 'blob' });
+// Цены из той же посылки: список «было → стало», запись отмеченных, откат
+export const adminFeedPriceMode   = (base, mode) => api.post(`/admin/stock-feed/${base}/price-mode`, { mode });
+export const adminFeedPrices      = (id) => api.get(`/admin/stock-feed/runs/${id}/prices`);
+export const adminApplyFeedPrices = (id, accept) => api.post(`/admin/stock-feed/runs/${id}/prices`, { accept });
+export const adminUndoFeedPrices  = (id) => api.post(`/admin/stock-feed/runs/${id}/prices/undo`);
 export const adminUndoStockUpload = (base) => api.post('/admin/undo-stock-upload', { base });
 export const adminStockBackups    = (limit = 10) => api.get(`/admin/stock-backups?limit=${limit}`);
 export const adminRestoreStockBackup = (id) => api.post(`/admin/stock-backups/${id}/restore`);

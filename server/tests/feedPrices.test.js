@@ -1,0 +1,243 @@
+// Цены из 1С в автообмене: поиск в 1С, список «было → стало», запись, откат. Нужны пакеты (npm ci).
+// Запуск: node --test server/tests/feedPrices.test.js
+const test   = require('node:test');
+const assert = require('node:assert/strict');
+const { makeStand, card } = require('./stockHarness');
+const { runScript, DIR } = require('./fake1c');
+const { PRICE_TYPES } = require('../lib/stockBases');
+
+const GP = '11. Склад ГП', RAW = '8. Склад сырья';
+const T = { retail: 'Розничная KGS', wholesale: 'Оптовая KGS', dealer: 'Дилерская KGS' };
+const TYPES = { [T.retail]: 'KGS', [T.wholesale]: 'KGS', [T.dealer]: 'KGS', 'Закупочная KGS': 'KGS', 'Оптовая цена с учетом НДС': 'KGS', 'Экспорт прайс лист': 'USD' };
+const item = (code, name, r, o, d, extra = {}) => ({ code, name, path: ['Урны'], qty: { [GP]: 3 },
+  price: { ...(r ? { [T.retail]: r } : {}), ...(o ? { [T.wholesale]: o } : {}), ...(d ? { [T.dealer]: d } : {}), 'Закупочная KGS': 11, 'Экспорт прайс лист': 5 }, ...extra });
+const raw = { code: 'R', name: 'Сырьё', path: [], qty: { [RAW]: 1 }, price: { [T.retail]: 7 } };
+const world = (items, prices = {}) => ({ items: [...items, raw], prices: { types: TYPES, ...prices } });
+const check = (w, settings = {}) => runScript({ mode: 'check', world: w, settings });
+const sentPrices = r => JSON.parse(r.files[DIR + 'ostatki-iz-1c.json']).prices;
+
+const shaar = (id, name, code, price, last = {}, extra = {}) => card(id, name, { brand: 'matkasym-shaar', set: 'urny', price: 0, priceWholesale: 0, priceDealer: 0, ...price,
+  codeByBase: { matkasym: code }, inBase: { matkasym: true }, stockByBase: { matkasym: 3 },
+  pricesByBase: { matkasym: { retail: 0, wholesale: 0, dealer: 0, ...last }, makein: {} }, ...extra });
+
+async function stand(db) {
+  const s = makeStand(db, undefined, { withFeed: true });
+  const key = await s.feed.newKey('matkasym');
+  const f = s.state.feeds[0];
+  s.f = f;
+  s.exchange = async (w, how = 'send') => {
+    let sent;
+    runScript({ mode: how, world: w, settings: { 'Ключ сайта': key }, site: q => { sent = q; return { status: 200, headers: { 'X-Feed-Status': 'applied' } }; } });
+    const r = await s.quiet(() => s.feed.receive(f, Buffer.from(sent.body), { dryRun: /dryRun/.test(sent.url) }));
+    return { ...r, prices: r.run.prices };
+  };
+  s.list = async () => (await s.prices.priceList(s.state.runs.at(-1)._id)).list;
+  s.apply = accept => s.quiet(() => s.prices.applyPrices(s.state.runs.at(-1)._id, accept, { _id: 'u', name: 'Владелец' }));
+  return s;
+}
+const manual = (id, type, toPrice) => ({ productId: id, priceType: type, toPrice, source: 'manual', createdAt: '2026-12-22T09:55:00Z' });
+
+// ── Скрипт ──────────────────────────────────────────────────────────────────
+
+test('проверка печатает типы цен, валюту, сколько товаров; закупочную и экспортную не берёт', () => {
+  const w = world([item('1', 'Урна F1', 15000, 12000, 11000), item('2', 'Урна F2', 25000, 20000)]);
+  for (const currencyIn of ['reg', 'type']) {
+    const r = check({ ...w, prices: { types: TYPES, currencyIn } });
+    assert.equal(r.code, 0, r.out);
+    assert.match(r.out, /регистр сведений ЦеныНоменклатуры/);
+    assert.match(r.out, /розничная: «Розничная KGS», валюта KGS, товаров с ценой 3/);
+    assert.match(r.out, /оптовая: «Оптовая KGS», валюта KGS, товаров с ценой 2/);
+    assert.match(r.out, /дилерская: «Дилерская KGS», валюта KGS, товаров с ценой 1/);
+    assert.match(r.out, /Другие типы цен, на сайт не идут: Закупочная KGS \(KGS\); Экспорт прайс лист \(USD\)/);
+    assert.match(r.out, /чтение регистра сведений ЦеныНоменклатуры; чтение Справочник\.ТипыЦенНоменклатуры; чтение Справочник\.Валюты/);
+    const p = sentPrices(r);
+    assert.deepEqual(p.rows[0].slice(1), [15000, 12000, 11000]);
+    assert.ok(!JSON.stringify(p).includes('Закупочная'));
+    assert.ok(!/15000|12000/.test(r.out), 'самих цен в окне и журнале нет');
+    assert.ok(r.out.includes(`RUN icacls "${DIR}ostatki-iz-1c.json"`), 'копия с ценами закрыта от других');
+  }
+});
+
+test('названия типов скрипт узнаёт так же, как сайт', () => {
+  const src = require('fs').readFileSync(require.resolve('../1c/ostatki.js'), 'utf8');
+  const re = Object.fromEntries([...src.matchAll(/key: '(\w+)',.*?re: \/(.+?)\/i \}/g)].map(m => [m[1], new RegExp(m[2], 'i')]));
+  assert.deepEqual(Object.keys(re), ['retail', 'wholesale', 'dealer']);
+  for (const name of [...Object.keys(TYPES), 'Мелкооптовая', 'Дилерская', 'Розничная']) {
+    for (const k of Object.keys(re)) assert.equal(re[k].test(name), PRICE_TYPES[k].c1Pattern.test(name), `${k}: ${name}`);
+  }
+});
+
+test('цен нет, прав нет, регистров несколько, типов несколько, чужая валюта — остатки идут, о ценах понятная строка', () => {
+  const it = [item('1', 'Урна', 100, 90, 80)];
+  const bad = [
+    [{ items: [...it, raw] }, {}, /не нашёлся регистр с ценами/],
+    [world(it, { denied: true }), {}, /ЦеныНоменклатуры не прочитался: Нарушение прав доступа.*Проверьте права: чтение регистра сведений ЦеныНоменклатуры/],
+    [world(it, { noItem: true }), {}, /Похожи по названию: ЦеныНоменклатуры/],
+    [world(it, { more: [{ reg: 'ЦеныКомпании', types: TYPES }] }), {}, /в нескольких регистрах: ЦеныНоменклатуры, ЦеныКомпании.*«Регистр цен = »/],
+  ];
+  for (const [w, set, why] of bad) {
+    const r = check(w, set);
+    assert.equal(r.code, 0); assert.match(r.out, /Склад «11\. Склад ГП»: 3/); assert.match(r.out, why);
+    assert.ok(sentPrices(r).error);
+  }
+  const two = check(world(it, { more: [{ reg: 'ЦеныКомпании', types: TYPES }] }), { 'Регистр цен': 'ЦеныКомпании' });
+  assert.match(two.out, /регистр сведений ЦеныКомпании/);
+
+  const amb = world([{ ...it[0], price: { 'Оптовая KGS': 90, 'Оптовая 2': 85, 'Розничная USD': 3 } }], { types: { 'Оптовая KGS': 'KGS', 'Оптовая 2': 'KGS', 'Розничная USD': 'USD', [T.retail]: 'KGS' } });
+  amb.items.pop(); amb.items.push({ ...raw, price: {} });
+  const a = check(amb);
+  assert.match(a.out, /оптовая: подходит несколько типов.*«Тип оптовой цены = »/);
+  assert.match(a.out, /розничная: есть только не в сомах, Розничная USD \(USD\)/);
+  assert.match(a.out, /дилерская: такого типа с ценами нет/);
+  assert.deepEqual(sentPrices(check(amb, { 'Тип оптовой цены': 'Оптовая 2' })).rows, [[0, 0, 85, 0]]);
+});
+
+test('разные цены одного товара пропускаем; регистр без истории и типы-перечисление читаются', () => {
+  const w = world([item('1', 'Урна', [100, 120], 90, 80)], { noSlice: true, type: 'Перечисление.ТипыЦен', currencyIn: '' });
+  const r = check(w);
+  assert.match(r.out, /несколько разных цен одного типа: 1/);
+  assert.match(r.out, /валюта в 1С не указана/);
+  assert.deepEqual(sentPrices(r).rows, [[0, 0, 90, 80], [1, 7, 0, 0]]);
+});
+
+// ── Сайт ────────────────────────────────────────────────────────────────────
+
+const db = () => [
+  shaar('tegerek', 'TEGEREK 35 л', '1', { price: 1600 }),                                         // розничная поставлена руками 22.12
+  shaar('bp', 'BP 40 л', '2', { price: 8000 }, {}),                                               // руками, в 1С та же
+  shaar('f1', 'Урна F1', '3', { price: 15000, priceWholesale: 12000 }, { retail: 15000, wholesale: 12000 }),
+  shaar('new', 'Новая урна', '4', {}, {}, { priceUndefined: true }),
+  shaar('none', 'Нет цены в 1С', '5', { price: 500, priceDealer: 400 }, { retail: 500 }),
+  card('home', 'Сушилка HOME', { brand: 'matkasym-home', price: 900, codeByBase: { matkasym: '6' }, inBase: { makein: true, matkasym: true }, pricesByBase: { matkasym: { retail: 700 }, makein: { retail: 900 } } }),
+];
+const w1 = () => world([item('1', 'TEGEREK 35 л', 1500), item('2', 'BP 40 л', 8000), item('3', 'Урна F1', 15500, 12000), item('4', 'Новая урна', 3000), item('5', 'Нет цены в 1С'), item('6', 'Сушилка HOME', 750)]);
+
+test('список «было → стало»: ничего не пишет, ручные цены сверху с датой, пустая цена 1С сайт не трогает', async () => {
+  const s = await stand(db());
+  s.state.priceLogs.push(manual('tegerek', 'retail', 1600));
+  const before = JSON.stringify(s.state.db);
+  const r = await s.exchange(w1());
+  assert.equal(r.prices.status, 'preview');
+  assert.equal(JSON.stringify(s.state.db), before);
+  const list = await s.list();
+  assert.deepEqual(list.map(c => [c.id, c.type, c.from, c.to, c.kind]), [
+    ['tegerek', 'retail', 1600, 1500, 'hand'], ['new', 'retail', 0, 3000, 'new'],
+    ['home', 'retail', 700, 750, 'usual'], ['f1', 'retail', 15000, 15500, 'usual'],
+  ]);
+  assert.equal(list[0].manualAt, '2026-12-22T09:55:00Z');
+  assert.match(r.text, /поставлены вручную, в 1С другие: 1/);
+  assert.ok(!/1500|15500/.test(r.text));
+});
+
+test('применили с отказом: записаны отмеченные, отказ помнится, пока в 1С цена та же; витрина чужой базы цела', async () => {
+  const s = await stand(db());
+  await s.exchange(w1());
+  const r = await s.apply(['new:retail', 'f1:retail', 'home:retail']);
+  assert.deepEqual(r, { written: 3, kept: 1, skipped: 0 });
+  assert.equal(s.card('tegerek').price, 1600);
+  assert.equal(s.card('new').price, 3000); assert.equal(s.card('new').priceUndefined, false);
+  assert.equal(s.card('home').price, 900, 'HOME продаётся по прайсу Make-in');
+  assert.equal(s.card('home').pricesByBase.matkasym.retail, 750);
+  assert.equal(s.card('bp').pricesByBase.matkasym.retail, 8000, 'та же цена — обновился только прайс базы');
+  assert.equal(s.card('none').price, 500); assert.equal(s.card('none').priceDealer, 400);
+  assert.equal(s.state.priceLogs.length, 3);
+  assert.equal(s.state.priceLogs[0].source, 'sync_1c');
+  await assert.rejects(s.apply(['f1:retail']), /сменил новый/);
+
+  assert.equal((await s.exchange(w1())).prices.status, 'unchanged');
+  const w = w1(); w.items[0].price[T.retail] = 1700;
+  await s.exchange(w);
+  assert.deepEqual((await s.list()).map(c => [c.id, c.from, c.to, c.kind]), [['tegerek', 1600, 1700, 'hand']]);
+});
+
+test('автозапись цен: сама только обычные; ручные, резкие и новые ждут; до первого списка не включается', async () => {
+  const s = await stand(db());
+  await assert.rejects(s.prices.setPriceMode('matkasym', 'auto'), /один раз примените/);
+  await s.exchange(w1()); await s.apply(['new:retail', 'f1:retail', 'home:retail']);
+  await s.prices.setPriceMode('matkasym', 'auto');
+  s.card('home').price = 950;
+  s.card('new').price = 3100;                                        // поправили на сайте после 1С
+  const w = w1();
+  w.items[2].price[T.retail] = 16000;                                // +3%
+  w.items[2].price[T.wholesale] = 1200;                              // потеряли ноль
+  const r = await s.exchange(w, 'auto');
+  assert.equal(r.prices.status, 'preview');
+  assert.equal(r.prices.written, 1);
+  assert.equal(s.card('f1').price, 16000);
+  assert.equal(s.card('f1').priceWholesale, 12000);
+  assert.equal(s.card('new').price, 3100);
+  assert.deepEqual((await s.list()).map(c => [c.id, c.type, c.kind]), [['new', 'retail', 'hand'], ['f1', 'wholesale', 'jump']]);
+  assert.equal(s.state.sent.filter(x => /Цены .* ждут вас/.test(x)).length, 1);
+  assert.ok(!s.state.sent.some(x => /1200|16000/.test(x)), 'цифр в сообщении нет');
+  await s.exchange(w, 'auto');
+  assert.equal(s.state.sent.filter(x => /ждут вас/.test(x)).length, 1, 'не с каждой посылкой');
+});
+
+test('массовая смена, мало цен, нет валюты, остановленные остатки — сами не пишем', async () => {
+  const many = Array.from({ length: 60 }, (_, i) => shaar('m' + i, 'Товар ' + i, 'm' + i, { price: 100 }, { retail: 100 }));
+  const w = (price, n = 60) => world(Array.from({ length: n }, (_, i) => item('m' + i, 'Товар ' + i, price)));
+  const s = await stand(many);
+  Object.assign(s.f, { priceMode: 'auto', priceBaseline: { retail: 61 } });
+  let r = await s.exchange(w(105));
+  assert.match(r.prices.reasons.join(), /Меняется сразу 60 цен/);
+  const few = w(100); few.items.slice(0, 30).forEach(i => { i.price = {}; }); few.items[40].price[T.retail] = 105;
+  r = await s.exchange(few);
+  assert.match(r.prices.reasons.join(), /пришло 31, в прошлый раз было 61/);
+  const one = w(100); one.items[3].price[T.retail] = 105;
+  r = await s.exchange({ ...one, prices: { types: TYPES, currencyIn: '' } });
+  assert.match(r.prices.reasons.join(), /не указана валюта/);
+  assert.ok(s.state.db.every(p => p.price === 100));
+  s.f.mode = 'auto'; s.f.baseline = { stocked: 500, warehouses: [GP, RAW] };
+  r = await s.exchange(one);
+  assert.equal(r.status, 'blocked'); assert.match(r.prices.reasons.join(), /Остатки этой посылки остановлены/);
+  assert.equal(s.card('m3').price, 100);
+});
+
+test('ошибка с ценами остаткам не мешает; старый скрипт без цен тоже принимается; прошлый список остаётся', async () => {
+  const s = await stand(db());
+  await s.exchange(w1());
+  const id = s.state.runs.at(-1)._id;
+  let r = await s.exchange({ ...w1(), prices: { types: TYPES, denied: true } });
+  assert.equal(r.status, 'preview'); assert.equal(r.prices.status, 'failed');
+  assert.match(r.text, /Цены не приняты, на сайте прежние/);
+  assert.equal((await s.prices.priceList(id)).list.length, 4);
+  const b = JSON.parse(JSON.stringify({ v: 1, base: 'matkasym', readAt: '', warehouses: [GP, RAW], folders: [], items: [['1', 'TEGEREK 35 л', -1, [1, 0]]], check: { items: 1, totals: [1, 0] } }));
+  const give = x => s.quiet(() => s.feed.receive(s.f, Buffer.from(JSON.stringify({ ...b, ...x }))));
+  assert.equal((await give({})).status, 'preview');
+  const bad = (await give({ prices: { types: [{ key: 'cost', name: 'x' }], rows: [], counts: {} } })).run.prices;
+  assert.match(bad.reasons[0], /испорчены/, 'закупочную сайт не примет, даже если её прислали');
+  assert.match((await give({ prices: { types: [{ key: 'retail', name: 'x', currency: 'USD' }], rows: [[0, 5, 0, 0]], counts: { retail: 1 } } })).run.prices.reasons[0], /не в сомах/);
+  assert.match((await give({ prices: { types: [{ key: 'retail', name: 'x', currency: 'KGS' }], rows: [[0, 5, 0, 0]], counts: { retail: 2 } } })).run.prices.reasons[0], /не полностью/);
+});
+
+test('откат цен возвращает прежние и выключает автозапись; исправленное после не трогает', async () => {
+  const s = await stand(db());
+  const before = JSON.parse(JSON.stringify(s.state.db));
+  await s.exchange(w1());
+  await s.apply(['tegerek:retail', 'new:retail', 'f1:retail', 'home:retail']);
+  s.f.priceMode = 'auto';
+  s.card('f1').price = 15700;
+  const r = await s.quiet(() => s.prices.undoPrices(s.state.runs.at(-1)._id, { name: 'Владелец' }));
+  assert.deepEqual(r, { restored: 3, skipped: 1 });
+  assert.equal(s.card('f1').price, 15700);
+  for (const id of ['tegerek', 'new', 'home', 'bp']) {
+    const was = before.find(p => p._id === id), now = s.card(id);
+    assert.equal(now.price, was.price, id); assert.deepEqual(now.pricesByBase.matkasym, was.pricesByBase.matkasym, id);
+    assert.equal(now.priceUndefined, was.priceUndefined, id);
+  }
+  assert.equal(s.f.priceMode, 'ask');
+});
+
+test('у товара код есть, цены в 1С нет — цену тёзки не берём', async () => {
+  const s = await stand([shaar('a', 'Урна', '1', { price: 100 }, { retail: 100 })]);
+  await s.exchange(world([item('1', 'Урна'), item('2', 'Урна', 999)]));
+  assert.equal(s.state.runs.at(-1).prices.status, 'unchanged');
+});
+
+test('проба цены только считает', async () => {
+  const s = await stand(db());
+  const r = await s.exchange(w1(), 'try');
+  assert.equal(r.prices.status, 'try'); assert.equal(r.prices.changed, 4);
+  await assert.rejects(s.apply([]), /сменил новый/);
+  assert.equal(s.state.priceLogs.length, 0);
+});

@@ -15,6 +15,11 @@ const stockFeedSchema = new Schema({
   keyAt:    { type: Date, default: null },
   // Последняя посылка, которая легла на сайт: с ней сравниваем следующую
   baseline: { type: new Schema({ at: Date, stocked: Number, warehouses: [String] }, { _id: false }), default: null },
+  // Цены (lib/feedPrices.js) включаются отдельно: ask — список ждёт человека; auto — обычные пишем сами
+  priceMode:     { type: String, enum: ['off', 'ask', 'auto'], default: 'ask' },
+  priceBaseline: { type: Schema.Types.Mixed, default: null },   // сколько цен каждого типа было в прошлый раз
+  // «Оставить цену сайта»: молчим, пока в 1С не сменится эта цена
+  priceKeep:     [{ _id: false, id: String, type: { type: String }, price: Number }],
   // Скрипт запускается по расписанию раз в everyHours (0 — только руками, ждать посылок незачем)
   everyHours: { type: Number, default: 0 },
   heardAt:   { type: Date, default: null },                   // последняя посылка, кроме пробных
@@ -36,6 +41,9 @@ const stockFeedRunSchema = new Schema({
   hasFile:   { type: Boolean, default: false },
   backupId:  { type: String, default: '' },
   appliedBy: { type: String, default: '' },
+  prices:    { type: Schema.Types.Mixed, default: null },          // сводка по ценам, без самих цифр
+  priceList: { type: Schema.Types.Mixed, select: false },          // «было → стало», только у последней посылки
+  priceDone: { type: Schema.Types.Mixed, select: false },          // что записали — для отката
 }, { timestamps: true });
 stockFeedRunSchema.index({ base: 1, createdAt: -1 });
 

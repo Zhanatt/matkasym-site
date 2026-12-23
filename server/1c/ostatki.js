@@ -1,5 +1,5 @@
 /*
- * Остатки из 1С на сайт. Работает на сервере 1С под Windows (cscript), запускается через ostatki.cmd.
+ * Остатки и цены из 1С на сайт. Работает на сервере 1С под Windows (cscript), запускается через ostatki.cmd.
  *
  * В 1С ничего не пишет: только подключается и выполняет запросы на чтение.
  * Какой товар какой и какие склады считать, решает сайт (server/lib/stockFeed.js).
@@ -182,9 +182,9 @@ var FIELDS = [
  * системе. Файл, перенесённый с другого диска, получает права новой папки, поэтому проверяем и
  * готовый. Права, выданные явно (служебной записи), остаются.
  */
-function protect() {
+function protect(file) {
   var sh = new ActiveXObject('WScript.Shell');
-  sh.Run(sh.ExpandEnvironmentStrings('icacls "' + SETTINGS + '" /inheritance:r /grant:r "%USERDOMAIN%\\%USERNAME%:F" *S-1-5-32-544:F *S-1-5-18:F'), 0, true);
+  sh.Run(sh.ExpandEnvironmentStrings('icacls "' + file + '" /inheritance:r /grant:r "%USERDOMAIN%\\%USERNAME%:F" *S-1-5-32-544:F *S-1-5-18:F'), 0, true);
 }
 function isOpenToOthers() {
   // (I) в ответе icacls — право пришло от папки, а не выдано на сам файл
@@ -202,7 +202,7 @@ function readSettings(needKey) {
     f.WriteLine('');
     each(FIELDS, function (x) { f.WriteLine(x[0] + ' = ' + x[1]); });
     f.Close();
-    protect();
+    protect(SETTINGS);
     return null;
   }
   var out = parseSettings(readText(-1));
@@ -411,6 +411,7 @@ function readStock(ib, s, now) {
 
   each(items, function (it) { for (var w = 0; w < stores.length; w++) it[3][w] = it[3][w] || 0; });
   return {
+    src: src, indexOf: function (code, name) { return itemAt[code + '\u0001' + name]; },
     source: 'регистр ' + src.reg + ', справочник ' + src.items,
     rights: ['внешнее соединение', 'чтение регистра бухгалтерии ' + src.reg, 'чтение плана счетов ' + src.chart,
       'чтение плана видов характеристик ' + src.kindsName, 'чтение справочников ' + src.items + ' и ' + src.stores],
@@ -437,6 +438,170 @@ function json(v) {
   if (v instanceof Array) { each(v, function (x) { out.push(json(x)); }); return '[' + out.join(',') + ']'; }
   for (var k in v) out.push(json(k) + ':' + json(v[k]));
   return '{' + out.join(',') + '}';
+}
+
+// ── Цены ────────────────────────────────────────────────────────────────────
+
+/**
+ * Какие цены берём. own — строка в nastroiki.txt с точным названием типа цен из 1С, если по
+ * названию не узнали или подошло несколько. Мелкооптовая и «Оптовая с НДС» — другие цены.
+ */
+var PRICE_KEYS = [
+  { key: 'retail',    label: 'розничная', own: 'Тип розничной цены', re: /^(цена\s+)?розничн/i },
+  { key: 'wholesale', label: 'оптовая',   own: 'Тип оптовой цены',   re: /^(цена\s+)?оптов(?!.*ндс)/i },
+  { key: 'dealer',    label: 'дилерская', own: 'Тип дилерской цены', re: /^(цена\s+)?дилерск/i }
+];
+var PRICE_REG = 'Регистр цен';           // то же, если регистров с ценами несколько
+
+function eachMeta(coll, fn) { for (var i = 0, n = coll['Количество'](); i < n; i++) fn(coll['Получить'](i)); }
+
+/** Куда ссылается поле регистра: [{ name: 'Справочник.Валюты', meta }]; у чисел и строк пусто */
+function fieldRefs(ib, field) {
+  var out = [];
+  eachMeta(field['Тип']['Типы'](), function (t) {
+    var meta = ib['Метаданные']['НайтиПоТипу'](t);
+    if (meta) out.push({ name: String(meta['ПолноеИмя']()), meta: meta });
+  });
+  return out;
+}
+function currencyField(ib, coll) {
+  var found = '';
+  eachMeta(coll, function (f) { if (!found && /валют/i.test(f['Имя'])) each(fieldRefs(ib, f), function (r) { if (r.name === 'Справочник.Валюты') found = String(f['Имя']); }); });
+  return found;
+}
+
+/** Регистры сведений «товар × тип цены → цена». near — похожие по названию, но не такие: для подсказки */
+function priceRegisters(ib, itemsCatalog) {
+  var found = [], near = [];
+  eachMeta(ib['Метаданные']['РегистрыСведений'], function (reg) {
+    var name = String(reg['Имя']), prices = [];
+    eachMeta(reg['Ресурсы'], function (f) { if (/цен/i.test(f['Имя']) && !fieldRefs(ib, f).length) prices.push(String(f['Имя'])); });
+    if (!prices.length) { if (/цен[ыа]/i.test(name)) near.push(name); return; }
+    var r = { reg: name, price: '', item: '', type: '', typeRef: null };
+    each(prices, function (p) { if (/^цена$/i.test(p) || prices.length === 1) r.price = p; });
+    eachMeta(reg['Измерения'], function (f) {
+      each(fieldRefs(ib, f), function (ref) {
+        if (ref.name === 'Справочник.' + itemsCatalog) r.item = String(f['Имя']);
+        else if (/^(Справочник|Перечисление)\..*(тип|вид|категори)[а-яё]*цен/i.test(ref.name)) { r.type = String(f['Имя']); r.typeRef = ref; }
+      });
+    });
+    if (!r.price || !r.item || !r.type) { near.push(name); return; }
+    r.isCatalog = r.typeRef.name.indexOf('Справочник.') === 0;
+    r.currency  = currencyField(ib, reg['Ресурсы']) || currencyField(ib, reg['Реквизиты']) || currencyField(ib, reg['Измерения']);
+    if (r.currency) r.cur = 'Ц.' + r.currency;
+    else if (r.isCatalog) { var c = currencyField(ib, r.typeRef.meta['Реквизиты']); if (c) r.cur = 'Ц.' + r.type + '.' + c; }
+    found.push(r);
+  });
+  return { found: found, near: near };
+}
+
+/** Какие типы цен заполнены: [{ ref, name, curRef, currency, som, count }] */
+function priceTypes(ib, r, moment) {
+  var cols = ['Ц.' + r.type];
+  if (r.isCatalog) cols.push('Ц.' + r.type + '.Наименование');
+  if (r.cur) cols.push(r.cur, r.cur + '.Код', r.cur + '.Наименование');
+  var ask = function () {
+    var out = [];
+    query(ib, 'ВЫБРАТЬ ' + cols.join(', ') + ', КОЛИЧЕСТВО(РАЗЛИЧНЫЕ Ц.' + r.item + ') ИЗ ' + r.table + ' КАК Ц ГДЕ Ц.' + r.price + ' > 0 СГРУППИРОВАТЬ ПО ' + cols.join(', '), {},
+      function (v) {
+        var i = r.isCatalog ? 2 : 1, t = { ref: v(0), name: trim(r.isCatalog ? v(1) : ib['String'](v(0))), curRef: null, currency: '', som: true };
+        if (r.cur) {
+          var code = trim(v(i + 1)), name = trim(v(i + 2));
+          t.curRef = v(i); t.currency = name || code;
+          t.som = code === '417' || /^(kgs|сом)/i.test(name) || (!code && !name);
+          i += 3;
+        }
+        t.count = Number(v(i)) || 0;
+        out.push(t);
+      });
+    return out;
+  };
+  // Действующие на сейчас. У непериодического регистра среза нет — там и так одна цена
+  r.table = 'РегистрСведений.' + r.reg + '.СрезПоследних(' + moment + ')';
+  try { return ask(); }
+  catch (e) { r.table = 'РегистрСведений.' + r.reg; return ask(); }
+}
+
+/** Каждой нашей цене — один тип из 1С. → { chosen: [{ key, label, t }], notes: [почему нет] } */
+function pickTypes(types, s) {
+  var chosen = [], notes = [];
+  each(PRICE_KEYS, function (k) {
+    var fit = [], foreign = [];
+    each(types, function (t) {
+      if (s[k.own] ? t.name.toLowerCase() !== s[k.own].toLowerCase() : !k.re.test(t.name)) return;
+      if (t.som) fit.push(t); else foreign.push(t.name + ' (' + t.currency + ')');
+    });
+    var names = [];
+    each(fit, function (t) { names.push('«' + t.name + '»'); });
+    if (fit.length === 1) chosen.push({ key: k.key, label: k.label, t: fit[0] });
+    else if (fit.length) notes.push(k.label + ': подходит несколько типов, ' + names.join(', ') + '. Впишите в настройки строку «' + k.own + ' = » с нужным названием');
+    else if (foreign.length) notes.push(k.label + ': есть только не в сомах, ' + foreign.join(', '));
+    else notes.push(k.label + ': такого типа с ценами нет' + (s[k.own] ? ' («' + s[k.own] + '»)' : ''));
+  });
+  return { chosen: chosen, notes: notes };
+}
+
+/** Цены для посылки. Ошибка здесь остаткам не мешает: → { error } вместо цен */
+function readPrices(ib, s, src, indexOf, now) {
+  var out = { lines: [], rights: [], data: null };
+  try {
+    var moment = 'ДАТАВРЕМЯ(' + [now.getFullYear(), now.getMonth() + 1, now.getDate(), now.getHours(), now.getMinutes(), now.getSeconds()].join(', ') + ')';
+    var regs = priceRegisters(ib, src.items), best = [], failed = [];
+    each(regs.found, function (r) {
+      if (s[PRICE_REG] && r.reg.toLowerCase() !== s[PRICE_REG].toLowerCase()) return;
+      try { r.types = priceTypes(ib, r, moment); r.pick = pickTypes(r.types, s); }
+      catch (e) { failed.push(r); r.why = errText(e); return; }
+      if (!best.length || r.pick.chosen.length > best[0].pick.chosen.length) best = [r];
+      else if (r.pick.chosen.length === best[0].pick.chosen.length) best.push(r);
+    });
+    var rightsOf = function (r) { return ['чтение регистра сведений ' + r.reg, 'чтение ' + r.typeRef.name].concat(r.cur ? ['чтение Справочник.Валюты'] : []); };
+    if (!best.length && failed.length) {
+      out.rights = rightsOf(failed[0]);
+      throw fail('регистр ' + failed[0].reg + ' не прочитался: ' + failed[0].why + '. Проверьте права: ' + out.rights.join('; '));
+    }
+    if (!best.length) throw fail('в 1С не нашёлся регистр с ценами товаров.' + (regs.near.length ? ' Похожи по названию: ' + regs.near.join(', ') + '.' : ''));
+    if (best.length > 1 && best[0].pick.chosen.length) {
+      var many = [];
+      each(best, function (r) { many.push(r.reg); });
+      throw fail('цены есть в нескольких регистрах: ' + many.join(', ') + '. Впишите в настройки строку «' + PRICE_REG + ' = » с нужным.');
+    }
+    var r = best[0], used = {}, others = [];
+    out.rights = rightsOf(r);
+    out.lines.push('Цены: регистр сведений ' + r.reg + ', действующие сейчас');
+
+    var rows = {}, counts = {}, types = [], clash = 0, lost = 0;
+    each(r.pick.chosen, function (c, n) {
+      used[c.t.name + '|' + c.t.currency] = 1;
+      counts[c.key] = 0;
+      types.push({ key: c.key, name: c.t.name, currency: c.t.currency });
+      var item = 'ВЫРАЗИТЬ(Ц.' + r.item + ' КАК Справочник.' + src.items + ')', params = { 'ТипЦены': c.t.ref };
+      if (c.t.curRef) params['Валюта'] = c.t.curRef;
+      query(ib, 'ВЫБРАТЬ ' + item + '.Код, ' + item + '.Наименование, МИНИМУМ(Ц.' + r.price + '), МАКСИМУМ(Ц.' + r.price + ') ИЗ ' + r.table + ' КАК Ц ' +
+        'ГДЕ Ц.' + r.type + ' = &ТипЦены И Ц.' + r.price + ' > 0' + (c.t.curRef ? ' И ' + r.cur + ' = &Валюта' : '') +
+        ' СГРУППИРОВАТЬ ПО ' + item + '.Код, ' + item + '.Наименование', params,
+        function (v) {
+          var i = indexOf(trim(v(0)), trim(v(1)));
+          if (i === undefined) { lost++; return; }                 // помечен на удаление и без остатка
+          if (Number(v(2)) !== Number(v(3))) { clash++; return; }  // у характеристик или складов разные цены
+          if (!rows[i]) rows[i] = [i, 0, 0, 0];
+          each(PRICE_KEYS, function (k, at) { if (k.key === c.key) rows[i][at + 1] = round2(Number(v(2))); });
+          counts[c.key]++;
+        });
+      out.lines.push('  ' + c.label + ': «' + c.t.name + '», валюта ' + (c.t.currency || 'в 1С не указана') + ', товаров с ценой ' + counts[c.key]);
+    });
+    each(r.pick.notes, function (x) { out.lines.push('  ' + x); });
+    each(r.types, function (t) { if (!used[t.name + '|' + t.currency]) others.push(t.name + (t.currency ? ' (' + t.currency + ')' : '')); });
+    if (others.length) out.lines.push('  Другие типы цен, на сайт не идут: ' + others.join('; '));
+    if (clash) out.lines.push('  Пропущено, у товара несколько разных цен одного типа: ' + clash);
+    if (types.length) {
+      out.data = { types: types, rows: [], counts: counts, clash: clash };
+      for (var k in rows) out.data.rows.push(rows[k]);
+    } else out.data = { error: 'в регистре ' + r.reg + ' нет ни розничных, ни оптовых, ни дилерских цен в сомах' };
+  } catch (e) {
+    out.data = { error: errText(e) };
+    out.lines.push('Цены не прочитаны, на остатки это не влияет: ' + out.data.error);
+  }
+  return out;
 }
 
 // ── Сайт ────────────────────────────────────────────────────────────────────
@@ -496,7 +661,7 @@ function schedule(s, now) {
   var xml = [
     '<?xml version="1.0" encoding="UTF-16"?>',
     '<Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">',
-    '  <RegistrationInfo><Description>Остатки из 1С на сайт. Только читает 1С.</Description></RegistrationInfo>',
+    '  <RegistrationInfo><Description>Остатки и цены из 1С на сайт. Только читает 1С.</Description></RegistrationInfo>',
     '  <Triggers>',
     '    <TimeTrigger><Repetition><Interval>PT' + hours + 'H</Interval><StopAtDurationEnd>false</StopAtDurationEnd></Repetition>' +
       '<StartBoundary>' + day + 'T08:00:00</StartBoundary><Enabled>true</Enabled></TimeTrigger>',
@@ -539,9 +704,12 @@ function run(mode) {
       return 0;
     }
     if (mode === 'plan') return schedule(s, new Date());
-    if (mode !== 'auto' && isOpenToOthers()) protect();
+    if (mode !== 'auto' && isOpenToOthers()) protect(SETTINGS);
     say('Читаю 1С, это может занять пару минут...');
-    var got = readStock(mode === 'auto' ? connectPatiently(s) : connect(s), s, new Date());
+    var ib  = mode === 'auto' ? connectPatiently(s) : connect(s);
+    var got = readStock(ib, s, new Date());
+    var prices = readPrices(ib, s, got.src, got.indexOf, new Date());
+    got.batch.prices = prices.data;
     // По этому сайт знает, что посылки идут по расписанию и когда их хватиться
     if (mode === 'auto') got.batch.every = everyHours(s);
     var b = got.batch, lines = ['Прочитано из 1С: ' + got.source];
@@ -553,12 +721,14 @@ function run(mode) {
       var f = fso.CreateTextFile(COPY, true, false);
       f.Write(json(b));
       f.Close();
-      lines.push('  Права отдельному пользователю 1С, только эти: ' + got.rights.join('; '));
+      protect(COPY);      // в копии оптовые и дилерские цены
+      lines = lines.concat(prices.lines);
+      lines.push('Права отдельному пользователю 1С, только эти: ' + got.rights.concat(prices.rights).join('; '));
       lines.push('На сайт ничего не отправлено. Копия для сверки: ' + COPY);
       say(lines.join('\n'));
       return 0;
     }
-    say(lines.join('\n') + '\nОтправляю на сайт...');
+    say(lines.concat(prices.lines).join('\n') + '\nОтправляю на сайт...');
     var r = send(s, b, mode === 'try');
     say(r.text);
     return /^(try|preview|applied|unchanged)$/.test(r.status) ? 0 : 1;
@@ -570,7 +740,7 @@ function run(mode) {
 }
 
 function menu() {
-  WScript.Echo('Остатки из 1С на сайт\n\n  1  Проверить 1С (на сайт ничего не уходит)\n  2  Пробная отправка (на сайте ничего не меняется)\n  3  Отправить\n  4  Подготовить расписание (включает администратор)\n\nВведите цифру и нажмите Enter:');
+  WScript.Echo('Остатки и цены из 1С на сайт\n\n  1  Проверить 1С (на сайт ничего не уходит)\n  2  Пробная отправка (на сайте ничего не меняется)\n  3  Отправить\n  4  Подготовить расписание (включает администратор)\n\nВведите цифру и нажмите Enter:');
   return { '1': 'check', '2': 'try', '3': 'send', '4': 'plan' }[trim(WScript.StdIn.ReadLine())];
 }
 
