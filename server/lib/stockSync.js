@@ -334,7 +334,7 @@ async function applyStockUpload(buffer, baseKey, user, opts = {}) {
   // Кому какая строка: по коду 1С, артикулу, имени — правила в lib/stockMatch.js.
   // В разных базах одну позицию пишут по-разному («Эко мангал R10» / «Эко мангал R 10»),
   // и остаток уезжал на карточку-дубликат; имя остаётся запасным вариантом.
-  const { byId: matches, usedRows, counts, issues: codeIssues, codes } = matchProducts({
+  const { byId: matches, usedRows, pendingRows, counts, issues: codeIssues, codes } = matchProducts({
     baseKey, products: products.filter(p => !p.isKit), links: opts.links || [],
     file: { stockMap, looseMap, skuMap, tubeMap, allRows, hasSku, hasCode },
   });
@@ -533,7 +533,7 @@ async function applyStockUpload(buffer, baseKey, user, opts = {}) {
   // Строки с нулём тоже берём: переименовать могут и товар, которого сейчас нет
   // на складе, а «ноль вместо ноля» такую пропажу ничем себя не выдаёт.
   // Повторяющийся код связанной карточки: его строки уже в codeIssues, не «новые товары»
-  const ownedByCard = row => codes.dup.has(row.code) && codes.owners.has(row.code);
+  const ownedByCard = row => pendingRows.has(row) || (codes.dup.has(row.code) && codes.owners.has(row.code));
   const freeRows = (hasCode ? allRows : [...new Set([...stockMap.values(), ...looseMap.values()])])
     .filter(r => !usedRows.has(r) && !ownedByCard(r));
   // Карточка с кодом при переименовании не теряется: нет её кода в файле — значит,

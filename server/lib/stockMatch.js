@@ -23,6 +23,13 @@ const { keyOfName } = require('./tubes');
 const cardName = p => p.fullName || p.name || '';
 const codeOf   = (p, baseKey) => String(p.codeByBase?.[baseKey] || '').trim();
 
+// Коды, различные только ведущими нулями: «0000006166» и «6166». 1С кладёт такой код
+// в Excel числом, а нули держит формат ячейки; пересохранили файл — формат пропал.
+// Но «000000118» и «0000000118» бывают и у двух разных позиций, поэтому одного этого
+// мало: берём без вопросов, только когда совпало и название.
+const bare      = c => c.replace(/^0+(?=\d)/, '');
+const zerosOnly = (a, b) => a !== b && /^\d+$/.test(a) && /^\d+$/.test(b) && bare(a) === bare(b);
+
 const push = (map, key, val) => { if (map.has(key)) map.get(key).push(val); else map.set(key, [val]); };
 const rowInfo = r => ({ line: r.line, name: r.name || r.raw || '', code: r.code || '', stock: r.stock });
 
@@ -76,7 +83,8 @@ function resolveLinks(links, allRows, products, codes, hasCode) {
  * @returns {{ byId: Map, usedRows: Set, counts: object, issues: Array, codes: object }}
  *   byId: id → { row, how, learn, hold }
  *     learn — код, который надо записать карточке ('' — не писать);
- *     hold  — строки нет, но и обнулять нельзя: код карточки в файле повторяется.
+ *     hold  — строки нет, но и обнулять нельзя: код карточки в файле повторяется
+ *             или отличается от кода строки только нулями.
  */
 function matchProducts({ baseKey, products, file, links = [] }) {
   const { stockMap, looseMap, skuMap, tubeMap, hasSku, hasCode } = file;
@@ -166,6 +174,11 @@ function matchProducts({ baseKey, products, file, links = [] }) {
     ? (same[f.key].get(keyVal[f.key](f.row)) || [f.row]).filter(r => r === f.row || free(r, f.p))
     : [f.row]);
 
+  // Строки без хозяина, чей код совпал с кодом карточки с точностью до нулей
+  const byBare = new Map();
+  if (hasCode) for (const [code, r] of codes.unique) if (/^\d+$/.test(code) && !usedRows.has(r)) push(byBare, bare(code), r);
+  const pendingRows = new Set();   // ждут решения — «новым товаром» их не показываем
+
   const byId = new Map();
   const issues = [];
   for (const f of found) {
@@ -179,7 +192,13 @@ function matchProducts({ baseKey, products, file, links = [] }) {
       kind, id: String(p._id), card: cardName(p), sku: p.sku || '', code, rows: rows.map(rowInfo), ...extra });
 
     if (!row) {
+      const alikeRows = (/^\d+$/.test(code) && byBare.get(bare(code))) || [];
       if (code && codes.dup.has(code)) { res.hold = true; issue('dupCode', codes.dup.get(code)); }
+      else if (alikeRows.length) {
+        res.hold = true;
+        alikeRows.forEach(r => pendingRows.add(r));
+        issue('zeros', alikeRows);
+      }
       else if (f.blocked && ((p.stockByBase?.[baseKey] || 0) > 0 || p.inBase?.[baseKey])) {
         const owner = ownerOther(f.blocked, p) || (claims.get(f.blocked) || [])[0];
         issue('taken', [], { other: owner ? cardName(owner) : '', otherId: owner ? String(owner._id) : '' });
@@ -192,7 +211,10 @@ function matchProducts({ baseKey, products, file, links = [] }) {
     }
     if (!row.code) continue;                                     // код в 1С не заполнен
     if (codes.dup.has(row.code)) { issue('dupCode', codes.dup.get(row.code)); continue; }
-    if (f.how === 'link')        { res.learn = row.code; continue; }
+    if (f.how === 'link')        { if (!(zerosOnly(code, row.code) && code.length > row.code.length)) res.learn = row.code; continue; }
+    // Нули пропали или вернулись, название то же: держим более полный код, не спрашиваем
+    const zeros = !!code && zerosOnly(code, row.code) && f.exact && claims.get(row).length === 1 && twins(f).length === 1;
+    if (zeros) { if (row.code.length > code.length) res.learn = row.code; continue; }
     if (code && code !== row.code) { issue('codeChanged', [row]); continue; }
     if (claims.get(row).length > 1) {
       issue('twoCards', [row], { other: claims.get(row).filter(x => x !== p).map(cardName).join('; ') });
@@ -204,7 +226,7 @@ function matchProducts({ baseKey, products, file, links = [] }) {
     if (!code) res.learn = row.code;
   }
 
-  return { byId, usedRows, counts, issues, codes };
+  return { byId, usedRows, pendingRows, counts, issues, codes };
 }
 
 module.exports = { matchProducts, codeOf, cardName };

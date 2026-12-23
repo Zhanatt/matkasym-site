@@ -297,6 +297,42 @@ test('коды отличаются регистром, длиной или по
   assert.equal(r.codeIssues.length, 0);
 });
 
+// Код-число: value — как лежит в ячейке, shown — как видно на экране
+const withText = (f, shown) => { f.text = clone(f.rows).map(r => r.map(String)); f.text.forEach(r => { if (shown[r[0]]) r[0] = shown[r[0]]; }); return f; };
+
+test('код числом с форматом и код текстом: 0000000118 и 000000118 — разные товары', async () => {
+  const s = makeStand([card('d', 'Гладильная доска SAKURA'), card('m', 'Гайка М8')]);
+  const f = (n1, n2, q) => withText(photo([[118, n1, 'шт', q], ['000000118', n2, 'шт', q + 1]]), { 118: '0000000118' });
+  await s.upload(f('Гайка М8', 'Гладильная доска SAKURA', 1), 'matkasym');
+  assert.deepEqual([s.card('m').codeByBase.matkasym, s.card('d').codeByBase.matkasym], ['0000000118', '000000118']);
+  const r = await s.upload(f('Гайка новая', 'Доска Сакура', 10), 'matkasym');
+  assert.deepEqual([s.card('m').stock, s.card('d').stock, r.codeIssues.length], [10, 11, 0]);
+  // формат ячейки пропал: 118 и 000000118 всё равно не сливаются
+  const g = await s.upload(photo([[118, 'Гайка новая', 'шт', 20], ['000000118', 'Доска Сакура', 'шт', 21]]), 'matkasym');
+  assert.deepEqual([s.card('m').stock, s.card('d').stock, g.codeIssues.length], [20, 21, 0]);
+});
+
+test('нули у кода пропали и вернулись: тот же товар, полный код сохраняется', async () => {
+  const s = makeStand([card('a', 'Стол')]);
+  await s.upload(photo([[6166, 'Стол', 'шт', 5]]), 'matkasym');                                    // без формата
+  assert.equal(s.card('a').codeByBase.matkasym, '6166');
+  let r = await s.upload(withText(photo([[6166, 'Стол', 'шт', 6]]), { 6166: '0000006166' }), 'matkasym');
+  assert.deepEqual([s.card('a').stock, s.card('a').codeByBase.matkasym, r.codeIssues.length], [6, '0000006166', 0]);
+  r = await s.upload(photo([[6166, 'Стол', 'шт', 7]]), 'matkasym');
+  assert.deepEqual([s.card('a').stock, s.card('a').codeByBase.matkasym, r.codeIssues.length], [7, '0000006166', 0]);
+});
+
+test('код совпал только без нулей, а название другое: не обнуляем и не связываем сами', async () => {
+  const s = makeStand([card('d', 'Гладильная доска', { codeByBase: { matkasym: '000000118' }, stockByBase: { matkasym: 4 }, inBase: { matkasym: true } })]);
+  const f = photo([[118, 'Гайка М8', 'шт', 900]]);
+  const r = await s.upload(f, 'matkasym');
+  assert.deepEqual([s.card('d').stock, s.card('d').codeByBase.matkasym], [4, '000000118']);
+  assert.deepEqual(r.codeIssues.map(i => [i.kind, i.rows[0].code]), [['zeros', '118']]);
+  assert.equal(r.newItems.length, 0);
+  await s.upload(f, 'matkasym', { links: [{ id: 'd', line: r.codeIssues[0].rows[0].line, name: 'Гайка М8' }] });
+  assert.deepEqual([s.card('d').stock, s.card('d').codeByBase.matkasym], [900, '000000118']);
+});
+
 test('«Код» первым столбцом в остальных базах', async () => {
   for (const [make, base] of [[makein, 'makein'], [qtop, 'qtop'], [tubes, 'tubes']]) {
     const nm = base === 'tubes' ? 'ПФ Труба Ф25*0,9мм' : 'Стол, большой';
