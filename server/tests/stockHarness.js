@@ -51,9 +51,12 @@ function makeStand(db, libDir = path.join(__dirname, '../lib')) {
   };
   const StockLog = { insertMany: async d => state.logs.push(...clone(d)), deleteMany: async () => ({ deletedCount: 0 }) };
   const xlsx = {
-    read: () => ({ SheetNames: ['A'], Sheets: { A: {} } }),
+    // levels — вложенность строк; лист начинается с A2, как у настоящей выгрузки 1С
+    read: (_, o) => ({ SheetNames: ['A'], Sheets: { A: o.cellStyles && state.file.levels
+      ? { '!ref': 'A2:N99', '!rows': [undefined, ...state.file.levels.map(level => ({ level }))] } : {} } }),
     write: () => 'xlsx',
     utils: {
+      decode_range: () => ({ s: { r: 1, c: 0 } }),
       sheet_to_json: (_, o) => clone(o.raw === false ? (state.file.text || state.file.rows.map(r => r.map(String))) : state.file.rows),
       book_new: () => ({}), json_to_sheet: () => ({}), book_append_sheet() {},
     },

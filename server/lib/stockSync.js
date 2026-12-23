@@ -133,6 +133,15 @@ function assertFileMatchesBase(rows, baseKey) {
   }
 }
 
+// Уровень вложенности каждой строки листа. В !rows номера строк абсолютные, а
+// sheet_to_json считает от начала диапазона (выгрузка 1С бывает с A2) — сдвигаем.
+function rowLevels(ws, count) {
+  const info = ws['!rows'];
+  if (!info) return null;
+  const from = ws['!ref'] ? xlsx.utils.decode_range(ws['!ref']).s.r : 0;
+  return Array.from({ length: count }, (_, i) => info[i + from]?.level || 0);
+}
+
 // Буферный запас товара: 1С ведёт минимум по каждому складу отдельно —
 // берём больший, меньший игнорируем. 0 означает "в 1С не задан".
 const bufferFromMins = (a, b) => Math.max(toInt(a), toInt(b));
@@ -263,7 +272,8 @@ async function applyStockUpload(buffer, baseKey, user, opts = {}) {
   // dryRun — предпросмотр: всё посчитать, ничего не записать и никому не написать
   const dryRun = !!opts.dryRun;
 
-  const wb   = xlsx.read(buffer, { type: 'buffer' });
+  // Уровни вложенности строк xlsx отдаёт только с cellStyles; нужны они одной Matkasym
+  const wb   = xlsx.read(buffer, { type: 'buffer', ...(BASES[baseKey].trimUnit ? { cellStyles: true } : {}) });
   const ws   = wb.Sheets[wb.SheetNames[0]];
   const sheet = xlsx.utils.sheet_to_json(ws, { header: 1, defval: '' });
   // «Код» в отчёте встаёт перед названием — возвращаем название в колонку A
@@ -323,7 +333,7 @@ async function applyStockUpload(buffer, baseKey, user, opts = {}) {
       if (sku && !skuMap.has(normSku(sku))) skuMap.set(normSku(sku), entry);
     }
   } else {
-    ({ stockMap, looseMap, skuMap, allRows, hasSku, hasCode, warehouses } = parseStockRows(rows, baseKey, normName, getText));
+    ({ stockMap, looseMap, skuMap, allRows, hasSku, hasCode, warehouses } = parseStockRows(rows, baseKey, normName, getText, rowLevels(ws, rows.length)));
   }
 
   // База труб обслуживает только свой сет: остальной каталог она не видит и,
@@ -667,7 +677,8 @@ async function applyStockUpload(buffer, baseKey, user, opts = {}) {
       stock:   row.stock,
       buffer:  row.buffer || 0,
       code:    row.code || '',
-      isGroup: looksLikeGroup(row.raw || rawName, baseKey, knownGroups),
+      // Папки уже отсеяны по вложенности — остались только товары, гадать по названию незачем
+      isGroup: row.leaf ? false : looksLikeGroup(row.raw || rawName, baseKey, knownGroups),
       maybeRenamedFrom: suspectByName.get(normName(rawName))?.card || '',
     });
   }

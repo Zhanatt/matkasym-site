@@ -297,6 +297,53 @@ test('коды отличаются регистром, длиной или по
   assert.equal(r.codeIssues.length, 0);
 });
 
+// Та же раскладка с уровнями вложенности; unit=false — столбца «Ед.изм» нет
+const nested = (items, unit = true) => {
+  const f = photo(items.map(([, ...row]) => row));
+  f.levels = [0, 0, 0, 0, 0, ...items.map(i => i[0]), 0];
+  if (!unit) f.rows = f.rows.map(r => r.filter((_, c) => c !== 2));
+  return f;
+};
+const tree = u => [
+  [0, '01', '1 Готовая продукция/1640', '', 90],
+  [1, '02', '02 Вешалки', '', 34],
+  [2, '03', 'Вешалка NOVEL', u && 'шт', 30],
+  [2, '04', 'Вешалка, 4 крючка', '', 4],                 // единицу не заполнили
+  [1, '05', 'Пустая папка', '', ''],
+  [0, '06', '2 КРАСКИ И РАСТВОРИТЕЛИ', '', 0, 50],
+  [1, '07', 'Порошковые', '', 0, 20],
+  [2, '08', 'Краска белая', u && 'кг', 0, 20],
+  [1, '09', 'Растворитель', u && 'л', 0, 30],
+  [0, '10', 'Кабель', u && 'м', 0, 77],
+];
+
+test('папки узнаются по вложенности: со столбцом «Ед.изм» и без него одинаково', async () => {
+  for (const u of ['yes', '']) {
+    const s = makeStand(['Вешалка NOVEL', 'Вешалка, 4 крючка', 'Краска белая', 'Растворитель', 'Кабель', '02 Вешалки', 'Порошковые'].map(n => card(n, n)));
+    const r = await s.upload(nested(tree(u), !!u), 'matkasym');
+    const q = n => [s.card(n).stockByBase.matkasym, s.card(n).codeByBase.matkasym];
+    assert.deepEqual(q('Вешалка NOVEL'), [30, '03']);
+    assert.deepEqual(q('Вешалка, 4 крючка'), [4, '04'], 'товар без единицы — всё равно товар');
+    assert.deepEqual(q('Краска белая'), [20, '08'], 'краска во вложенной папке — со склада сырья');
+    assert.deepEqual(q('Растворитель'), [30, '09'], 'и после вложенной папки тоже');
+    assert.deepEqual(q('Кабель'), [0, '10'], 'папка с красками уже закончилась');
+    assert.deepEqual([q('02 Вешалки'), q('Порошковые')], [[0, ''], [0, '']]);
+    assert.equal(r.newItems.length, 0, 'ни папок, ни «Итого» среди новых');
+    assert.equal(s.sync.detectBaseFromBuffer(Buffer.from('')), 'matkasym');
+  }
+});
+
+test('уровней нет: решает «Ед.изм»; нет и её — отказ, ничего не записано', async () => {
+  const s = makeStand([card('a', 'Вешалка NOVEL', { stockByBase: { matkasym: 9 } }), card('f', '02 Вешалки')]);
+  const flat = u => { const f = nested(tree(u), !!u); delete f.levels; return f; };
+  await s.upload(flat('yes'), 'matkasym');
+  assert.deepEqual([s.card('a').stock, s.card('f').stock], [30, 0]);
+  await assert.rejects(s.upload(flat(''), 'matkasym'), /Не отличить папки от товаров/);
+  const deep = nested(tree('').map(([l, ...r]) => [l + 5, ...r]), false);
+  await assert.rejects(s.upload(deep, 'matkasym'), /Не отличить папки от товаров/, 'глубже 7 уровней Excel не хранит');
+  assert.equal(s.card('a').stock, 30);
+});
+
 // Код-число: value — как лежит в ячейке, shown — как видно на экране
 const withText = (f, shown) => { f.text = clone(f.rows).map(r => r.map(String)); f.text.forEach(r => { if (shown[r[0]]) r[0] = shown[r[0]]; }); return f; };
 
