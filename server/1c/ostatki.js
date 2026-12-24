@@ -173,7 +173,7 @@ function explainRefusal(text, code, info) {
 var FIELDS = [
   ['Сервер 1С', ''], ['База 1С', ''], ['Пользователь 1С', ''], ['Пароль 1С', ''],
   ['Счета', '1611; 1620; 1640'],
-  ['Склады', 'склад гп; склад сырья'],
+  ['Склады', '9,склад гп; гп маткасым шаар; склад сырья'],   // просто «склад гп» взял бы и «Склад ГП БРАК»
   ['Адрес сайта', 'https://matkasym-site.onrender.com'],
   ['База на сайте', 'matkasym'],
   ['Ключ сайта', ''],
@@ -383,7 +383,7 @@ function readStock(ib, s, now) {
     return ok;
   };
 
-  var stores = [], storeAt = {}, other = [], totals = [];
+  var stores = [], storeAt = {}, other = [], totals = [], seenStores = {};
   var items = [], itemAt = {}, folders = [], folderAt = {};
   var put = function (code, name, path) {
     var key = code + '\u0001' + name;
@@ -409,6 +409,7 @@ function readStock(ib, s, now) {
     { 'Виды': src.kinds },
     function (r) {
       var name = trim(r(0)), sum = Number(r(1)) || 0;
+      seenStores[name] = 1;
       if (!isWanted(name)) { other.push(name + ': ' + round2(sum)); return; }
       storeAt[name] = stores.length; stores.push(name); totals.push(sum);
     });
@@ -439,12 +440,33 @@ function readStock(ib, s, now) {
     source: 'регистр ' + src.reg + ', справочник ' + src.items,
     rights: ['внешнее соединение', 'чтение регистра бухгалтерии ' + src.reg, 'чтение плана счетов ' + src.chart,
       'чтение плана видов характеристик ' + src.kindsName, 'чтение справочников ' + src.items + ' и ' + src.stores],
-    other: other, stocked: stocked,
+    other: other, stocked: stocked, otherAccounts: function () { return otherAccounts(ib, src, day, wanted, norm, seenStores); },
     batch: {
       v: 1, base: s['База на сайте'], readAt: iso(now), warehouses: stores, folders: folders, items: items,
       check: { items: items.length, totals: totals }
     }
   };
+}
+
+/** Для проверки: склады, у которых на наших счетах пусто, а на других остаток есть, и строки настроек без склада */
+function otherAccounts(ib, src, day, wanted, norm, seen) {
+  var lines = [], found = {}, names = [];
+  query(ib, 'ВЫБРАТЬ Ост.Субконто2.Наименование, Ост.Счет.Код, СУММА(Ост.КоличествоОстаток), КОЛИЧЕСТВО(*) ИЗ РегистрБухгалтерии.' + src.reg +
+    '.Остатки(' + day + ', , &Виды) КАК Ост СГРУППИРОВАТЬ ПО Ост.Субконто2.Наименование, Ост.Счет.Код', { 'Виды': src.kinds },
+    function (r) {
+      var name = trim(r(0)), qty = Number(r(2)) || 0;
+      if (!name || seen[name] || !qty) return;
+      if (!found[name]) { found[name] = []; names.push(name); }
+      found[name].push('счёт ' + trim(r(1)) + ': ' + round2(qty) + ' (строк ' + r(3) + ')');
+    });
+  each(names, function (name) { lines.push('  Склад «' + name + '» пуст на счетах из настроек, но есть ' + found[name].join(', ')); });
+  each(wanted, function (w) {
+    var ok = false, all = names.slice(0);
+    for (var name in seen) all.push(name);
+    each(all, function (n) { if (norm(n).indexOf(norm(w)) >= 0) ok = true; });
+    if (!ok) lines.push('  В настройках указан склад «' + w + '», но склада с таким названием и остатком в 1С нет');
+  });
+  return lines;
 }
 
 function iso(d) {
@@ -789,6 +811,8 @@ function run(mode) {
     lines.push('  ' + units.line);
     if (mode === 'check') {
       if (got.other.length) lines.push('  На сайт не идёт: ' + got.other.join('; '));
+      try { lines = lines.concat(got.otherAccounts()); }
+      catch (e) { lines.push('  Остатки на других счетах не прочитались, проверке это не мешает: ' + errText(e)); }
       var f = fso.CreateTextFile(COPY, true, false);
       f.Write(json(b));
       f.Close();

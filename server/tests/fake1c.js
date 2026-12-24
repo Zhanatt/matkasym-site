@@ -7,6 +7,7 @@
  * prices: { reg, type, currencyIn: 'reg' | 'type' | '', types: { название: валюта }, noSlice, denied, more: [ещё регистры] };
  * цена товара — items[].price: { название типа: число | [разные] }
  *
+ * elsewhere: [[склад, счёт, остаток, строк]] — остатки на счетах, которых нет в настройках; 'нет прав' — запрос не проходит
  * units: { fields: { реквизит: имя справочника | '' (строка) }, denied } — чем в карточке товара задана единица
  * items: [{ code, name, path: [папки сверху вниз], qty: { склад: число }, unit?, deleted? }]
  */
@@ -81,6 +82,12 @@ function answer(world, text, params) {
     const sum = {};
     for (const it of items) for (const [w, q] of Object.entries(it.qty)) sum[w] = (sum[w] || 0) + q;
     return Object.entries(sum);
+  }
+  if (/^ВЫБРАТЬ Ост\.Субконто2\.Наименование, Ост\.Счет\.Код, СУММА.*Остатки\(ДАТАВРЕМЯ\([^)]+\), , &Виды\) КАК Ост СГРУППИРОВАТЬ ПО Ост\.Субконто2\.Наименование, Ост\.Счет\.Код$/.test(text)) {
+    if (typeof world.elsewhere === 'string') throw new Error(world.elsewhere);
+    const all = {};
+    for (const it of items) for (const [w, q] of Object.entries(it.qty)) (all[w] ??= [w, '1640', 0, 0])[2] += q, all[w][3]++;
+    return [...Object.values(all), ...(world.elsewhere || [])];
   }
   if (/^ВЫБРАТЬ ВЫРАЗИТЬ\(Ост\.Субконто1 КАК Справочник\.Номенклатура\)\.Код/.test(text) && text.includes(table)) {
     return items.flatMap(it => Object.entries(it.qty).filter(([, q]) => q).map(([w, q]) => [it.code, it.name, w, q, ...up(it)]));
