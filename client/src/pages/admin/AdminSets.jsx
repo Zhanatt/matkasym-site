@@ -1356,6 +1356,9 @@ const fmtPrice = (price, country) =>
 // Строки вариантов под карточкой HOME: чем отличается (цвет/размер), остаток
 // именно этого варианта и — если цены разные — его цена. Остатки не
 // складываем: «12 шт.» на карточке не скажет, есть ли нужный цвет.
+// Раздел внизу страницы, куда собраны карточки с отметкой «не в PDF»
+const PDF_HIDDEN_GROUP = 'Не в PDF';
+
 // Отметка «не в PDF» на фото карточки. В режиме выбора — кружок-галочка у каждой
 // карточки, вне режима — плашка только у отмеченных.
 function PdfHideMark({ variants, active }) {
@@ -1527,9 +1530,19 @@ function SetCatalogPanel({ brandKey, setSlug, onClose, accentOverride, titleOver
   // снимает отметку hideInPdf — такие карточки PDF-каталог не печатает.
   // У склеенной карточки отметка ставится всем её вариантам сразу.
   const [pdfHideMode, setPdfHideMode] = useState(false);
+  // Отмеченные карточки живут в разделе «Не в PDF» внизу страницы. Пока режим
+  // включён, карточка остаётся там, где её нажали, — иначе она уезжала бы из-под
+  // пальца, а соседи сдвигались. Здесь — где она стояла до нажатия (id → была ли
+  // скрыта); по «Готово» забываем, и карточки расходятся по своим местам.
+  const [pdfPlace, setPdfPlace] = useState({});
+  const togglePdfHideMode = () => { setPdfPlace({}); setPdfHideMode(m => !m); };
   const toggleHidePdf = async (variants) => {
     const hide = !variants.every(v => v.hideInPdf);
     const ids = new Set(variants.map(v => String(v._id)));
+    setPdfPlace(prev => ({
+      ...Object.fromEntries(variants.map(v => [String(v._id), Boolean(v.hideInPdf)])),
+      ...prev,   // помним самое первое место, а не последнее нажатие
+    }));
     setProducts(prev => prev.map(p => (ids.has(String(p._id)) ? { ...p, hideInPdf: hide } : p)));
     try {
       await Promise.all([...ids].map(id => adminUpdateProduct(id, { hideInPdf: hide })));
@@ -1867,6 +1880,25 @@ function SetCatalogPanel({ brandKey, setSlug, onClose, accentOverride, titleOver
 
   // Общая переменная для групп — теперь только categoryGroups
   const accordionGroups = categoryGroups;
+
+  // То, что на экране: сверху актуальные карточки, а скрытые из PDF — одним
+  // разделом в самом низу, по категориям в том же порядке. PDF, пункты выбора и
+  // порядок по-прежнему считаются от accordionGroups — на них раздел не влияет.
+  const displayGroups = useMemo(() => {
+    if (!accordionGroups) return null;
+    const isHidden = ([, vs]) => vs.length > 0
+      && vs.every(v => pdfPlace[String(v._id)] ?? Boolean(v.hideInPdf));
+    const shown = accordionGroups
+      .map(([g, items]) => [g, items.filter(it => !isHidden(it))])
+      .filter(([, items]) => items.length > 0);
+    const byCat = new Map();
+    accordionGroups.forEach(([, items]) => items.filter(isHidden).forEach(it => {
+      const cat = it[1][0]?.category || 'Прочее';
+      if (!byCat.has(cat)) byCat.set(cat, []);
+      byCat.get(cat).push(it);
+    }));
+    return byCat.size ? [...shown, [PDF_HIDDEN_GROUP, [...byCat.values()].flat()]] : shown;
+  }, [accordionGroups, pdfPlace]);
   // Пункты PDF сета услуг — его настоящие разделы: названия категорий правят
   // на сайте («Услуга сварки»), и вписанный в код список переставал совпадать.
   const servicesPdfChoices = useMemo(
@@ -1877,12 +1909,18 @@ function SetCatalogPanel({ brandKey, setSlug, onClose, accentOverride, titleOver
   // Перетаскивание карточек. Ссылка на группы — через ref: колбэк живёт дольше
   // одного рендера, а замыкание на accordionGroups устаревало бы после каждого.
   const groupsRef = useRef([]);
-  groupsRef.current = accordionGroups || [];
+  groupsRef.current = { all: accordionGroups || [], shown: displayGroups || [] };
   const reorderProduct = useCallback((cat, from, to) => {
-    const group = groupsRef.current.find(([name]) => name === cat);
-    if (!group) return;
-    const names = group[1].map(([name]) => name);
-    setProdOrder(prev => ({ ...prev, [cat]: moveItem(names, from, to) }));
+    const namesOf = groups => (groups.find(([name]) => name === cat)?.[1] || []).map(([name]) => name);
+    const shown = namesOf(groupsRef.current.shown);
+    if (!shown.length) return;
+    // Тащат среди видимых карточек; скрытые из PDF остаются в порядке на своих
+    // местах, чтобы вернуться туда же, когда отметку снимут.
+    const moved = moveItem(shown, from, to);
+    const isShown = new Set(shown);
+    let i = 0;
+    const names = namesOf(groupsRef.current.all).map(n => (isShown.has(n) ? moved[i++] : n));
+    setProdOrder(prev => ({ ...prev, [cat]: names }));
   }, []);
   const cardDrag = useCardDrag(reorderProduct);
 
@@ -1893,6 +1931,8 @@ function SetCatalogPanel({ brandKey, setSlug, onClose, accentOverride, titleOver
   const catNames = (accordionGroups || [])
     .map(([n]) => n)
     .filter(n => n !== 'Нет в наличии' && n !== 'Прочее');
+  // Категории, которые видно сверху: где скрыто всё, заголовка нет, и стрелки её перешагивают
+  const shownCats = (displayGroups || []).map(([n]) => n).filter(n => catNames.includes(n));
 
   function startEdit() {
     // Снимок — то, что видно сейчас: автоматический порядок становится
@@ -1945,7 +1985,8 @@ function SetCatalogPanel({ brandKey, setSlug, onClose, accentOverride, titleOver
   // мимо десятков карточек неудобно. Сами карточки — перетаскиванием.
   const moveCategory = (name, dir) => {
     const from = catOrder.indexOf(name);
-    const to   = from + dir;
+    let to     = from + dir;
+    while (catOrder[to] !== undefined && !shownCats.includes(catOrder[to])) to += dir;
     if (from < 0 || to < 0 || to >= catOrder.length) return;
     setCatOrder(moveItem(catOrder, from, to));
   };
@@ -2240,7 +2281,7 @@ function SetCatalogPanel({ brandKey, setSlug, onClose, accentOverride, titleOver
 
             {/* Какие карточки не печатать в PDF-каталоге — выбирают прямо на сетке */}
             {canEdit && !editMode && (
-              <button onClick={() => setPdfHideMode(m => !m)}
+              <button onClick={togglePdfHideMode}
                 title="Отметить карточки, которые не попадут в PDF-каталог"
                 style={{
                   padding: '7px 12px', borderRadius: 9, cursor: 'pointer', whiteSpace: 'nowrap',
@@ -2606,39 +2647,42 @@ function SetCatalogPanel({ brandKey, setSlug, onClose, accentOverride, titleOver
                 }
               `}</style>
               <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-                {accordionGroups.map(([groupName, groupItems], groupIdx) => {
+                {displayGroups.map(([groupName, groupItems], groupIdx) => {
                   // в списке строк вариантов нет — склеенные позиции разворачиваем обратно
                   const items = mergesVariants ? groupItems.flatMap(([n, vs]) => (vs.length > 1 ? vs.map(v => [v.name, [v]]) : [[n, vs]])) : groupItems;
                   const isOpen = openGroups[groupName] ?? false;
                   const isOutOfStockGroup = groupName === 'Нет в наличии';
-                  const byTubeSize = setSlug === TUBES_SET
+                  const isPdfHiddenGroup = groupName === PDF_HIDDEN_GROUP;
+                  // разделы внизу: собраны из разных категорий, их не двигают и не переименовывают
+                  const isTailGroup = isOutOfStockGroup || isPdfHiddenGroup;
+                  const byTubeSize = setSlug === TUBES_SET && !isPdfHiddenGroup
                     && new Set(items.map(([, v]) => tubeSizeOf(v[0]))).size > 1;
                   return (
                     <div
                       key={groupName}
                       data-category={groupName}
                       className="tube-accordion-group"
-                      style={{ animation: `tubeAccordionSlideIn 0.4s ease ${groupIdx * 0.08}s both`, marginTop: isOutOfStockGroup ? 24 : 0 }}
+                      style={{ animation: `tubeAccordionSlideIn 0.4s ease ${groupIdx * 0.08}s both`, marginTop: isTailGroup ? 24 : 0 }}
                     >
                       <div
                         className={`tube-accordion-header ${isOpen ? 'open' : ''}`}
                         onClick={() => setOpenGroups(prev => ({ ...prev, [groupName]: !prev[groupName] }))}
-                        style={{ opacity: isOutOfStockGroup ? 0.7 : 1 }}
+                        style={{ opacity: isTailGroup ? 0.7 : 1 }}
                       >
                         <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
                           <div className={`tube-accordion-icon ${isOpen ? 'open' : ''}`}>▶</div>
-                          {editMode && !isOutOfStockGroup && groupName !== 'Прочее' && (
+                          {editMode && !isTailGroup && groupName !== 'Прочее' && (
                             <MoveArrows
                               onUp={() => moveCategory(groupName, -1)}
                               onDown={() => moveCategory(groupName, 1)}
-                              canUp={catOrder.indexOf(groupName) > 0}
-                              canDown={catOrder.indexOf(groupName) < catOrder.length - 1}
+                              canUp={shownCats.indexOf(groupName) > 0}
+                              canDown={shownCats.indexOf(groupName) < shownCats.length - 1}
                             />
                           )}
                           <span className="tube-accordion-title">
                             <CategoryName
                               name={groupName}
-                              editable={editMode && !isOutOfStockGroup && groupName !== 'Прочее'}
+                              editable={editMode && !isTailGroup && groupName !== 'Прочее'}
                               busy={renamingCat === groupName}
                               onRename={next => renameCategory(groupName, next)}
                             />
@@ -2655,9 +2699,11 @@ function SetCatalogPanel({ brandKey, setSlug, onClose, accentOverride, titleOver
                           const stockInfo = getStockInfo(primary, country);
                           const hasStock = stockInfo.hasStock;
                           const stockLabel = stockInfo.label;
-                          const catHead = isOutOfStockGroup ? outCatHead(items, itemIdx) : null;
+                          const catHead = isTailGroup ? outCatHead(items, itemIdx) : null;
+                          const draggable = editMode && !isPdfHiddenGroup;
                           return (
-                            <Fragment key={name}>
+                            // название повторяется у вариантов и в сборных разделах — ключ по товару
+                            <Fragment key={primary._id}>
                             {catHead && (
                               <div style={{
                                 display: 'flex', alignItems: 'center', gap: 10,
@@ -2683,11 +2729,11 @@ function SetCatalogPanel({ brandKey, setSlug, onClose, accentOverride, titleOver
                               ref={el => cardDrag.register(groupName, itemIdx, el)}
                               className="tube-item"
                               onClick={() => { if (!editMode) setDetailProduct(primary); }}
-                              onPointerDown={editMode ? cardDrag.start(groupName, itemIdx) : undefined}
+                              onPointerDown={draggable ? cardDrag.start(groupName, itemIdx) : undefined}
                               style={{ animation: isOpen ? `tubeItemFadeIn 0.3s ease ${itemIdx * 0.03}s both` : 'none',
-                                opacity: isOutOfStockGroup ? 0.5 : 1,
-                                cursor: editMode ? 'grab' : 'pointer',
-                                touchAction: editMode ? 'none' : undefined,
+                                opacity: isOutOfStockGroup || (isPdfHiddenGroup && !hasStock) ? 0.5 : 1,
+                                cursor: draggable ? 'grab' : 'pointer',
+                                touchAction: draggable ? 'none' : undefined,
                                 ...(cardDrag.styleFor(groupName, itemIdx) || {}) }}
                             >
                               <ProductImage product={primary} size={80} className="tube-item-img" />
@@ -2777,25 +2823,30 @@ function SetCatalogPanel({ brandKey, setSlug, onClose, accentOverride, titleOver
                   из каталога. Порядок сохранится только по кнопке «Сохранить порядок».
                 </div>
               )}
-              {accordionGroups.map(([groupName, items]) => {
+              {displayGroups.map(([groupName, items]) => {
                 const isOutOfStock = groupName === 'Нет в наличии';
+                const isPdfHiddenGroup = groupName === PDF_HIDDEN_GROUP;
+                // разделы внизу: собраны из разных категорий, их не двигают и не переименовывают
+                const isTailGroup = isOutOfStock || isPdfHiddenGroup;
+                // Карточки «Не в PDF» не перетаскивают: их место — порядок своей категории
+                const draggable = editMode && !isPdfHiddenGroup;
                 // Разбивка по сечению нужна только там, где сечений в категории несколько;
                 // когда сечение — одна карточка со строками толщин, заголовок над ней лишний
-                const byTubeSize = setSlug === TUBES_SET && !mergesVariants
+                const byTubeSize = setSlug === TUBES_SET && !mergesVariants && !isPdfHiddenGroup
                   && new Set(items.map(([, v]) => tubeSizeOf(v[0]))).size > 1;
                 // «Прочее» и «Нет в наличии» всегда последние — их не двигаем.
-                const catDraggable = editMode && !isOutOfStock && groupName !== 'Прочее';
+                const catDraggable = editMode && !isTailGroup && groupName !== 'Прочее';
                 return (
-                <div key={groupName} data-category={groupName} style={{ marginTop: isOutOfStock ? 24 : 0 }}>
+                <div key={groupName} data-category={groupName} style={{ marginTop: isTailGroup ? 24 : 0 }}>
                   <div style={{
                     fontSize: 14,
                     fontWeight: 800,
-                    color: isOutOfStock ? '#999' : '#1c1c1c',
+                    color: isPdfHiddenGroup ? '#dc2626' : isOutOfStock ? '#999' : '#1c1c1c',
                     textTransform: 'uppercase',
                     letterSpacing: 0.5,
                     marginBottom: 12,
                     paddingBottom: 8,
-                    borderBottom: `2px solid ${isOutOfStock ? '#e0e0e0' : accent}`,
+                    borderBottom: `2px solid ${isTailGroup ? '#e0e0e0' : accent}`,
                     display: 'flex',
                     alignItems: 'center',
                     gap: 10,
@@ -2805,8 +2856,8 @@ function SetCatalogPanel({ brandKey, setSlug, onClose, accentOverride, titleOver
                       <MoveArrows
                         onUp={() => moveCategory(groupName, -1)}
                         onDown={() => moveCategory(groupName, 1)}
-                        canUp={catOrder.indexOf(groupName) > 0}
-                        canDown={catOrder.indexOf(groupName) < catOrder.length - 1}
+                        canUp={shownCats.indexOf(groupName) > 0}
+                        canDown={shownCats.indexOf(groupName) < shownCats.length - 1}
                       />
                     )}
                     <CategoryName
@@ -2832,7 +2883,8 @@ function SetCatalogPanel({ brandKey, setSlug, onClose, accentOverride, titleOver
                       const showBadge  = STATUS_BADGE[primary.productStatus];
                       const cover      = coverOf(variants);
                       const hasColorOnly = isSwatch(primary.color) && !cover.images?.[0];
-                      const cardOpacity = isOutOfStock ? 0.5 : (stockInfo.isKitMissing ? 0.5 : 1);
+                      const isOut = isOutOfStock || (isPdfHiddenGroup && !variants.some(v => isProductAvailable(v, country)));
+                      const cardOpacity = isOut ? 0.5 : (stockInfo.isKitMissing ? 0.5 : 1);
                       // Варианты HOME — строками под карточкой, у каждого свой остаток
                       // Строками — только те варианты, что есть: «Нет» в списке лишь
                       // мешает. Остался один — обычная карточка (он первый, он и primary).
@@ -2842,9 +2894,9 @@ function SetCatalogPanel({ brandKey, setSlug, onClose, accentOverride, titleOver
                       const variantRows = mergesVariants && inStockVariants.length > 1;
                       const prices = variantRows ? inStockVariants.map(v => getPrice(v, priceMode) || 0) : [];
                       const samePrice = !variantRows || prices.every(x => x === prices[0]);
-                      const catHead = isOutOfStock ? outCatHead(items, idx) : null;
+                      const catHead = isTailGroup ? outCatHead(items, idx) : null;
                       return (
-                        <Fragment key={name}>
+                        <Fragment key={primary._id}>
                         {catHead && (
                           <div style={{
                             gridColumn: '1 / -1', display: 'flex', alignItems: 'center', gap: 10,
@@ -2872,14 +2924,14 @@ function SetCatalogPanel({ brandKey, setSlug, onClose, accentOverride, titleOver
                           // В режиме правки карточка тащится, а не открывается:
                           // иначе каждое перетаскивание кончалось бы модалкой товара.
                           onClick={() => { if (editMode) return; if (pdfHideMode) toggleHidePdf(variants); else setDetailProduct(primary); }}
-                          onPointerDown={editMode ? cardDrag.start(groupName, idx) : undefined}
-                          className={editMode ? 'set-jiggle' : undefined}
+                          onPointerDown={draggable ? cardDrag.start(groupName, idx) : undefined}
+                          className={draggable ? 'set-jiggle' : undefined}
                           style={{ border: '1px solid #e8e8e8', borderRadius: 12, overflow: 'hidden',
                             background: '#fff', boxShadow: '0 1px 4px rgba(0,0,0,.05)',
-                            cursor: editMode ? 'grab' : 'pointer', transition: 'box-shadow .15s',
+                            cursor: draggable ? 'grab' : 'pointer', transition: 'box-shadow .15s',
                             opacity: cardOpacity, position: 'relative',
                             // на тач-экране палец должен тащить карточку, а не листать страницу
-                            touchAction: editMode ? 'none' : undefined,
+                            touchAction: draggable ? 'none' : undefined,
                             // Фазу качания сдвигаем по позиции, иначе вся сетка
                             // дёргается синхронно и это читается как дрожь экрана.
                             animationDelay: `${(idx % 7) * 45}ms`,
