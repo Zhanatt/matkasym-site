@@ -22,6 +22,7 @@ const stockFeedSchema = new Schema({
   priceKeep:     [{ _id: false, id: String, type: { type: String }, price: Number }],
   // Скрипт запускается по расписанию раз в everyHours (0 — только руками, ждать посылок незачем)
   everyHours: { type: Number, default: 0 },
+  runAt:      { type: [String], default: [] },                // а если по часам — в какие: ['09:00', '18:00']
   heardAt:   { type: Date, default: null },                   // последняя посылка, кроме пробных
   silentAt:  { type: Date, default: null },                   // когда сообщили, что посылок нет
 }, { timestamps: true });

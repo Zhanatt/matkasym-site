@@ -17,6 +17,7 @@ async function stand(db, mode = 'preview') {
   const s = makeStand(db, undefined, { withFeed: true });
   const key = await s.feed.newKey('matkasym');
   s.state.feeds[0].mode = mode;
+  s.key = key;
   // Скрипт 1С шлёт — сайт принимает: как в маршруте, но без сети
   s.exchange = async (w, how = 'send', opts = {}) => {
     let sent;
@@ -270,7 +271,8 @@ test('1С замолчала: одно сообщение за остановк�
   await s.exchange(world(), 'send');                                   // отправили руками — расписания ещё нет
   at(noon, 100); assert.equal(await check(noon), 0);
 
-  await s.exchange(world(), 'auto');
+  const hourly = { settings: { 'Ключ сайта': s.key, 'Раз в сколько часов': '3' } };
+  await s.exchange(world(), 'auto', hourly);
   assert.equal(f.everyHours, 3);
   at(noon, 6); assert.equal(await check(noon), 0, 'один пропуск — ещё не остановка');
   const night = new Date('2026-12-24T18:00:00Z');
@@ -284,12 +286,45 @@ test('1С замолчала: одно сообщение за остановк�
 
   await s.exchange(world(), 'try');
   assert.ok(f.silentAt, 'проба тишину не прерывает');
-  await s.exchange(world(), 'auto');
+  await s.exchange(world(), 'auto', hourly);
   assert.equal(f.silentAt, null);
   at(noon, 8); await check(noon);
   assert.equal(quiet(), 2, 'новая остановка — новое сообщение');
   f.silentAt = null; f.mode = 'off';
   assert.equal(await check(noon), 0, 'обмен выключен — не ждём');
+});
+
+test('утром и вечером: ночь — не тишина, пропущены оба запуска — сообщение со временем', async () => {
+  const s = await stand(cards()), f = s.state.feeds[0];
+  await s.exchange(world(), 'auto');
+  assert.equal(f.everyHours, 12); assert.deepEqual([...f.runAt], ['09:00', '18:00']);
+  assert.equal((await s.feed.overview())[0].rhythm, 'каждый день в 09:00 и в 18:00');
+  const bishkek = (d, h) => new Date(Date.UTC(2026, 11, d, h - 6));
+  const check = d => s.quiet(() => s.feed.checkSilence(d));
+  f.heardAt = bishkek(24, 18);
+  assert.equal(await check(bishkek(25, 9)), 0, 'утром до запуска');
+  assert.equal(await check(bishkek(25, 18)), 0, 'пропущен один');
+  assert.equal(await check(bishkek(25, 20)), 1, 'пропущены оба');
+  assert.match(s.state.sent.at(-1), /Должны приходить каждый день в 09:00 и в 18:00\./);
+
+  await s.exchange(world(), 'auto', { settings: { 'Ключ сайта': s.key, 'Раз в сколько часов': '6' } });
+  assert.equal(f.runAt.length, 0); assert.equal((await s.feed.overview())[0].rhythm, 'раз в 6 ч');
+});
+
+test('скрипт: расписание по часам', () => {
+  const plan = settings => { const r = runScript({ input: ['4', 'S\\o'], settings }); return { ...r, xml: r.files[DIR + 'raspisanie.xml'] || '' }; };
+  const starts = r => [...r.xml.matchAll(/<CalendarTrigger><StartBoundary>\d{4}-\d\d-\d\dT(\d\d:\d\d):00<\/StartBoundary><Enabled>true<\/Enabled><ScheduleByDay><DaysInterval>1<\/DaysInterval><\/ScheduleByDay><\/CalendarTrigger>/g)].map(m => m[1]);
+  const usual = plan({});
+  assert.deepEqual(starts(usual), ['09:00', '18:00']);
+  assert.ok(!usual.xml.includes('<Repetition>') && usual.xml.includes('<BootTrigger>') && usual.xml.includes('<StartWhenAvailable>true<'));
+  assert.match(usual.out, /каждый день в 09:00 и в 18:00 по часам этого компьютера, сейчас на них \d\d:\d\d/);
+  assert.deepEqual(starts(plan({ 'Время запуска': '19.30; 8:15;8:15', 'Раз в сколько часов': '3' })), ['08:15', '19:30'], 'время главнее часов');
+  assert.equal(starts(plan({ 'Раз в сколько часов': '3' })).length, 0);
+  for (const bad of ['утром', '25:00', '9', '09:60']) { const r = plan({ 'Время запуска': bad }); assert.equal(r.code, 1, bad); assert.match(r.out, /пишется так: 09:00; 18:00/); }
+
+  const every = at => { let b; runScript({ mode: 'auto', world: world(), settings: { 'Время запуска': at }, site: q => { b = JSON.parse(q.body); return { status: 200, headers: { 'X-Feed-Status': 'applied' }, body: '' }; } }); return b.every; };
+  assert.equal(every('09:00'), 24);
+  assert.equal(every('9:00; 12:00; 15:00; 18:00'), 8, 'ночной перерыв 15 часов тревогу не поднимает');
 });
 
 test('скрипт: без человека ждёт сервер 1С, но не при неверном пароле', () => {

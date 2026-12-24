@@ -28,8 +28,11 @@ var EXIT_NO_COM = 32;
 var EXIT_RETRY  = { check: 41, 'try': 42, send: 43, auto: 44 };
 
 var TASK_XML   = DIR + 'raspisanie.xml';
-var EVERY      = 'Раз в сколько часов';   // необязательная настройка: в старых файлах её нет
-var EVERY_DEF  = 3;
+// Когда запускаться: по часам каждый день или, вместо этого, через равные промежутки.
+// Обе строки необязательные, в старых файлах их нет
+var AT         = 'Время запуска';
+var AT_DEF     = '09:00; 18:00';          // начало и конец рабочего дня
+var EVERY      = 'Раз в сколько часов';
 var WAIT_TIMES = 5, WAIT_MINUTES = 3;     // после включения компьютера 1С поднимается не сразу
 
 var fso = new ActiveXObject('Scripting.FileSystemObject');
@@ -174,7 +177,7 @@ var FIELDS = [
   ['Адрес сайта', 'https://matkasym-site.onrender.com'],
   ['База на сайте', 'matkasym'],
   ['Ключ сайта', ''],
-  [EVERY, String(EVERY_DEF)]
+  [AT, AT_DEF]
 ];
 
 /**
@@ -209,16 +212,32 @@ function readSettings(needKey) {
   if (!out['Сервер 1С'] && !out['Счета']) out = parseSettings(readText(0));   // Блокнот сохранил не в Юникоде
   var empty = [];
   each(FIELDS, function (x) {
-    if (!out[x[0]] && x[0] !== 'Пароль 1С' && x[0] !== EVERY && (needKey || x[0] !== 'Ключ сайта')) empty.push(x[0]);
+    if (!out[x[0]] && x[0] !== 'Пароль 1С' && x[0] !== AT && (needKey || x[0] !== 'Ключ сайта')) empty.push(x[0]);
   });
   SECRETS = [out['Пароль 1С'], out['Ключ сайта']];
   if (empty.length) throw fail('В файле ' + SETTINGS + ' не заполнено: ' + empty.join(', ') + '.');
   return out;
 }
-function everyHours(s) {
-  var n = Number(s[EVERY] || EVERY_DEF);
-  if (!(n >= 1 && n <= 24 && n === Math.floor(n))) throw fail('В файле ' + SETTINGS + ' «' + EVERY + '» должно быть целым числом от 1 до 24.');
-  return n;
+/** Расписание: { at: ['09:00', '18:00'] } или { hours: 3 }; every — раз в сколько часов ждать посылку сайту */
+function timing(s) {
+  if (s[EVERY] && !s[AT]) {
+    var n = Number(s[EVERY]);
+    if (!(n >= 1 && n <= 24 && n === Math.floor(n))) throw fail('В файле ' + SETTINGS + ' «' + EVERY + '» должно быть целым числом от 1 до 24.');
+    return { hours: n, every: n, text: 'раз в ' + n + ' ч' };
+  }
+  var at = [], mins = [], last = '';
+  each(list(s[AT] || AT_DEF), function (x) {
+    var m = /^(\d{1,2})[:.](\d\d)$/.exec(x);
+    if (!m || Number(m[1]) > 23 || Number(m[2]) > 59) throw fail('В файле ' + SETTINGS + ' «' + AT + '» пишется так: ' + AT_DEF);
+    at.push(two(Number(m[1])) + ':' + m[2]);
+  });
+  at.sort();
+  at = at.join(' ').replace(/(\d\d:\d\d)( \1)+/g, '$1').split(' ');
+  each(at, function (x) { mins.push(Number(x.substring(0, 2)) * 60 + Number(x.substring(3))); });
+  // Сайт бьёт тревогу через два таких срока. Обычная ночь между вечером и утром тревогой быть не должна
+  var gap = mins[0] + 1440 - mins[mins.length - 1];
+  each(mins, function (m, i) { if (i) gap = Math.max(gap, m - mins[i - 1]); });
+  return { at: at, every: Math.max(Math.ceil(24 / at.length), Math.ceil(gap / 120)), text: 'каждый день в ' + at.join(' и в ') };
 }
 function readText(format) {
   var f = fso.OpenTextFile(SETTINGS, 1, false, format);
@@ -693,20 +712,23 @@ function send(s, batch, dryRun) {
  *   SYSTEM нельзя — папку может менять не только администратор.
  */
 function schedule(s, now) {
-  var hours = everyHours(s), sh = new ActiveXObject('WScript.Shell');
+  var when = timing(s), sh = new ActiveXObject('WScript.Shell');
   WScript.Echo('Служебная учётная запись Windows для обмена, как СЕРВЕР\\имя или ДОМЕН\\имя:');
   var user = trim(WScript.StdIn.ReadLine());
   if (!/^[^\\\/"%]+\\[^\\\/"%]+$/.test(user)) throw fail('Учётную запись нужно написать полностью, например SERVER\\matkasym-obmen.');
   if (/\\(system|система)$/i.test(user)) throw fail('От имени SYSTEM запускать нельзя: файл в этой папке может изменить не только администратор.');
   var esc  = function (x) { return x.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;'); };
   var day  = now.getFullYear() + '-' + two(now.getMonth() + 1) + '-' + two(now.getDate());
+  var start = function (time) { return '<StartBoundary>' + day + 'T' + time + ':00</StartBoundary><Enabled>true</Enabled>'; };
+  var triggers = [];
+  if (when.hours) triggers.push('    <TimeTrigger><Repetition><Interval>PT' + when.hours + 'H</Interval><StopAtDurationEnd>false</StopAtDurationEnd></Repetition>' + start('08:00') + '</TimeTrigger>');
+  else each(when.at, function (x) { triggers.push('    <CalendarTrigger>' + start(x) + '<ScheduleByDay><DaysInterval>1</DaysInterval></ScheduleByDay></CalendarTrigger>'); });
   var xml = [
     '<?xml version="1.0" encoding="UTF-16"?>',
     '<Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">',
     '  <RegistrationInfo><Description>Остатки и цены из 1С на сайт. Только читает 1С.</Description></RegistrationInfo>',
     '  <Triggers>',
-    '    <TimeTrigger><Repetition><Interval>PT' + hours + 'H</Interval><StopAtDurationEnd>false</StopAtDurationEnd></Repetition>' +
-      '<StartBoundary>' + day + 'T08:00:00</StartBoundary><Enabled>true</Enabled></TimeTrigger>',
+    triggers.join('\r\n'),
     '    <BootTrigger><Enabled>true</Enabled><Delay>PT10M</Delay></BootTrigger>',
     '  </Triggers>',
     '  <Principals><Principal id="Author"><UserId>' + esc(user) + '</UserId><LogonType>Password</LogonType><RunLevel>LeastPrivilege</RunLevel></Principal></Principals>',
@@ -727,7 +749,7 @@ function schedule(s, now) {
   f.Write(xml.join('\r\n'));
   f.Close();
   say('Готов файл расписания: ' + TASK_XML + '\n' +
-    'Раз в ' + hours + ' ч, а также через 10 минут после включения сервера. Само расписание ещё не включено.\n' +
+    'Запуск ' + when.text + ' по часам этого компьютера, сейчас на них ' + two(now.getHours()) + ':' + two(now.getMinutes()) + '. И ещё через 10 минут после включения сервера. Само расписание ещё не включено.\n' +
     'Администратор сервера включает его одной командой (командная строка от имени администратора):\n\n' +
     'schtasks /Create /TN "Ostatki na sait" /XML "' + TASK_XML + '" /RU "' + user + '" /RP * /F\n\n' +
     'Программа спросит пароль от «' + user + '».');
@@ -754,7 +776,7 @@ function run(mode) {
     got.batch.prices = prices.data;
     var units = readUnits(ib, s, got.src, got.batch.items, got.stocked, got.indexOf);
     // По этому сайт знает, что посылки идут по расписанию и когда их хватиться
-    if (mode === 'auto') got.batch.every = everyHours(s);
+    if (mode === 'auto') { var when = timing(s); got.batch.every = when.every; if (when.at) got.batch.at = when.at; }
     var b = got.batch, lines = ['Прочитано из 1С: ' + got.source];
     each(b.warehouses, function (w, i) { lines.push('  Склад «' + w + '»: ' + round2(b.check.totals[i])); });
     if (!b.warehouses.length) lines.push('  Нужных складов с остатками нет.');

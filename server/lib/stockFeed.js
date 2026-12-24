@@ -47,6 +47,7 @@ const BOT     = { name: 'Автообмен с 1С', email: '' };
  *   { v: 1, base, readAt, warehouses: [имя], folders: [[папка, подпапка…]],
  *     items: [[код, название, номер папки | -1, [остаток по складам], единица]],   — единицу сайт не читает, она для посредника
  *     check: { items, totals: [сумма по складам] },
+ *     every?, at?: из запуска по расписанию — раз в сколько часов ждать посылку и в какое время её шлют,
  *     prices?: { types: [{ key, name, currency }], rows: [[номер товара, розн., опт., дилер.]], counts } | { error } }
  * check скрипт считает отдельно при чтении: не сошлось — посылка неполная.
  */
@@ -73,9 +74,10 @@ function parseBatch(raw, base) {
     && totals.every((t, w) => Math.abs(t - Number(b.check.totals?.[w])) < 0.01);
   if (!same) throw new Error('Посылка неполная: суммы по складам не сходятся с 1С.');
   const every  = Number.isInteger(b.every) && b.every >= 1 && b.every <= 24 ? b.every : 0;
+  const at = every && Array.isArray(b.at) && b.at.length <= 24 && b.at.every(t => /^([01]\d|2[0-3]):[0-5]\d$/.test(t)) ? b.at : [];
   const readAt = new Date(b.readAt);
   return {
-    ...b, totals, every, prices: parsePrices(b.prices, b.items, base), readAt: isNaN(readAt) ? null : readAt,
+    ...b, totals, every, at, prices: parsePrices(b.prices, b.items, base), readAt: isNaN(readAt) ? null : readAt,
     stocked: b.items.filter(i => i[3].some(q => q > 0)).length,
   };
 }
@@ -187,7 +189,7 @@ async function handle(feed, raw, dryRun) {
   const base  = feed.base;
   const batch = parseBatch(raw, base);
   // Посылка дошла и читается: отсчёт тишины заново. Ручная отправка расписание не отменяет
-  if (!dryRun) await StockFeed.updateOne({ base }, { $set: { heardAt: new Date(), silentAt: null, ...(batch.every ? { everyHours: batch.every } : {}) } });
+  if (!dryRun) await StockFeed.updateOne({ base }, { $set: { heardAt: new Date(), silentAt: null, ...(batch.every ? { everyHours: batch.every, runAt: batch.at } : {}) } });
 
   const cards = await Product.find({ isKit: { $ne: true } }, '_id stockByBase codeByBase').lean();
   const owned = new Set(cards.map(p => String(p.codeByBase?.[base] || '').trim()).filter(Boolean));
@@ -311,7 +313,7 @@ async function overview() {
       base, label: BASES[base].label, mode: feed.mode, modeAt: feed.modeAt || null,
       hasKey: !!feed.keyHash, keyAt: feed.keyAt || null, canAuto: !!feed.baseline,
       priceMode: feed.priceMode || 'ask', canAutoPrices: !!feed.priceBaseline,
-      everyHours: feed.everyHours || 0, heardAt: feed.heardAt || null, silent: isSilent(feed),
+      rhythm: rhythm(feed), heardAt: feed.heardAt || null, silent: isSilent(feed),
       paused: feed.mode === 'auto' && !!(await rolledBack(feed)), runs,
     };
   }));
@@ -321,6 +323,9 @@ async function overview() {
 const dueAt = feed => (feed.everyHours && feed.heardAt && feed.mode !== 'off'
   ? new Date(new Date(feed.heardAt).getTime() + (feed.everyHours * LIMITS.silentRuns + 1) * 3600e3) : null);
 const isSilent = (feed, now = new Date()) => { const due = dueAt(feed); return !!due && now > due; };
+
+// Как должны приходить посылки, словами
+const rhythm = feed => (feed.runAt?.length ? `каждый день в ${feed.runAt.join(' и в ')}` : `раз в ${feed.everyHours} ч`);
 
 const bishkekHour = now => (now.getUTCHours() + 6) % 24;
 
@@ -340,7 +345,7 @@ async function checkSilence(now = new Date()) {
     if (!claim.modifiedCount) continue;
     const sent = await tellOwners([
       `🔕 <b>1С не присылает остатки «${BASES[feed.base].label}»</b>. Последние пришли ${stamp(new Date(feed.heardAt)).replace(/-(\d+)$/, ':$1')}.`, '',
-      `Должны приходить раз в ${feed.everyHours} ч. На сайте пока прежние остатки.`,
+      `Должны приходить ${rhythm(feed)}. На сайте пока прежние остатки.`,
       'Проверьте, включены ли сервер 1С и компьютер со скриптом. Причина записана в папке скрипта, в файле log\\ostatki.log.'].join('\n'));
     // Не дошло ни до кого — попробуем со следующим тиком
     if (sent) told++; else await StockFeed.updateOne({ base: feed.base }, { $set: { silentAt: null } });
