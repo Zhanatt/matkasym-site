@@ -23,6 +23,7 @@ const stockFeedSchema = new Schema({
   // Скрипт запускается по расписанию раз в everyHours (0 — только руками, ждать посылок незачем)
   everyHours: { type: Number, default: 0 },
   runAt:      { type: [String], default: [] },                // а если по часам — в какие: ['09:00', '18:00']
+  awaitBy:    { type: Date, default: null },                  // и к какому времени скрипт обещал следующую посылку
   heardAt:   { type: Date, default: null },                   // последняя посылка, кроме пробных
   silentAt:  { type: Date, default: null },                   // когда сообщили, что посылок нет
 }, { timestamps: true });

@@ -47,7 +47,7 @@ const BOT     = { name: 'Автообмен с 1С', email: '' };
  *   { v: 1, base, readAt, warehouses: [имя], folders: [[папка, подпапка…]],
  *     items: [[код, название, номер папки | -1, [остаток по складам], единица]],   — единицу сайт не читает, она для посредника
  *     check: { items, totals: [сумма по складам] },
- *     every?, at?: из запуска по расписанию — раз в сколько часов ждать посылку и в какое время её шлют,
+ *     every?, at?, awaitBy?: из запуска по расписанию — раз в сколько часов ждать посылку, в какое время её шлют и к какому сроку ждать следующую,
  *     prices?: { types: [{ key, name, currency }], rows: [[номер товара, розн., опт., дилер.]], counts } | { error } }
  * check скрипт считает отдельно при чтении: не сошлось — посылка неполная.
  */
@@ -75,9 +75,10 @@ function parseBatch(raw, base) {
   if (!same) throw new Error('Посылка неполная: суммы по складам не сходятся с 1С.');
   const every  = Number.isInteger(b.every) && b.every >= 1 && b.every <= 24 ? b.every : 0;
   const at = every && Array.isArray(b.at) && b.at.length <= 24 && b.at.every(t => /^([01]\d|2[0-3]):[0-5]\d$/.test(t)) ? b.at : [];
+  const by = new Date(at.length ? b.awaitBy : NaN), wait = by - Date.now();
   const readAt = new Date(b.readAt);
   return {
-    ...b, totals, every, at, prices: parsePrices(b.prices, b.items, base), readAt: isNaN(readAt) ? null : readAt,
+    ...b, totals, every, at, awaitBy: wait > -3600e3 && wait < 3 * 86400e3 ? by : null, prices: parsePrices(b.prices, b.items, base), readAt: isNaN(readAt) ? null : readAt,
     stocked: b.items.filter(i => i[3].some(q => q > 0)).length,
   };
 }
@@ -189,7 +190,7 @@ async function handle(feed, raw, dryRun) {
   const base  = feed.base;
   const batch = parseBatch(raw, base);
   // Посылка дошла и читается: отсчёт тишины заново. Ручная отправка расписание не отменяет
-  if (!dryRun) await StockFeed.updateOne({ base }, { $set: { heardAt: new Date(), silentAt: null, ...(batch.every ? { everyHours: batch.every, runAt: batch.at } : {}) } });
+  if (!dryRun) await StockFeed.updateOne({ base }, { $set: { heardAt: new Date(), silentAt: null, ...(batch.every ? { everyHours: batch.every, runAt: batch.at, awaitBy: batch.awaitBy } : {}) } });
 
   const cards = await Product.find({ isKit: { $ne: true } }, '_id stockByBase codeByBase').lean();
   const owned = new Set(cards.map(p => String(p.codeByBase?.[base] || '').trim()).filter(Boolean));
@@ -320,8 +321,14 @@ async function overview() {
 }
 
 // Посылки ждём до этого срока. Час сверху — на ожидание сервера 1С и саму отправку
-const dueAt = feed => (feed.everyHours && feed.heardAt && feed.mode !== 'off'
-  ? new Date(new Date(feed.heardAt).getTime() + (feed.everyHours * LIMITS.silentRuns + 1) * 3600e3) : null);
+const dueAt = feed => {
+  if (!feed.everyHours || !feed.heardAt || feed.mode === 'off') return null;
+  const heard = new Date(feed.heardAt).getTime();
+  if (!feed.awaitBy) return new Date(heard + (feed.everyHours * LIMITS.silentRuns + 1) * 3600e3);
+  let by = new Date(feed.awaitBy).getTime();
+  while (by <= heard) by += 86400e3;                          // после этого срока прислали руками
+  return new Date(by + 3600e3);
+};
 const isSilent = (feed, now = new Date()) => { const due = dueAt(feed); return !!due && now > due; };
 
 // Как должны приходить посылки, словами

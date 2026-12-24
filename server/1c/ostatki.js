@@ -31,7 +31,7 @@ var TASK_XML   = DIR + 'raspisanie.xml';
 // Когда запускаться: по часам каждый день или, вместо этого, через равные промежутки.
 // Обе строки необязательные, в старых файлах их нет
 var AT         = 'Время запуска';
-var AT_DEF     = '09:00; 18:00';          // начало и конец рабочего дня
+var AT_DEF     = '09:00';
 var EVERY      = 'Раз в сколько часов';
 var WAIT_TIMES = 5, WAIT_MINUTES = 3;     // после включения компьютера 1С поднимается не сразу
 
@@ -225,19 +225,24 @@ function timing(s) {
     if (!(n >= 1 && n <= 24 && n === Math.floor(n))) throw fail('В файле ' + SETTINGS + ' «' + EVERY + '» должно быть целым числом от 1 до 24.');
     return { hours: n, every: n, text: 'раз в ' + n + ' ч' };
   }
-  var at = [], mins = [], last = '';
+  var at = [], bad = fail('В файле ' + SETTINGS + ' «' + AT + '» пишется так: 09:00 или 09:00; 18:00');
   each(list(s[AT] || AT_DEF), function (x) {
     var m = /^(\d{1,2})[:.](\d\d)$/.exec(x);
-    if (!m || Number(m[1]) > 23 || Number(m[2]) > 59) throw fail('В файле ' + SETTINGS + ' «' + AT + '» пишется так: ' + AT_DEF);
+    if (!m || Number(m[1]) > 23 || Number(m[2]) > 59) throw bad;
     at.push(two(Number(m[1])) + ':' + m[2]);
   });
+  if (!at.length) throw bad;
   at.sort();
   at = at.join(' ').replace(/(\d\d:\d\d)( \1)+/g, '$1').split(' ');
-  each(at, function (x) { mins.push(Number(x.substring(0, 2)) * 60 + Number(x.substring(3))); });
-  // Сайт бьёт тревогу через два таких срока. Обычная ночь между вечером и утром тревогой быть не должна
-  var gap = mins[0] + 1440 - mins[mins.length - 1];
-  each(mins, function (m, i) { if (i) gap = Math.max(gap, m - mins[i - 1]); });
-  return { at: at, every: Math.max(Math.ceil(24 / at.length), Math.ceil(gap / 120)), text: 'каждый день в ' + at.join(' и в ') };
+  return { at: at, every: Math.ceil(24 / at.length), text: 'каждый день в ' + at.join(' и в ') };
+}
+/** К какому времени сайту ждать посылку: ближайший запуск, а если их в день несколько — второй, один пропустить можно */
+function awaitBy(at, now) {
+  var left = at.length === 1 ? 1 : 2;
+  for (var d = 0; ; d++) for (var i = 0; i < at.length; i++) {
+    var t = new Date(now.getFullYear(), now.getMonth(), now.getDate() + d, Number(at[i].substring(0, 2)), Number(at[i].substring(3)));
+    if (t > now && !--left) return iso(t);
+  }
 }
 function readText(format) {
   var f = fso.OpenTextFile(SETTINGS, 1, false, format);
@@ -776,7 +781,7 @@ function run(mode) {
     got.batch.prices = prices.data;
     var units = readUnits(ib, s, got.src, got.batch.items, got.stocked, got.indexOf);
     // По этому сайт знает, что посылки идут по расписанию и когда их хватиться
-    if (mode === 'auto') { var when = timing(s); got.batch.every = when.every; if (when.at) got.batch.at = when.at; }
+    if (mode === 'auto') { var when = timing(s); got.batch.every = when.every; if (when.at) { got.batch.at = when.at; got.batch.awaitBy = awaitBy(when.at, new Date()); } }
     var b = got.batch, lines = ['Прочитано из 1С: ' + got.source];
     each(b.warehouses, function (w, i) { lines.push('  Склад «' + w + '»: ' + round2(b.check.totals[i])); });
     if (!b.warehouses.length) lines.push('  Нужных складов с остатками нет.');
