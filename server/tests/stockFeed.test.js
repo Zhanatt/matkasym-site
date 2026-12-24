@@ -296,12 +296,14 @@ test('1С замолчала: одно сообщение за остановк�
 });
 
 const bishkek = (d, h, m = 0) => new Date(Date.UTC(2026, 11, d, h - 6, m));
+const once  = { 'Время запуска': '09:00' };
 const twice = { 'Время запуска': '09:00; 18:00' };
+const DAY   = ['09:00', '11:00', '13:00', '15:00', '17:00', '18:30'];
 
 test('раз в день: не пришла к сроку — сообщение в тот же день, одно', async () => {
   const s = await stand(cards()), f = s.state.feeds[0];
   const check = d => s.quiet(() => s.feed.checkSilence(d));
-  await s.exchange(world(), 'auto');
+  await s.exchange(world(), 'auto', { settings: { 'Ключ сайта': s.key, ...once } });
   assert.deepEqual([...f.runAt], ['09:00']);
   const wait = f.awaitBy - Date.now();
   assert.ok(wait > 0 && wait <= 86400e3, 'ждём ближайшее 09:00');
@@ -337,13 +339,38 @@ test('утром и вечером: ночь — не тишина, пропущ
   assert.equal((await s.feed.overview())[0].rhythm, 'раз в 6 ч');
 });
 
-test('скрипт: расписание по часам, без настройки — раз в день в 09:00', () => {
+test('каждые два часа в рабочее время: один пропуск и ночь — не тишина, два подряд — сообщение', async () => {
+  const s = await stand(cards()), f = s.state.feeds[0];
+  const check = d => s.quiet(() => s.feed.checkSilence(d));
+  await s.exchange(world(), 'auto');                                   // без настройки
+  assert.deepEqual([...f.runAt], DAY);
+  assert.equal((await s.feed.overview())[0].rhythm, 'каждый день в 09:00, 11:00, 13:00, 15:00, 17:00 и в 18:30');
+  // [последняя посылка, срок от скрипта, ещё молчим, уже пишем]
+  for (const [heard, by, calm, alarm] of [
+    [bishkek(24, 9, 3), bishkek(24, 13), bishkek(24, 13, 55), bishkek(24, 14, 5)],      // встала днём
+    [bishkek(24, 17, 3), bishkek(25, 9), bishkek(25, 9, 55), bishkek(25, 10, 5)],
+    [bishkek(24, 18, 33), bishkek(25, 11), bishkek(25, 11, 55), bishkek(25, 12, 5)],    // не проснулась утром
+  ]) {
+    Object.assign(f, { heardAt: heard, awaitBy: by, silentAt: null });
+    assert.equal(await check(calm), 0); assert.equal(await check(alarm), 1); assert.equal(await check(alarm), 0);
+  }
+});
+
+test('скрипт: срок ожидания — второй запуск вперёд, и через ночь тоже', () => {
+  const src = require('fs').readFileSync(require('path').join(__dirname, '../1c/ostatki.js'), 'utf8');
+  const awaitBy = new Function('iso', 'return ' + /function awaitBy[\s\S]*?\n}\n/.exec(src)[0])(t => [t.getDate(), t.getHours(), t.getMinutes()].join(' '));
+  const at = (h, m) => awaitBy(DAY, new Date(2026, 11, 24, h, m));
+  assert.deepEqual([at(9, 3), at(17, 3), at(18, 33), at(8, 0)], ['24 13 0', '25 9 0', '25 11 0', '24 11 0']);
+});
+
+test('скрипт: расписание по часам, без настройки — каждые два часа в рабочее время', () => {
   const plan = settings => { const r = runScript({ input: ['4', 'S\\o'], settings }); return { ...r, xml: r.files[DIR + 'raspisanie.xml'] || '' }; };
   const starts = r => [...r.xml.matchAll(/<CalendarTrigger><StartBoundary>\d{4}-\d\d-\d\dT(\d\d:\d\d):00<\/StartBoundary><Enabled>true<\/Enabled><ScheduleByDay><DaysInterval>1<\/DaysInterval><\/ScheduleByDay><\/CalendarTrigger>/g)].map(m => m[1]);
   const usual = plan({});
-  assert.deepEqual(starts(usual), ['09:00']);
+  assert.deepEqual(starts(usual), DAY);
+  assert.deepEqual(starts(plan(once)), ['09:00']);
   assert.ok(!usual.xml.includes('<Repetition>') && usual.xml.includes('<BootTrigger>') && usual.xml.includes('<StartWhenAvailable>true<'));
-  assert.match(usual.out, /каждый день в 09:00 по часам этого компьютера, сейчас на них \d\d:\d\d/);
+  assert.match(usual.out, /каждый день в 09:00, 11:00, 13:00, 15:00, 17:00 и в 18:30 по часам этого компьютера, сейчас на них \d\d:\d\d/);
   assert.deepEqual(starts(plan(twice)), ['09:00', '18:00']);
   assert.deepEqual(starts(plan({ 'Время запуска': '19.30; 8:15;8:15', 'Раз в сколько часов': '3' })), ['08:15', '19:30'], 'время главнее часов');
   assert.equal(starts(plan({ 'Раз в сколько часов': '3' })).length, 0);

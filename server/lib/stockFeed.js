@@ -340,7 +340,7 @@ const dueAt = feed => {
 const isSilent = (feed, now = new Date()) => { const due = dueAt(feed); return !!due && now > due; };
 
 // Как должны приходить посылки, словами
-const rhythm = feed => (feed.runAt?.length ? `каждый день в ${feed.runAt.join(' и в ')}` : `раз в ${feed.everyHours} ч`);
+const rhythm = feed => (feed.runAt?.length ? `каждый день в ${feed.runAt.join(', ').replace(/, ([^,]+)$/, ' и в $1')}` : `раз в ${feed.everyHours} ч`);
 
 const bishkekHour = now => (now.getUTCHours() + 6) % 24;
 
