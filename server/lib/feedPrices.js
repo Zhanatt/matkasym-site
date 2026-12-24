@@ -16,6 +16,7 @@ const PriceLog = require('../models/PriceLog');
 const LIMITS = {
   jumpUp:    1.5,    // подорожало больше чем в полтора раза или…
   jumpDown:  0.65,   // …подешевело больше чем на треть — такую цену смотрит человек
+  oddTimes:  5,      // во столько раз выбивается из остальных цен этого же товара — похоже на опечатку в 1С
   countDrop: 0.8,    // цен одного типа пришло меньше 80% прошлого раза — не пишем ничего
   massShare: 0.3,    // меняется больше 30% цен сразу — тоже
   massMin:   30,
@@ -59,7 +60,7 @@ function parsePrices(raw, items, base) {
  * Что изменится. → { list, quiet }
  *   list  — видимые изменения: { id, name, set, type, from, to, kind, inShop? }
  *           kind: hand — на сайте цена не из этого прайса (правили руками), new — цены не было,
- *           jump — отличается резко, usual — остальные;
+ *           jump — отличается резко, а у новой — не вяжется с другими ценами товара (odd), usual — остальные;
  *   quiet — цена на карточке та же, обновится только прайс базы.
  * keep — отказы человека: «оставить цену сайта», пока в 1С не сменится цена.
  */
@@ -67,21 +68,23 @@ function planPrices(prices, products, base, keep = []) {
   const kept = new Map(keep.map(k => [keyOf(k), k.price]));
   const cardNames = new Set(products.map(p => normName(p.fullName || p.name || '')));
   const list = [], quiet = [];
-  for (const { key: type } of prices.types) {
-    for (const p of products) {
-      const code = String(p.codeByBase?.[base] || '').trim();
-      // Код в 1С есть, а цены у него нет — не берём цену тёзки, остаётся нынешняя
-      const to = code && prices.codes.has(code)
-        ? prices.tables[type].priceByCode.get(code)
-        : findPrice(p, base, { ...prices.tables[type], cardNames });
-      if (!(to > 0)) continue;
+  for (const p of products) {
+    const code = String(p.codeByBase?.[base] || '').trim();
+    // Код в 1С есть, а цены у него нет — не берём цену тёзки, остаётся нынешняя
+    const all = prices.types.map(({ key: type }) => ({ type, to: code && prices.codes.has(code)
+      ? prices.tables[type].priceByCode.get(code)
+      : findPrice(p, base, { ...prices.tables[type], cardNames }) })).filter(c => c.to > 0);
+    for (const { type, to } of all) {
       const id = String(p._id), last = byBase(p, base, type), from = visible(p, base, type);
       if (kept.get(`${id}:${type}`) === to) continue;
       const c = { id, type, from, to, last };
       if (from === to) { if (last !== to) quiet.push(c); continue; }
       // last — цена 1С, которую сайт записал в прошлый раз. На карточке стоит другая — её правили у нас
-      const kind = !from ? 'new' : from !== last ? 'hand' : (to > from * LIMITS.jumpUp || to < from * LIMITS.jumpDown) ? 'jump' : 'usual';
-      list.push({ ...c, kind, name: p.fullName || p.name || '', set: p.set || '', stock: p.stock || 0 });
+      // Когда сравнить не с чем, сверяем с остальными ценами товара
+      const rest = from ? [] : all.filter(o => o.type !== type).map(o => o.to);
+      const odd  = rest.length > 0 && (to > Math.max(...rest) * LIMITS.oddTimes || to < Math.min(...rest) / LIMITS.oddTimes);
+      const kind = !from ? (odd ? 'jump' : 'new') : from !== last ? 'hand' : (to > from * LIMITS.jumpUp || to < from * LIMITS.jumpDown) ? 'jump' : 'usual';
+      list.push({ ...c, kind, ...(odd ? { odd: true } : {}), name: p.fullName || p.name || '', set: p.set || '', stock: p.stock || 0 });
     }
   }
   const order = ['hand', 'jump', 'new', 'usual'];
@@ -192,7 +195,7 @@ function describePrices(p) {
   const out = [`  ${head}${p.status === 'unchanged' ? '' : `: ${p.status === 'applied' ? p.written : p.changed}`}`];
   if (p.written && p.status === 'preview') out.push(`    уже записано: ${p.written}`);
   if (p.hand)  out.push(`    на сайте поставлены вручную, в 1С другие: ${p.hand}`);
-  if (p.jump)  out.push(`    отличаются резко: ${p.jump}`);
+  if (p.jump)  out.push(`    похоже на ошибку в 1С: ${p.jump}`);
   if (p.fresh) out.push(`    на сайте цены не было: ${p.fresh}`);
   return out;
 }
