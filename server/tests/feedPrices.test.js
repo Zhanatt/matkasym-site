@@ -241,3 +241,18 @@ test('проба цены только считает', async () => {
   await assert.rejects(s.apply([]), /сменил новый/);
   assert.equal(s.state.priceLogs.length, 0);
 });
+
+test('цена, которая не вяжется с остальными ценами товара, ждёт человека, даже если на сайте её не было', async () => {
+  const bad = 333333143.29;
+  const s = await stand([shaar('a', 'Кронштейн Т560-15', '1', { price: 0 }), shaar('b', 'Урна F1', '2', { price: 0 })]);
+  await s.exchange(world([item('1', 'Кронштейн Т560-15', 4400.6, bad, 2857.57), item('2', 'Урна F1', 15000, 12000, 11000)]));
+  const list = await s.list();
+  assert.deepEqual(list.filter(c => c.kind === 'jump').map(c => [c.id, c.type, c.odd]), [['a', 'wholesale', true]]);
+  assert.equal(list.filter(c => c.kind === 'new').length, 5);
+
+  // И в автозаписи: на сайте уже стоит цена из 1С, а в 1С появилась такая ошибка
+  await s.apply(list.filter(c => c.kind === 'new').map(c => `${c.id}:${c.type}`));
+  await s.prices.setPriceMode('matkasym', 'auto');
+  const r = await s.exchange(world([item('1', 'Кронштейн Т560-15', 4400.6, bad + 1, 2857.57), item('2', 'Урна F1', 15000, 12000, 11000)]));
+  assert.equal(r.prices.jump, 1); assert.equal(s.card('a').priceWholesale, 0);
+});

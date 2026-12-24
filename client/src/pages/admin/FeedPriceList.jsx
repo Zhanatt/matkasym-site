@@ -8,7 +8,7 @@ import { adminFeedPrices, adminApplyFeedPrices } from '../../api';
 const TYPE = { retail: 'розничная', wholesale: 'оптовая', dealer: 'дилерская' };
 const SECTIONS = [
   ['hand',  'На сайте цена не из 1С', 'Её поставили на сайте, а в 1С записана другая. Галочки сняты: останется цена сайта.', '#c0392b', false],
-  ['jump',  'Сильно отличаются', 'Больше чем в полтора раза вверх или на треть вниз. Проверьте, нет ли опечатки в 1С. Галочки сняты.', '#b45309', false],
+  ['jump',  'Похоже на ошибку', 'Цена изменилась больше чем в полтора раза вверх или на треть вниз либо не вяжется с другими ценами этого товара. Проверьте, нет ли опечатки в 1С. Галочки сняты.', '#b45309', false],
   ['new',   'На сайте цены не было', 'С розничной ценой товар, который есть в наличии, появится и в Telegram-магазине.', '#1d4ed8', true],
   ['usual', 'Остальные', '', '#444', true],
 ];
@@ -69,7 +69,7 @@ export default function FeedPriceList({ runId, onClose, onDone }) {
                     <span style={{ flex: 1, minWidth: 0 }}>
                       {c.name}
                       <span style={{ display: 'block', fontSize: 11.5, color: '#999' }}>
-                        {TYPE[c.type]}{c.manualAt && `, поставлена вручную ${new Date(c.manualAt).toLocaleDateString('ru')}`}
+                        {TYPE[c.type]}{c.odd && ', не вяжется с другими ценами товара'}{c.manualAt && `, поставлена вручную ${new Date(c.manualAt).toLocaleDateString('ru')}`}
                       </span>
                     </span>
                     <span style={{ whiteSpace: 'nowrap', fontWeight: 700 }}>
