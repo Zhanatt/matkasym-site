@@ -234,32 +234,6 @@ export const adminGetReceiveAlerts      = (status) => api.get('/admin/receive-al
 export const adminGetReceiveAlertsCount = ()       => api.get('/admin/receive-alerts/count');
 export const adminUpdateReceiveAlert    = (id, data) => api.put(`/admin/receive-alerts/${id}`, data);
 
-// Audits Management
-export const adminGetAudits           = ()               => api.get('/admin/audits');
-export const adminGetActiveAudit      = ()               => api.get('/admin/audits/active');
-export const adminGetAudit            = (id)             => api.get(`/admin/audits/${id}`);
-export const adminCreateAudit         = (data)           => api.post('/admin/audits', data);
-export const adminCompleteAudit       = (id)             => api.post(`/admin/audits/${id}/complete`);
-export const adminDeleteAudit         = (id)             => api.delete(`/admin/audits/${id}`);
-
-// Product Review (Аудит ассортимента)
-export const adminGetMySets           = ()               => api.get('/admin/review/my-sets');
-export const adminGetAllSetProducts   = (setSlug, auditId) => api.get(`/admin/review/set/${setSlug}/all`, { params: { auditId } });
-export const adminSubmitReview        = (data)           => api.post('/admin/review', data);
-export const adminGetReviewResults    = (params)         => api.get('/admin/review/results', { params });
-export const adminGetReviewStats      = (auditId)        => api.get('/admin/review/stats', { params: { auditId } });
-export const adminGetReviewGrouped    = (params)         => api.get('/admin/review/grouped', { params });
-export const adminGetFrontmenProgress = (auditId)        => api.get('/admin/review/frontmen-progress', { params: { auditId } });
-export const adminDeleteReview        = (id)             => api.delete(`/admin/review/${id}`);
-
-// Video Schedule (планирование съёмок)
-export const adminGetVideoScheduleMy     = ()             => api.get('/admin/video-schedule/my');
-export const adminCreateVideoSchedule    = (data)         => api.post('/admin/video-schedule', data);
-export const adminCompleteVideoSchedule  = (id, data)     => api.patch(`/admin/video-schedule/${id}/complete`, data);
-export const adminUncompleteVideoSchedule= (id)           => api.patch(`/admin/video-schedule/${id}/uncomplete`);
-export const adminDeleteVideoSchedule    = (id)           => api.delete(`/admin/video-schedule/${id}`);
-export const adminGetVideoScheduleReport = ()             => api.get('/admin/video-schedule/report');
-export const adminGetVideoScheduleFrontmanReport = (id)   => api.get(`/admin/video-schedule/report/${id}`);
 
 // Порядок категорий в сете — настройка витрины, правится из панели сета
 // Выгрузка сета на Лалафо — xlsx приходит файлом, поэтому responseType blob

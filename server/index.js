@@ -238,21 +238,6 @@ mongoose
       console.error('⚠️ Migration product-request stages failed:', e.message);
     }
 
-    // Migration: drop old ProductReview unique index (product+frontman) to allow audit-based index
-    try {
-      const ProductReview = require('./models/ProductReview');
-      const indexes = await ProductReview.collection.indexes();
-      const oldIndex = indexes.find(idx => idx.key.product === 1 && idx.key.frontman === 1 && !idx.key.audit);
-      if (oldIndex) {
-        await ProductReview.collection.dropIndex(oldIndex.name);
-        console.log(`✅ Migration: dropped old ProductReview index ${oldIndex.name}`);
-      }
-    } catch (e) {
-      if (!e.message.includes('index not found')) {
-        console.error('⚠️ Migration ProductReview index failed:', e.message);
-      }
-    }
-
     // Предпросмотр «Правок сайта» (Render PR preview) работает на БОЕВОЙ базе и с теми же
     // ключами: фоновые задачи в нём запускать нельзя — автопубликации ушли бы дважды,
     // бот перенастроился бы. Render ставит IS_PULL_REQUEST=true сам.

@@ -10,7 +10,6 @@ const NAV_ALL = [
   { to: '/admin',          label: 'Дашборд',             icon: '◻', end: true, roles: ['owner','editor','viewer','navigator','warehouse','designer'] },
   { to: '/admin/sets',     label: 'Каталог',             icon: '🗂', roles: ['owner','editor','viewer','navigator','designer','konstruktor'] },
   { to: '/admin/pending-receive', label: 'Склад', icon: '📦', roles: ['owner','editor','warehouse','viewer','navigator','purchaser','designer'], badge: 'pending_receive' },
-  { to: '/admin/video-schedule', label: 'Съёмки', icon: '🎬', roles: ['owner','editor','viewer','navigator','designer'] },
   // Короткие ссылки для био Instagram со счётчиком переходов
   { to: '/admin/links',    label: 'Ссылки',              icon: '🔗', roles: ['owner','editor','designer'] },
   { to: '/admin/shop-requests', label: 'Заявки', icon: '🛍', roles: ['owner','editor','viewer','navigator','designer'], badge: 'tech_requests' },
@@ -19,7 +18,6 @@ const NAV_ALL = [
   { to: '/admin/site-changes', label: 'Правки сайта',   icon: '🎨', roles: ['owner','designer'] },
   // Аудит и его результаты — один пункт меню: это две вкладки одной работы,
   // а не два разных раздела. Кто какую вкладку видит, решает сама страница.
-  { to: '/admin/review',   label: 'Аудит товаров',       icon: '✅', roles: ['owner','editor','viewer','navigator','designer'] },
   { to: '/admin/users',     label: 'Пользователи',       icon: '👥', roles: ['owner', 'editor', 'viewer','designer'], badge: 'pending' },
   { to: '/admin/history',     label: 'История',           icon: '📜', roles: ['owner','editor','warehouse','designer'] },
   { to: '/admin/sales-chart', label: 'Продажи', icon: '📈', roles: ['owner','editor','viewer','designer'] },

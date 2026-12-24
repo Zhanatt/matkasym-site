@@ -25,21 +25,13 @@ import AdminTechRequestDetail from './pages/admin/AdminTechRequestDetail';
 import AdminAllCatalog    from './pages/admin/AdminAllCatalog';
 import AdminNews         from './pages/admin/AdminNews';
 import AdminNewsCreate   from './pages/admin/AdminNewsCreate';
-import AdminReviewLayout from './pages/admin/AdminReviewLayout';
 import AdminCatalogLayout from './pages/admin/AdminCatalogLayout';
 import AdminNoSet from './pages/admin/AdminNoSet';
-import AdminVideoLayout from './pages/admin/AdminVideoLayout';
 import AdminSalesLayout from './pages/admin/AdminSalesLayout';
 import AdminSupplyLayout from './pages/admin/AdminSupplyLayout';
 import AdminRequestsLayout from './pages/admin/AdminRequestsLayout';
-import AdminProductReview from './pages/admin/AdminProductReview';
-import AdminReviewResults from './pages/admin/AdminReviewResults';
-import AdminReviewVotes   from './pages/admin/AdminReviewVotes';
 import AdminReceiveAlerts from './pages/admin/AdminReceiveAlerts';
 import AdminPendingReceive from './pages/admin/AdminPendingReceive';
-import AdminVideoSchedule from './pages/admin/AdminVideoSchedule';
-import AdminVideoReport from './pages/admin/AdminVideoReport';
-import AdminVideoReportDetail from './pages/admin/AdminVideoReportDetail';
 import AdminShopRequests  from './pages/admin/AdminShopRequests';
 import AdminLinks         from './pages/admin/AdminLinks';
 
@@ -95,13 +87,6 @@ export default function AdminRoutes() {
           <Route path="tech-requests/new" element={<AdminTechRequestForm />} />
           <Route path="tech-requests/:id" element={<AdminTechRequestDetail />} />
         </Route>
-        {/* Аудит одним разделом: вкладки вместо двух пунктов меню.
-            Адреса прежние — старые ссылки и закладки продолжают работать. */}
-        <Route path="review" element={<AdminReviewLayout />}>
-          <Route index element={<AdminProductReview />} />
-          <Route path="results" element={<AdminReviewResults />} />
-          <Route path="votes" element={<AdminReviewVotes />} />
-        </Route>
         {/* Поступления и поставщики — вкладки одного раздела. Маршрут без
             своего пути: адреса остаются прежними, меняется только обрамление. */}
         <Route element={<AdminSupplyLayout />}>
@@ -110,11 +95,6 @@ export default function AdminRoutes() {
           <Route path="out-of-stock"    element={<AdminOutOfStock />} />
           <Route path="buffer-stock"    element={<AdminBufferStock />} />
           <Route path="suppliers"       element={<AdminSuppliers />} />
-        </Route>
-        <Route element={<AdminVideoLayout />}>
-          <Route path="video-schedule" element={<AdminVideoSchedule />} />
-          <Route path="video-report" element={<AdminVideoReport />} />
-          <Route path="video-report/:frontmanId" element={<AdminVideoReportDetail />} />
         </Route>
       </Route>
       {/* Любой другой путь ведёт в админку */}
