@@ -11,7 +11,6 @@ const NAV_ALL = [
   { to: '/admin/sets',     label: 'Каталог',             icon: '🗂', roles: ['owner','editor','viewer','navigator','designer','konstruktor'] },
   { to: '/admin/pending-receive', label: 'Склад', icon: '📦', roles: ['owner','editor','warehouse','viewer','navigator','purchaser','designer'], badge: 'pending_receive' },
   { to: '/admin/video-schedule', label: 'Съёмки', icon: '🎬', roles: ['owner','editor','viewer','navigator','designer'] },
-  { to: '/admin/publish',  label: 'Автопубликация',      icon: '🚀', roles: ['owner','editor','designer'] },
   // Короткие ссылки для био Instagram со счётчиком переходов
   { to: '/admin/links',    label: 'Ссылки',              icon: '🔗', roles: ['owner','editor','designer'] },
   { to: '/admin/shop-requests', label: 'Заявки', icon: '🛍', roles: ['owner','editor','viewer','navigator','designer'], badge: 'tech_requests' },

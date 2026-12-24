@@ -261,29 +261,10 @@ export const adminDeleteVideoSchedule    = (id)           => api.delete(`/admin/
 export const adminGetVideoScheduleReport = ()             => api.get('/admin/video-schedule/report');
 export const adminGetVideoScheduleFrontmanReport = (id)   => api.get(`/admin/video-schedule/report/${id}`);
 
-// Автопубликации (Telegram-группы, Instagram, лента Битрикс24)
-export const socialGetAccounts     = ()          => api.get('/admin/social/accounts');
-export const socialCreateAccount   = (data)      => api.post('/admin/social/accounts', data);
-export const socialUpdateAccount   = (id, data)  => api.patch(`/admin/social/accounts/${id}`, data);
-export const socialDeleteAccount   = (id)        => api.delete(`/admin/social/accounts/${id}`);
-export const socialCheckAccount    = (id)        => api.post(`/admin/social/accounts/${id}/check`);
-export const socialGetTelegramChats= ()          => api.get('/admin/social/telegram/chats');
-
-export const socialGetFlows        = ()          => api.get('/admin/social/flows');
-export const socialCreateFlow      = (data)      => api.post('/admin/social/flows', data);
-export const socialUpdateFlow      = (id, data)  => api.patch(`/admin/social/flows/${id}`, data);
-export const socialDeleteFlow      = (id)        => api.delete(`/admin/social/flows/${id}`);
-export const socialGetFlowTargets  = (id)        => api.get(`/admin/social/flows/${id}/targets`);
-
-// lang: 'ky' (по умолчанию) | 'kk' — язык черновика поста
-export const socialGetDraft        = (productId, priceMode, lang) => api.get(`/admin/social/draft/${productId}`, {
-  params: { ...(priceMode ? { price: priceMode } : {}), ...(lang ? { lang } : {}) },
-});
-// Сколько раз и куда товар уже публиковали — показывается в поиске товара
 // Порядок категорий в сете — настройка витрины, правится из панели сета
 // Выгрузка сета на Лалафо — xlsx приходит файлом, поэтому responseType blob
 export const socialExportLalafoSet = (brand, set) =>
-  api.get('/admin/social/lalafo/export-set', { params: { brand, set }, responseType: 'blob' });
+  api.get('/admin/lalafo/export-set', { params: { brand, set }, responseType: 'blob' });
 
 export const adminGetSetLayout  = (brand, set) => api.get('/admin/set-layout', { params: { brand, set } });
 export const adminSaveSetLayout = (brand, set, categories, products) => api.put('/admin/set-layout', { brand, set, categories, products });
@@ -296,23 +277,6 @@ export const adminGetSetCategories = (brand) => api.get('/admin/set-categories',
 export const adminCategoryUsage  = (name)      => api.get('/admin/categories/usage', { params: { name } });
 export const adminRenameCategory = (from, to)  => api.post('/admin/categories/rename', { from, to });
 
-export const socialGetPublishStats = ()          => api.get('/admin/social/publish-stats');
-export const socialGetLalafo       = ()          => api.get('/admin/social/lalafo');
-export const socialGetLeads        = (days)      => api.get('/admin/social/leads', { params: { days } });
-export const socialGetReport       = (days)      => api.get('/admin/social/report', { params: { days } });
-export const socialGetPersonPosts  = (userId, days) => api.get(`/admin/social/report/person/${userId}`, { params: { days } });
-// Название товара на кыргызском/казахском — сохраняется в карточку товара
-export const socialSaveProductName = (productId, lang, value) => api.put(`/admin/social/product-name/${productId}`, { lang, value });
-export const socialCustomDraft     = (productIds, priceMode, lang, set) =>
-  api.post('/admin/social/custom-draft', { productIds, price: priceMode, lang, set });
-export const socialPreview         = (data)      => api.post('/admin/social/preview', data);
-export const socialPublish         = (data)      => api.post('/admin/social/publications', data);
-export const socialGetPublications = (limit)     => api.get('/admin/social/publications', { params: { limit } });
-export const socialRetryPublication= (id)        => api.post(`/admin/social/publications/${id}/retry`);
-export const socialUnpublish       = (id)        => api.post(`/admin/social/publications/${id}/unpublish`);
-export const socialDeletePublication=(id)        => api.delete(`/admin/social/publications/${id}`);
-export const socialRefreshStats    = (id)        => api.post(`/admin/social/publications/${id}/stats`);
-export const socialRefreshAllStats = (limit)     => api.post('/admin/social/publications/stats', { limit });
 
 // Заявки «Уточнить наличие» из Telegram-магазина. Ведёт их менеджер в Битриксе,
 // здесь — контроль: дошла ли заявка и создалась ли сделка.

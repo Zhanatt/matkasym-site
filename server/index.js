@@ -41,7 +41,7 @@ app.use('/api/shop',     require('./routes/shop'));     // Telegram Mini App —
 app.use('/api/techlist-approve', require('./routes/techlistApprove')); // «Вернуть на доработку» с комментарием
 app.use('/api/techlist-form', require('./routes/techlistForm')); // публичная заявка на техлист → задачи R&D в Битриксе
 require('./lib/rndAutoAssign').start(); // R&D-канбан: кто перевёл задачу дальше «Завершённых техлистов» — тот ответственный
-app.use('/api/admin/social', require('./routes/social')); // автопубликации по площадкам
+app.use('/api/admin/lalafo', require('./routes/lalafo')); // выгрузка сета на Лалафо
 
 // Короткая ссылка на заказ для стикера-ссылки в историях Instagram.
 // Не под /api: чем короче путь, тем лучше — длинный URL стикер не принимает.
@@ -57,15 +57,13 @@ app.get('/api/health', (req, res) => res.json({ status: 'OK', time: new Date() }
 const SERVER_START = Date.now().toString();
 app.get('/api/version', (req, res) => res.json({ version: SERVER_START }));
 
-// Автопубликации: тик планировщика по внешнему пингу (cron-job.org / UptimeRobot).
+// Фоновый тик по внешнему пингу (cron-job.org / UptimeRobot).
 // Нужен, потому что на бесплатном Render сервис засыпает и внутренний таймер не идёт.
 // Защищён ключом: ?key=CRON_KEY (или CATALOG_API_KEY как запасной).
 // Старый путь /api/telegram-queue/tick оставлен алиасом — на него настроен внешний cron.
-const { tickPublications, tickStats } = require('./lib/socialPublish');
 app.get(['/api/cron/tick', '/api/telegram-queue/tick'], async (req, res) => {
   const expected = process.env.CRON_KEY || process.env.CATALOG_API_KEY;
   if (expected && req.query.key !== expected) return res.status(403).json({ message: 'forbidden' });
-  const publications = await tickPublications(); // отложенные посты и задержки узлов схемы
   // Ответы менеджера по заявкам Telegram-магазина: он двигает сделку в Битриксе,
   // мы по смене стадии пишем покупателю в Telegram.
   const { syncShopDeals } = require('./lib/shopDealSync');
@@ -84,13 +82,7 @@ app.get(['/api/cron/tick', '/api/telegram-queue/tick'], async (req, res) => {
     console.error('[stockBot] reminder failed:', e.message);
     return null;
   });
-  // Отклик на посты за сутки: лайки, просмотры, охват — чтобы журнал открывался
-  // с готовыми цифрами. Сам следит, чтобы не считать дважды в день.
-  const stats = await tickStats().catch(e => {
-    console.error('[stats] daily tick failed:', e.message);
-    return null;
-  });
-  res.json({ ok: true, publications, shopReplies, feedSilence, stockReminder, stats });
+  res.json({ ok: true, shopReplies, feedSilence, stockReminder });
 });
 
 // Telegram bot webhook
@@ -99,25 +91,8 @@ app.post('/api/telegram-webhook', async (req, res) => {
     const update = req.body || {};
     const message = update.message;
 
-    // Запоминаем группы/каналы, где бота видели, — из них потом выбирают площадку
-    // в «Автопубликациях» вместо ручного ввода chat_id.
-    const anyChat = message?.chat || update.channel_post?.chat || update.my_chat_member?.chat;
-    if (anyChat && ['group', 'supergroup', 'channel'].includes(anyChat.type)) {
-      const { TelegramChat } = require('./models/SocialAccount');
-      await TelegramChat.updateOne(
-        { chatId: String(anyChat.id) },
-        { $set: { title: anyChat.title || '', type: anyChat.type, seenAt: new Date() } },
-        { upsert: true },
-      ).catch(() => {});
-    }
-
-    // Реакции на посты: считаем отклик по Telegram так же, как по Instagram.
-    // Приходят отдельными типами обновлений, message в них нет.
-    if (update.message_reaction || update.message_reaction_count) {
-      const { applyTelegramReaction } = require('./lib/socialPublish');
-      applyTelegramReaction(update).catch(e => console.error('[tg reaction]', e.message));
-      return res.sendStatus(200);
-    }
+    // Реакции на посты приходят отдельными типами обновлений без message — не обрабатываем.
+    if (update.message_reaction || update.message_reaction_count) return res.sendStatus(200);
 
     // Кнопки «Принять / Отклонить» под заявкой конструктора
     if (update.callback_query) {
@@ -297,18 +272,15 @@ mongoose
     require('./lib/drawingBot').setDefaultCommands()
       .catch(e => console.error('[drawingBot] setDefaultCommands:', e.message));
 
-    // Внутренний тик автопубликаций каждую минуту (пока сервис не спит).
+    // Внутренний тик каждую минуту (пока сервис не спит).
     // Дублируется внешним cron-пингом /api/cron/tick для надёжности на Render free.
     setInterval(() => {
-      tickPublications().catch(e => console.error('[socialPublish] interval tick failed:', e.message));
-      // Тем же тиком — ответы менеджера по заявкам магазина (см. lib/shopDealSync.js)
+      // Ответы менеджера по заявкам магазина (см. lib/shopDealSync.js)
       require('./lib/shopDealSync').syncShopDeals()
         .catch(e => console.error('[shopDealSync] interval tick failed:', e.message));
       // …не замолчала ли 1С (lib/stockFeed.js)
       require('./lib/stockFeed').checkSilence()
         .catch(e => console.error('[stockFeed] silence check failed:', e.message));
-      // …и раз в сутки — отклик на посты (лайки, просмотры, охват)
-      tickStats().catch(e => console.error('[stats] interval tick failed:', e.message));
     }, 60 * 1000);
     }
 

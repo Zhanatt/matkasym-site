@@ -782,11 +782,10 @@ router.post('/products', editor, async (req, res) => {
 
 // Снести из Cloudinary фото, которые убрали из товара. Вызывается ТОЛЬКО после
 // успешного сохранения: пока товар не сохранён, файл трогать нельзя — иначе в базе
-// останется ссылка на несуществующий ассет (битые фото на сайте, упавшие автопубликации).
+// останется ссылка на несуществующий ассет (битые фото на сайте).
 // Ассет удаляем, лишь если на него больше никто не ссылается: варианты товара часто
-// делят одни и те же снимки, а публикация в очереди отправит его при следующем тике.
+// делят одни и те же снимки.
 async function dropUnusedImages(removed, productId) {
-  const Publication = require('../models/Publication');
   for (const url of removed) {
     const isR2 = media.isR2Image(url) || require('../lib/storage').isOurUrl(url);
     if (!isR2 && !String(url).includes('cloudinary.com')) continue;
@@ -795,8 +794,6 @@ async function dropUnusedImages(removed, productId) {
     try {
       const usedElsewhere = await Product.countDocuments({ _id: { $ne: productId }, images: url });
       if (usedElsewhere) continue;
-      const inQueue = await Publication.countDocuments({ images: url, status: { $ne: 'done' } });
-      if (inQueue) continue;
       if (isR2) await media.removeMedia(url);
       else await cloudinary.uploader.destroy(publicId);
     } catch (e) {
