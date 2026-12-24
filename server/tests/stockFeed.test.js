@@ -451,3 +451,27 @@ test('сайту единица безразлична: без неё, с люб
   assert.match(results[0], /^preview/);
   assert.equal(new Set(results).size, 1);
 });
+
+test('проверка подсказывает счёт склада, который на счетах из настроек пуст', () => {
+  const go = (elsewhere, settings, mode = 'check') => runScript({ mode, world: { ...world(), elsewhere }, settings, site: () => ({ status: 200, headers: { 'X-Feed-Status': 'applied' }, body: '' }) });
+  const TEN = '10.Склад трубопроката для продажи';
+  const r = go([[TEN, '1622', 26113.5, 40], [TEN, '1641', 12, 2], ['Общежитие', '1750', 0, 3], [GP, '1622', 5, 1]]);
+  assert.equal(r.code, 0, r.out);
+  assert.match(r.out, /Склад «10\.Склад трубопроката для продажи» пуст на счетах из настроек, но есть счёт 1622: 26113\.5 \(строк 40\), счёт 1641: 12 \(строк 2\)/);
+  assert.ok(!r.out.includes('Общежитие') && !new RegExp(`«${GP}» пуст`).test(r.out));
+  assert.ok(!r.out.includes('В настройках указан'));
+  assert.deepEqual(JSON.parse(r.files[DIR + 'ostatki-iz-1c.json']).warehouses, [GP, RAW], 'в посылку чужой счёт не попадает');
+
+  assert.match(go([], { 'Склады': 'склад гп; склад сырья; трубопроката' }).out, /указан склад «трубопроката», но склада с таким названием/);
+  const denied = go('Нарушение прав доступа');
+  assert.equal(denied.code, 0); assert.match(denied.out, /на других счетах не прочитались.*Нарушение прав/);
+  assert.ok(!go([[TEN, '1622', 1, 1]], {}, 'send').queries.some(q => q.includes(', , &Виды')), 'при отправке лишнего не спрашиваем');
+});
+
+test('склады по умолчанию: оба склада готовой продукции и сырьё, но не брак', () => {
+  const file = runScript({ mode: 'check', settings: null }).files[SETTINGS_FILE];
+  const line = /Склады = (.+)/.exec(file)[1].trim();
+  const names = ['9,Склад ГП', '11. Склад  ГП Маткасым Шаар', '8. Склад сырья и комплектующих', 'Склад ГП БРАК', '10.Склад трубопроката для продажи'];
+  const r = runScript({ mode: 'check', settings: { 'Склады': line }, world: { items: names.map((n, i) => ({ code: 'n' + i, name: 'Т' + i, path: ['А'], qty: { [n]: 1 } })) } });
+  assert.deepEqual(JSON.parse(r.files[DIR + 'ostatki-iz-1c.json']).warehouses, names.slice(0, 3));
+});
