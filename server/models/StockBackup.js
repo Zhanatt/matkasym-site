@@ -24,11 +24,14 @@ const itemSchema = new Schema({
   bufferByBase: Schema.Types.Mixed,
   nameByBase:   Schema.Types.Mixed,
   skuByBase:    Schema.Types.Mixed,
+  codeByBase:   Schema.Types.Mixed,
+  nameAckByBase: Schema.Types.Mixed,
 }, { _id: false });
 
 const stockBackupSchema = new Schema({
   base:      { type: String, required: true },   // makein | matkasym | tubes | qtop
   fileName:  { type: String, default: '' },
+  auto:      { type: Boolean, default: false },  // прислала сама 1С (lib/stockFeed.js), а не человек
   sourceUrl: { type: String, default: '' },      // файл выгрузки в R2 — им же помечены записи StockLog
   createdBy: {
     id:    { type: Schema.Types.ObjectId, ref: 'User' },

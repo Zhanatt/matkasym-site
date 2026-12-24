@@ -3,7 +3,7 @@ import { createPortal } from 'react-dom';
 import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
 import { canEditCatalog } from '../../constants/roles';
-import { adminDeleteProduct, adminCreateProduct, adminReceiveProduct, adminAddStock, adminSetBufferStock, adminGetProduct, adminGetBrands, adminGetFacets, adminUpdateProduct } from '../../api';
+import { adminDeleteProduct, adminCreateProduct, adminReceiveProduct, adminAddStock, adminSetBufferStock, adminSetStockCode, adminGetProduct, adminGetBrands, adminGetFacets, adminUpdateProduct } from '../../api';
 import { cloudinaryOpt } from '../../utils/drive';
 import { getImageFile, prefetchImageFile, saveImageFiles } from '../../utils/saveImage';
 import { signOf, costSignOf } from '../../utils/price';
@@ -554,6 +554,15 @@ export default function AdminProductModal({ product, onClose, onDeleted, onSaved
 
   // Остатки и цены по базам 1С сведены в одну карточку на базу
   const visibleBases = PRICE_BASES.filter(b => country === 'KZ' ? b.kz : country === 'KG' ? !b.kz : true);
+  // Код 1С правит только владелец: неверный код уводит остаток на чужую карточку
+  const editStockCode = async (b) => {
+    const next = window.prompt(`Код товара в 1С «${b.label}», как в самой 1С, с нулями впереди. Пусто — убрать связь:`, b.code);
+    if (next === null || next.trim() === b.code) return;
+    try {
+      const res = await adminSetStockCode({ id: localProduct._id, base: b.key, code: next.trim() });
+      setLocalProduct(p => ({ ...p, codeByBase: res.data.codeByBase }));
+    } catch (e) { alert(e?.response?.data?.error || 'Не удалось сохранить код'); }
+  };
   const isIndependentKit = localProduct.isKit && localProduct.kitType === 'independent';
   const baseCards = visibleBases.map(b => {
     const pr    = localProduct.pricesByBase?.[b.key] || {};
@@ -567,6 +576,7 @@ export default function AdminProductModal({ product, onClose, onDeleted, onSaved
     const buffer = bufferOf(b.key);
     return {
       ...b, rows, qty, buffer,
+      code: localProduct.codeByBase?.[b.key] || '',
       showStock:  !isIndependentKit && (qty > 0 || known),
       // Буфер ведут по Кыргызстану и только там, где база знает товар
       showBuffer: !isIndependentKit && !b.kz && (qty > 0 || known),
@@ -1078,6 +1088,18 @@ export default function AdminProductModal({ product, onClose, onDeleted, onSaved
                                     <span style={{ fontSize: 12.5, fontWeight: 600, color: UI.muted, marginLeft: 6 }}>
                                       {pipesLabel(b.qty)}
                                     </span>
+                                  )}
+                                </span>
+                              </div>
+                            )}
+                            {b.showStock && (b.code || user?.role === 'owner') && (
+                              <div style={baseRow}>
+                                <span style={{ color: UI.muted, fontSize: 13 }}>Код 1С</span>
+                                <span style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+                                  <span style={{ fontSize: 14, fontWeight: 700, color: b.code ? UI.ink : '#cbd5e1' }}>{b.code || 'не связан'}</span>
+                                  {user?.role === 'owner' && (
+                                    <button onClick={() => editStockCode(b)} title="Изменить код 1С"
+                                      style={{ width: 26, height: 26, borderRadius: 8, background: '#fff', border: '1px solid #d8e0ec', color: '#475569', fontSize: 12, cursor: 'pointer' }}>✎</button>
                                   )}
                                 </span>
                               </div>

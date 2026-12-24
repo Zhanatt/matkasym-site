@@ -17,10 +17,12 @@ const { uploadRawBuffer } = require('./media');
 const { sendBufferStockAlerts, sendTelegramMessage } = require('./telegram');
 const { zoneOf } = require('./bufferZones');
 const {
-  BASES, BASE_KEYS, isBaseKey, parseStockRows, parseTurnoverRows, looksLikeGroup, detectColumns, findSkuColumn,
+  BASES, BASE_KEYS, isBaseKey, parseStockRows, parseTurnoverRows, looksLikeGroup, detectColumns, findSkuColumn, findCodeColumn, alignNameColumn, codeText,
   STOCK_SUM_BASES, normName, normSku, normNameLoose, toInt, crossedBuffer, PRICE_TYPES, stripUnitTail,
 } = require('./stockBases');
 const { keyOfName } = require('./tubes');
+const { matchProducts, codeOf } = require('./stockMatch');
+const { withStockLock } = require('./stockLock');
 
 // ── Make-in: старый формат выгрузки ─────────────────────────────────────────
 // Шапка ищется по строке, где в колонке A стоит «Товар»:
@@ -35,7 +37,7 @@ const { keyOfName } = require('./tubes');
 const isKommCol = t => /ком+ерческ/i.test(String(t || ''));
 
 function detectStockColumns(rows) {
-  const fallback = { colOsn: 4, colKomm: 19, minOsn: null, minKomm: null, dataStart: 7, skuCol: -1 };
+  const fallback = { colOsn: 4, colKomm: 19, minOsn: null, minKomm: null, dataStart: 7, skuCol: -1, codeCol: -1 };
 
   let headRow = -1;
   for (let ri = 0; ri <= 12; ri++) {
@@ -54,7 +56,9 @@ function detectStockColumns(rows) {
   const out = {
     colOsn: null, colKomm: null, minOsn: null, minKomm: null, dataStart: headRow + 2,
     // Артикул: в Make-in его выводят в отчёт не всегда, поэтому колонка необязательна
-    skuCol: findSkuColumn([rows[headRow] || [], rows[headRow + 1] || []]),
+    skuCol:  findSkuColumn([rows[headRow] || [], rows[headRow + 1] || []]),
+    // Код есть у каждой позиции и переживает переименование — см. lib/stockMatch.js
+    codeCol: findCodeColumn([rows[headRow] || [], rows[headRow + 1] || []]),
   };
   (rows[headRow + 1] || []).forEach((cell, c) => {
     const t = String(cell || '').trim().toLowerCase();
@@ -128,6 +132,15 @@ function assertFileMatchesBase(rows, baseKey) {
       `Не узнаю выгрузку Make-in: нет шапки «Товар» со складами «Основной» и «Коммерческий». ` +
       `Загрузка такого файла обнулила бы остатки Make-in у всего каталога. Остатки не изменены.`);
   }
+}
+
+// Уровень вложенности каждой строки листа. В !rows номера строк абсолютные, а
+// sheet_to_json считает от начала диапазона (выгрузка 1С бывает с A2) — сдвигаем.
+function rowLevels(ws, count) {
+  const info = ws['!rows'];
+  if (!info) return null;
+  const from = ws['!ref'] ? xlsx.utils.decode_range(ws['!ref']).s.r : 0;
+  return Array.from({ length: count }, (_, i) => info[i + from]?.level || 0);
 }
 
 // Буферный запас товара: 1С ведёт минимум по каждому складу отдельно —
@@ -208,6 +221,8 @@ function guessRenames(missing, freeRows, baseKey) {
       was:   p.nameByBase?.[baseKey] || p.fullName || p.name || '',
       now:   String(row.name || row.raw || '').trim(),
       stock: row.stock,
+      code:  row.code || '',
+      line:  row.line,       // строка файла — по ней пару связывают прямо в предпросмотре
       score: Math.round(score * 100),
     });
   }
@@ -225,12 +240,13 @@ async function notifyRenames(baseKey, renamed, suspects) {
   const lines = [`<b>✏️ В базе «${BASES[baseKey].label}» переименовали номенклатуру</b>`];
 
   if (renamed.length) {
-    lines.push('', `Точно (товар нашёлся по артикулу): <b>${renamed.length}</b>`);
+    lines.push('', `Точно (товар нашёлся по коду или артикулу): <b>${renamed.length}</b>`);
     for (const r of renamed.slice(0, 5)) lines.push(`• ${esc(r.was)}\n   → ${esc(r.now)}`);
     if (renamed.length > 5) lines.push(`…и ещё ${renamed.length - 5}`);
   }
   if (suspects.length) {
-    lines.push('', `Похоже на переименование — остаток обнулился: <b>${suspects.length}</b>`);
+    const kept = suspects.filter(r => r.kept).length;
+    lines.push('', `Похоже на переименование — ${kept === suspects.length ? 'остаток пока прежний' : 'остаток обнулился'}: <b>${suspects.length}</b>`);
     for (const r of suspects.slice(0, 5)) lines.push(`• ${esc(r.was)}\n   → ${esc(r.now)} (${r.stock} шт., совпадение ${r.score}%)`);
     if (suspects.length > 5) lines.push(`…и ещё ${suspects.length - 5}`);
   }
@@ -248,16 +264,32 @@ async function notifyRenames(baseKey, renamed, suspects) {
  * @param {string} baseKey — makein | matkasym | qtop
  * @param {object} user    — кто загрузил (для журнала остатков)
  * @param {object} opts    — { notifyTelegram } слать ли владельцам письмо о переименованиях
+ *   links   — [{ id, line, name }]: «эта карточка — вот эта строка файла», решено в предпросмотре
+ *   keepIds — карточки, которым оставить прежний остаток базы, хотя в файле их нет
+ *   auto    — прислала сама 1С (lib/stockFeed.js): снимки таких загрузок считаем отдельно
+ *   locked  — замок на запись уже взял вызывающий
  * @returns отчёт: сколько совпало, обнулилось, какие позиции 1С не найдены в каталоге
  */
 async function applyStockUpload(buffer, baseKey, user, opts = {}) {
+  if (opts.dryRun || opts.locked) return runUpload(buffer, baseKey, user, opts);
+  return withStockLock(() => runUpload(buffer, baseKey, user, opts));
+}
+
+async function runUpload(buffer, baseKey, user, opts) {
   if (!isBaseKey(baseKey)) throw new Error(`Неизвестная база 1С: ${baseKey}`);
   // dryRun — предпросмотр: всё посчитать, ничего не записать и никому не написать
   const dryRun = !!opts.dryRun;
 
-  const wb   = xlsx.read(buffer, { type: 'buffer' });
+  // Уровни вложенности строк xlsx отдаёт только с cellStyles; нужны они одной Matkasym
+  const wb   = xlsx.read(buffer, { type: 'buffer', ...(BASES[baseKey].trimUnit ? { cellStyles: true } : {}) });
   const ws   = wb.Sheets[wb.SheetNames[0]];
-  const rows = xlsx.utils.sheet_to_json(ws, { header: 1, defval: '' });
+  const sheet = xlsx.utils.sheet_to_json(ws, { header: 1, defval: '' });
+  // «Код» в отчёте встаёт перед названием — возвращаем название в колонку A
+  const align = alignNameColumn(sheet);
+  const rows  = align(sheet);
+  // Тот же лист текстом, как в Excel на экране: у кода, сохранённого числом, ведущие
+  // нули есть только там. Нужен лишь файлам с колонкой «Код», поэтому лениво.
+  const getText = () => align(xlsx.utils.sheet_to_json(ws, { header: 1, defval: '', raw: false }));
 
   // Файл не той базы — отказ, а не «попробуем». 16.12.2026 выгрузку Matkasym
   // («Товар, Ед.изм», склады ГП) загрузили кнопкой Make-in: шапку Make-in парсер не
@@ -267,11 +299,12 @@ async function applyStockUpload(buffer, baseKey, user, opts = {}) {
 
   // Make-in разбираем прежним парсером — формат его выгрузки не менялся
   let stockMap, warehouses = [], looseMap = new Map(), skuMap = new Map(), hasSku = false;
+  let allRows = [], hasCode = false;
   // Трубы связываются по геометрии («Круглая|25|0.9»), а не по имени: в 1С они
   // называются «ПФ Труба Ф25*0,9мм», в каталоге — «Труба круглая 25×0,9».
   const tubeMap = new Map();
   if (BASES[baseKey].report === 'turnover') {
-    ({ stockMap } = parseTurnoverRows(rows, normName));
+    ({ stockMap, allRows, hasCode } = parseTurnoverRows(rows, normName, getText));
     warehouses = ['Склад трубопроката'];
     for (const row of stockMap.values()) {
       const key = keyOfName(row.name);
@@ -279,9 +312,11 @@ async function applyStockUpload(buffer, baseKey, user, opts = {}) {
       if (!looseMap.has(normNameLoose(row.name))) looseMap.set(normNameLoose(row.name), row);
     }
   } else if (BASES[baseKey].legacyParser) {
-    const { colOsn, colKomm, minOsn, minKomm, dataStart, skuCol } = detectStockColumns(rows);
+    const { colOsn, colKomm, minOsn, minKomm, dataStart, skuCol, codeCol } = detectStockColumns(rows);
     const hasBufferCols = minOsn !== null || minKomm !== null;
-    hasSku = skuCol >= 0;
+    hasSku  = skuCol >= 0;
+    hasCode = codeCol >= 0;
+    const text = hasCode ? getText() : rows;
     stockMap = new Map();
     for (let i = dataStart; i < rows.length; i++) {
       const row  = rows[i];
@@ -295,7 +330,9 @@ async function applyStockUpload(buffer, baseKey, user, opts = {}) {
       const kommNum = (!isNaN(kommRaw) && Number.isInteger(kommRaw)) ? Math.max(0, kommRaw) : 0;
       const buffer  = hasBufferCols ? bufferFromMins(minOsn === null ? 0 : row[minOsn], minKomm === null ? 0 : row[minKomm]) : 0;
       const sku     = hasSku ? String(row[skuCol] || '').trim() : '';
-      const entry = { stock: osnNum + kommNum, buffer, name, raw: name, sku };
+      const code    = hasCode ? codeText(row[codeCol], (text[i] || [])[codeCol]) : '';
+      const entry = { stock: osnNum + kommNum, buffer, name, raw: name, sku, code, line: i };
+      allRows.push(entry);
       stockMap.set(normName(name), entry);
       if (!looseMap.has(normNameLoose(name))) looseMap.set(normNameLoose(name), entry);
       // Артикул в Make-in теперь тоже общий (MKS-ДУ0014-GRY по номеру чертежа):
@@ -304,53 +341,23 @@ async function applyStockUpload(buffer, baseKey, user, opts = {}) {
       if (sku && !skuMap.has(normSku(sku))) skuMap.set(normSku(sku), entry);
     }
   } else {
-    ({ stockMap, looseMap, skuMap, hasSku, warehouses } = parseStockRows(rows, baseKey, normName));
+    ({ stockMap, looseMap, skuMap, allRows, hasSku, hasCode, warehouses } = parseStockRows(rows, baseKey, normName, getText, rowLevels(ws, rows.length)));
   }
 
   // База труб обслуживает только свой сет: остальной каталог она не видит и,
   // главное, не обнуляет — иначе один файл на 20 строк прошёлся бы по всем 1442.
   const scope = BASES[baseKey].set ? { set: BASES[baseKey].set } : {};
-  const products = await Product.find(scope, '_id fullName name sku set skuByBase nameByBase nameAckByBase category price priceWholesale priceCost stock stockByBase inBase bufferStock bufferByBase brand supplier.company isKit kitType kitParts');
+  const products = await Product.find(scope, '_id fullName name sku set skuByBase codeByBase nameByBase nameAckByBase category price priceWholesale priceCost stock stockByBase inBase bufferStock bufferByBase brand supplier.company isKit kitType kitParts');
 
-  // Товар из выгрузки ищем по артикулу, а не по названию: в разных базах 1С одну
-  // и ту же позицию пишут по-разному («Эко мангал R10» / «Эко мангал R 10»), и остаток
-  // уезжал на карточку-дубликат. Имя остаётся запасным вариантом — по нему связь
-  // и устанавливается в первый раз, пока артикул у товара ещё не записан.
-  let bySku = 0, byName = 0, byLoose = 0, skuLearned = 0;
-  let byTube = 0, byPrevName = 0;
-  // Строки выгрузки, уже отданные какому-то товару: по остальным ниже ищем,
-  // не переименовали ли в 1С позицию, которая «пропала» из файла.
-  const usedRows = new Set();
-  const findRow = p => {
-    const take = (row, how, bump) => { bump(); usedRows.add(row); return { row, how }; };
-
-    if (tubeMap.size) {
-      const key = keyOfName(p.fullName || p.name || '');
-      const r = key && tubeMap.get(key);
-      if (r) return take(r, 'tube', () => byTube++);
-    }
-    if (hasSku) {
-      const own = normSku(p.skuByBase?.[baseKey]);
-      if (own) { const r = skuMap.get(own); if (r) return take(r, 'sku', () => bySku++); }
-      const common = normSku(p.sku);
-      if (common) { const r = skuMap.get(common); if (r) return take(r, 'sku', () => bySku++); }
-    }
-    const nm = p.fullName || p.name || '';
-    const exact = stockMap.get(normName(nm));
-    if (exact) return take(exact, 'name', () => byName++);
-
-    // Имя из прошлой выгрузки. Спасает обратный случай: карточку переименовали
-    // у нас, а в 1С осталось прежнее название — по fullName она уже не находится.
-    const prev = p.nameByBase?.[baseKey] || '';
-    if (prev) {
-      const r = stockMap.get(normName(prev)) || looseMap.get(normNameLoose(prev));
-      if (r) return take(r, 'prevName', () => byPrevName++);
-    }
-
-    const loose = looseMap.get(normNameLoose(nm));
-    if (loose) return take(loose, 'looseName', () => byLoose++);
-    return { row: undefined, how: '' };
-  };
+  // Кому какая строка: по коду 1С, артикулу, имени — правила в lib/stockMatch.js.
+  // В разных базах одну позицию пишут по-разному («Эко мангал R10» / «Эко мангал R 10»),
+  // и остаток уезжал на карточку-дубликат; имя остаётся запасным вариантом.
+  const { byId: matches, usedRows, pendingRows, counts, issues: codeIssues, codes } = matchProducts({
+    baseKey, products: products.filter(p => !p.isKit), links: opts.links || [],
+    file: { stockMap, looseMap, skuMap, tubeMap, allRows, hasSku, hasCode },
+  });
+  const keepIds = new Set((opts.keepIds || []).map(String));
+  let skuLearned = 0, codeLearned = 0, kept = 0;
   let matched = 0, zeroed = 0, buffersUpdated = 0, pricesUpdated = 0;
   // Номенклатуру в 1С переименовывают на ходу. Связь по артикулу это переживает,
   // но знать о расхождении нужно: имя на сайте остаётся прежним, и на витрине,
@@ -378,7 +385,10 @@ async function applyStockUpload(buffer, baseKey, user, opts = {}) {
   // Их остаток считается по деталям ниже, после записи остатков.
   const kitProducts = products.filter(p => p.isKit);
   const ops = products.filter(p => !p.isKit).map(p => {
-    const { row, how } = findRow(p);
+    const { row, how, learn, hold } = matches.get(String(p._id));
+    // Строки в файле нет, но прежний остаток базы велено не трогать
+    const keep = !row && (hold || keepIds.has(String(p._id)));
+    if (keep) kept++;
     // Имя берём очищенное парсером, а не raw: в raw у Matkasym висит единица
     // измерения («…, шт»), и она и сравнение ломает, и в ключи stockMap не входит —
     // по такому имени товар потом не нашёлся бы по прежнему названию.
@@ -393,7 +403,7 @@ async function applyStockUpload(buffer, baseKey, user, opts = {}) {
     // Расхождение, которое уже посмотрели и оставили как есть, второй раз не
     // показываем — иначе каждый день висит один и тот же список, и его перестают читать.
     const ackName = p.nameAckByBase?.[baseKey] || '';
-    const acked   = !!ackName && normName(ackName) === normName(rowName);
+    const acked   = how === 'link' || (!!ackName && normName(ackName) === normName(rowName));
     if (row && !acked && prevName && normName(prevName) !== normName(rowName)) {
       renamed.push({
         id:   String(p._id),
@@ -417,12 +427,15 @@ async function applyStockUpload(buffer, baseKey, user, opts = {}) {
     // Артикул базы запоминаем при первом же совпадении — дальше связь держится
     // на нём, и переименование номенклатуры в 1С её больше не рвёт.
     const skuBase = { makein: '', matkasym: '', qtop: '', ...(p.skuByBase ? (p.skuByBase.toObject?.() || p.skuByBase) : {}) };
-    if (row?.sku && !skuBase[baseKey]) { skuBase[baseKey] = row.sku; skuLearned++; }
+    // Код, когда-то записанный на место артикула, уступает место настоящему артикулу.
+    const skuIsCode = hasCode && row?.sku && skuBase[baseKey] && skuBase[baseKey] === row.code;
+    if (row?.sku && (!skuBase[baseKey] || skuIsCode)) { skuBase[baseKey] = row.sku; skuLearned++; }
+    if (learn) codeLearned++;
 
     // Правим только остаток этой базы, остальные оставляем как есть
     const byBase = { makein: 0, matkasym: 0, qtop: 0, ...(p.stockByBase ? p.stockByBase.toObject() : {}) };
     const oldBaseStock = byBase[baseKey] || 0;
-    byBase[baseKey] = row ? row.stock : 0;
+    byBase[baseKey] = row ? row.stock : keep ? oldBaseStock : 0;
 
     // stock — наличие в Кыргызстане (makein + matkasym). Q-top это Казахстан:
     // отдельная страна и отдельный учёт, складывать их в одно число нельзя.
@@ -438,7 +451,7 @@ async function applyStockUpload(buffer, baseKey, user, opts = {}) {
       if (p.inBase?.[baseKey] || oldBaseStock > 0) missing.push(p);
       // «Пропал из выгрузки» — только если в этой базе остаток был.
       // Для Make-in сохраняем прежнее поведение: список всего, чего нет в файле.
-      if (baseKey === 'makein' || oldBaseStock > 0) {
+      if (!keep && (baseKey === 'makein' || oldBaseStock > 0)) {
         zeroed++;
         notFoundRows.push({
           'Название':    p.fullName || p.name || '',
@@ -499,6 +512,9 @@ async function applyStockUpload(buffer, baseKey, user, opts = {}) {
     // Имя пишем только когда товар в выгрузке есть: у пропавшего прежнее имя
     // как раз и пригодится, чтобы найти его в следующем файле.
     if (row) priceSet[`nameByBase.${baseKey}`] = rowName;
+    // Человек сам связал карточку со строкой — о разнице названий больше не спрашиваем
+    if (how === 'link') priceSet[`nameAckByBase.${baseKey}`] = rowName;
+    if (learn) priceSet[`codeByBase.${baseKey}`] = learn;
 
     newByBaseById.set(String(p._id), byBase);
     if (row) matchedIds.add(String(p._id));
@@ -512,7 +528,7 @@ async function applyStockUpload(buffer, baseKey, user, opts = {}) {
       bufferStock: newBuffer,
       [`bufferByBase.${baseKey}`]: bufByBase[baseKey],
       [`stockByBase.${baseKey}`]: byBase[baseKey],
-      [`inBase.${baseKey}`]:      !!row,
+      [`inBase.${baseKey}`]:      !!row || (keep && !!p.inBase?.[baseKey]),
       [`skuByBase.${baseKey}`]:   skuBase[baseKey],
     } } } };
   });
@@ -524,7 +540,7 @@ async function applyStockUpload(buffer, baseKey, user, opts = {}) {
       excelSourceUrl = await uploadRawBuffer(buffer, 'matkasym/stock-uploads', `stock_${Date.now()}`);
     } catch (_) {}
     // Снимок до записи. Без него загрузку не применяем: откатить было бы нечем.
-    backupId = await saveBackup(products, baseKey, user, excelSourceUrl, opts.fileName);
+    backupId = await saveBackup(products, baseKey, user, excelSourceUrl, opts.fileName, !!opts.auto);
   }
   if (!dryRun && ops.length) await Product.bulkWrite(ops, { ordered: false });
 
@@ -534,9 +550,15 @@ async function applyStockUpload(buffer, baseKey, user, opts = {}) {
   // показываем пару «было → стало» — поправить имя или артикул человек решает сам.
   // Строки с нулём тоже берём: переименовать могут и товар, которого сейчас нет
   // на складе, а «ноль вместо ноля» такую пропажу ничем себя не выдаёт.
-  const freeRows = [...new Set([...stockMap.values(), ...looseMap.values()])]
-    .filter(r => !usedRows.has(r));
-  const renameSuspects = guessRenames(missing, freeRows, baseKey);
+  // Повторяющийся код связанной карточки: его строки уже в codeIssues, не «новые товары»
+  const ownedByCard = row => pendingRows.has(row) || (codes.dup.has(row.code) && codes.owners.has(row.code));
+  const freeRows = (hasCode ? allRows : [...new Set([...stockMap.values(), ...looseMap.values()])])
+    .filter(r => !usedRows.has(r) && !ownedByCard(r));
+  // Карточка с кодом при переименовании не теряется: нет её кода в файле — значит,
+  // позиции там действительно нет, и гадать по похожим словам незачем.
+  const baseStockById = new Map(missing.map(p => [String(p._id), p.stockByBase?.[baseKey] || 0]));
+  const renameSuspects = guessRenames(hasCode ? missing.filter(p => !codeOf(p, baseKey)) : missing, freeRows, baseKey)
+    .map(r => ({ ...r, cardStock: baseStockById.get(r.id), kept: keepIds.has(r.id) }));
 
   // Зависимый комплект (парта + стул) существует ровно в том количестве, на какое
   // хватает самой дефицитной детали. Читаем детали после bulkWrite — уже с новыми остатками.
@@ -614,7 +636,7 @@ async function applyStockUpload(buffer, baseKey, user, opts = {}) {
   // Товары, которые есть в выгрузке с остатком, но которых нет в каталоге.
   // Не создаём молча: в выгрузке кроме товаров лежат строки-группы и сырьё,
   // поэтому список идёт на подтверждение (POST /admin/confirm-stock-items).
-  // Ключи те же, что у findRow: иначе карточка, найденная по артикулу или по имени
+  // Ключи те же, что в lib/stockMatch.js: иначе карточка, найденная по артикулу или по имени
   // без пробелов, попадёт в «новые» и её заведут вторым дублем.
   const known = new Set();
   const knownLoose = new Set();
@@ -641,19 +663,30 @@ async function applyStockUpload(buffer, baseKey, user, opts = {}) {
   // Помечаем такие, иначе их заведут вторым дублем вместо правки имени.
   const suspectByName = new Map(renameSuspects.map(r => [normName(r.now), r]));
 
+  // С кодами строка «известна», только если её забрала карточка или её код записан
+  // у карточки. По одному имени судить нельзя: одноимённая позиция с другим кодом —
+  // другой товар, и молча пропустить её значило бы потерять остаток.
+  const kitNames = new Set(kitProducts.flatMap(k => [normName(k.fullName || ''), normName(k.name || '')]).filter(Boolean));
+
   const newItems = [];
-  for (const [key, row] of stockMap) {
-    if (known.has(key) || !row.stock) continue;
+  for (const row of hasCode ? allRows : stockMap.values()) {
+    const key = normName(row.name || '');
+    // Строку уже забрала карточка (хотя бы по имени из прошлой выгрузки) — не новая.
+    // Раньше такие строки попадали в «новые», и их предлагали завести вторым дублем.
+    if (!row.stock || usedRows.has(row)) continue;
+    if (hasCode ? (ownedByCard(row) || kitNames.has(key)) : known.has(key)) continue;
     // Труба уже есть в каталоге под своим именем — «новой» её считать нельзя
     if (tubeMap.size && knownTubes.has(keyOfName(row.name || ''))) continue;
-    if (knownLoose.has(normNameLoose(row.name || key))) continue;
-    if (row.sku && knownSku.has(normSku(row.sku))) continue;
+    if (!hasCode && knownLoose.has(normNameLoose(row.name || key))) continue;
+    if (!hasCode && row.sku && knownSku.has(normSku(row.sku))) continue;
     const rawName = row.name || key;
     newItems.push({
       name:    rawName,
       stock:   row.stock,
       buffer:  row.buffer || 0,
-      isGroup: looksLikeGroup(row.raw || rawName, baseKey, knownGroups),
+      code:    row.code || '',
+      // Папки уже отсеяны по вложенности — остались только товары, гадать по названию незачем
+      isGroup: row.leaf ? false : looksLikeGroup(row.raw || rawName, baseKey, knownGroups),
       maybeRenamedFrom: suspectByName.get(normName(rawName))?.card || '',
     });
   }
@@ -684,19 +717,23 @@ async function applyStockUpload(buffer, baseKey, user, opts = {}) {
       .catch(e => console.error('[stockSync] итог в снимок:', e.message));
   }
 
-  console.log(`[upload-stock${dryRun ? ' preview' : ''}] ${new Date().toISOString()} base=${baseKey} rows=${stockMap.size} matched=${matched} (sku=${bySku} name=${byName} prev=${byPrevName} loose=${byLoose} tube=${byTube}) renamed=${renamed.length} maybeRenamed=${renameSuspects.length} nameMismatch=${nameMismatch.length} prices=${pricesUpdated} skuLearned=${skuLearned} zeroed=${zeroed} buffers=${buffersUpdated} kits=${kitsUpdated} new=${newItems.length} warehouses=${warehouses.join(' + ') || 'legacy'}`);
+  console.log(`[upload-stock${dryRun ? ' preview' : ''}] ${new Date().toISOString()} base=${baseKey} rows=${stockMap.size} matched=${matched} (link=${counts.link} code=${counts.code} sku=${counts.sku} name=${counts.name} prev=${counts.prevName} loose=${counts.looseName} tube=${counts.tube}) renamed=${renamed.length} maybeRenamed=${renameSuspects.length} nameMismatch=${nameMismatch.length} prices=${pricesUpdated} skuLearned=${skuLearned} codeLearned=${codeLearned} codeIssues=${codeIssues.length} kept=${kept} zeroed=${zeroed} buffers=${buffersUpdated} kits=${kitsUpdated} new=${newItems.length} warehouses=${warehouses.join(' + ') || 'legacy'}`);
 
   return {
     success: true, base: baseKey, baseLabel: BASES[baseKey].label, warehouses,
     matched, zeroed, total: matched + zeroed, buffersUpdated, kitsUpdated, excelBase64,
     newItems,
     // Как именно сошлись товары — видно, работает ли связь по артикулу
-    matchedBy: { sku: bySku, name: byName, looseName: byLoose, tube: byTube, prevName: byPrevName },
+    matchedBy: counts,
     // Переименования в 1С: точные (товар нашёлся, а имя в файле другое)
     // и догадки (товар пропал, но на него похожа ничья строка выгрузки).
     renamed, renameSuspects, nameMismatch,
     pricesUpdated, unit: BASES[baseKey].unit || 'шт',
     hasSkuColumn: hasSku, skuLearned,
+    // Связь по коду 1С: сколько кодов запомнили, у скольких карточек код уже есть
+    // и что решить человеку (код повторяется, сменился, две карточки на одну строку…)
+    hasCodeColumn: hasCode, codeLearned, codeIssues, kept,
+    codeLinked: products.filter(p => !p.isKit && (codeOf(p, baseKey) || matches.get(String(p._id))?.learn)).length,
     dryRun, backupId: backupId ? String(backupId) : null,
     // Для служебных скриптов: расчётный остаток каждой карточки по базам
     ...(opts.returnStocks ? { stocksByBase: Object.fromEntries(newByBaseById) } : {}),
@@ -763,31 +800,39 @@ function findSimilar({ items, byToken }, name, limit) {
 
 // ── Снимок перед загрузкой ──────────────────────────────────────────────────
 const BACKUP_KEEP = 30;
+// Автообмен пишет по нескольку раз в день: вместе с ручными он вытеснил бы их за пару дней
+const BACKUP_KEEP_AUTO = 20;
 const plain = v => (v && typeof v.toObject === 'function' ? v.toObject() : (v || {}));
 
-async function saveBackup(products, baseKey, user, sourceUrl, fileName) {
+async function saveBackup(products, baseKey, user, sourceUrl, fileName, auto = false) {
   const doc = await StockBackup.create({
-    base: baseKey, sourceUrl, fileName: fileName || '',
+    base: baseKey, sourceUrl, fileName: fileName || '', auto,
     createdBy: user ? { id: user._id, name: user.name, email: user.email } : {},
     items: products.map(p => ({
       p: p._id, name: p.fullName || p.name || '', sku: p.sku || '', set: p.set || '',
       stock: p.stock || 0, bufferStock: p.bufferStock || 0,
       stockByBase: plain(p.stockByBase), inBase: plain(p.inBase), bufferByBase: plain(p.bufferByBase),
       nameByBase: plain(p.nameByBase), skuByBase: plain(p.skuByBase),
+      codeByBase: plain(p.codeByBase), nameAckByBase: plain(p.nameAckByBase),
     })),
   });
   // Старые снимки чистим: каждый — весь каталог, а база на бесплатном тарифе
-  const old = await StockBackup.find({}, '_id').sort({ createdAt: -1 }).skip(BACKUP_KEEP).lean();
+  const old = await StockBackup.find({ auto: auto || { $ne: true } }, '_id')
+    .sort({ createdAt: -1 }).skip(auto ? BACKUP_KEEP_AUTO : BACKUP_KEEP).lean();
   if (old.length) await StockBackup.deleteMany({ _id: { $in: old.map(o => o._id) } });
   return doc._id;
 }
 
 /**
- * Откат загрузки по снимку: возвращает остатки, признаки баз, имена и артикулы 1С,
+ * Откат загрузки по снимку: возвращает остатки, признаки баз, имена, артикулы и коды 1С,
  * удаляет записи журнала этой загрузки и карточки, заведённые из неё, если их ещё
  * не наполнили (нет фото и цены). Комплекты возвращаются вместе со всеми: они в снимке.
  */
 async function restoreBackup(backupId, user) {
+  return withStockLock(() => runRestore(backupId, user));
+}
+
+async function runRestore(backupId, user) {
   const b = await StockBackup.findById(backupId);
   if (!b) throw new Error('Снимок не найден');
   if (b.restoredAt) throw new Error('Эту загрузку уже откатили');
@@ -798,6 +843,9 @@ async function restoreBackup(backupId, user) {
     bufferStock: it.bufferStock || 0,
     stockByBase: it.stockByBase || {}, inBase: it.inBase || {}, bufferByBase: it.bufferByBase || {},
     nameByBase: it.nameByBase || {}, skuByBase: it.skuByBase || {},
+    // В снимках до связи по коду этих полей нет — тогда их не трогаем
+    ...(it.codeByBase    ? { codeByBase: it.codeByBase }       : {}),
+    ...(it.nameAckByBase ? { nameAckByBase: it.nameAckByBase } : {}),
   } } } }));
   if (ops.length) await Product.bulkWrite(ops, { ordered: false });
 
@@ -837,7 +885,8 @@ async function lastBackups(limit = 5) {
 function detectBaseFromBuffer(buffer) {
   const wb   = xlsx.read(buffer, { type: 'buffer' });
   const ws   = wb.Sheets[wb.SheetNames[0]];
-  return detectBase(xlsx.utils.sheet_to_json(ws, { header: 1, defval: '' }));
+  const rows = xlsx.utils.sheet_to_json(ws, { header: 1, defval: '' });
+  return detectBase(alignNameColumn(rows)(rows));
 }
 
 module.exports = {

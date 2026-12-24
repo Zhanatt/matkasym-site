@@ -1,0 +1,477 @@
+// Автообмен остатками с 1С целиком: скрипт → посылка → сайт. Нужны пакеты сервера (npm ci).
+// Запуск: node --test server/tests/stockFeed.test.js
+const test   = require('node:test');
+const assert = require('node:assert/strict');
+const { makeStand, card } = require('./stockHarness');
+const { runScript, SETTINGS_FILE, DIR } = require('./fake1c');
+
+const GP = '11. Склад  ГП Маткасым Шаар', RAW = '8. Склад сырья и комплектующих';
+const it = (code, name, gp = 0, extra = {}) => ({ code, name, path: ['1 Готовая продукция/1640', '02 Вешалки'], qty: { [GP]: gp }, ...extra });
+const paint = (code, name, raw) => ({ code, name, path: ['2 КРАСКИ И РАСТВОРИТЕЛИ'], qty: { [RAW]: raw } });
+const world = (n = 20, f = i => i + 1) => ({ items: [
+  ...Array.from({ length: n }, (_, i) => it(`0000${i}`, `Товар ${i}`, f(i))), paint('К1', 'Краска, белая', 7.9)] });
+const cards = (n = 20, stock = () => 1) => Array.from({ length: n }, (_, i) => card(`c${i}`, `Товар ${i}`, { stockByBase: { matkasym: stock(i) } }))
+  .concat(card('k', 'Краска, белая', { stockByBase: { matkasym: 3 } }));
+
+async function stand(db, mode = 'preview') {
+  const s = makeStand(db, undefined, { withFeed: true });
+  const key = await s.feed.newKey('matkasym');
+  s.state.feeds[0].mode = mode;
+  s.key = key;
+  // Скрипт 1С шлёт — сайт принимает: как в маршруте, но без сети
+  s.exchange = async (w, how = 'send', opts = {}) => {
+    let sent;
+    const r = runScript({ mode: how, world: w, settings: { 'Ключ сайта': key }, site: q => { sent = q; return { status: 200, headers: { 'X-Feed-Status': 'applied' }, body: '' }; }, ...opts });
+    if (!sent) return { script: r };
+    const feed = await s.feed.checkKey('matkasym', sent.headers['x-feed-key']);
+    return { script: r, sent, ...(await s.quiet(() => s.feed.receive(feed, Buffer.from(sent.body), { dryRun: /dryRun=1/.test(sent.url) }))) };
+  };
+  // Человек нажал «Применить» — тот же порядок, что в /upload-stock
+  s.applyByHand = async () => {
+    const run = await s.feed.pendingRun(s.state.runs.at(-1)._id);
+    const r = await s.quiet(() => s.sync.applyStockUpload(run.file, 'matkasym', { name: 'Владелец' }, {}));
+    await s.feed.markApplied(run, { name: 'Владелец' }, r);
+    return r;
+  };
+  return s;
+}
+const stock = (s, id) => s.card(id).stockByBase.matkasym;
+
+test('первая посылка ждёт человека, после неё автозапись пишет сама и помнит коды', async () => {
+  const s = await stand(cards());
+  let r = await s.exchange(world());
+  assert.equal(r.status, 'preview');
+  assert.equal(stock(s, 'c5'), 1, 'до «Применить» ничего не записано');
+  await assert.rejects(makeStand([], undefined, { withFeed: true }).feed.setMode('matkasym', 'auto'), /вручную/);
+
+  await s.applyByHand();
+  assert.equal(stock(s, 'c5'), 6);
+  assert.equal(stock(s, 'k'), 7, 'краска — со склада сырья, дробное вниз');
+  assert.equal(s.card('c5').codeByBase.matkasym, '00005');
+
+  await s.feed.setMode('matkasym', 'auto', { name: 'Владелец' });
+  const w = world(20, i => i + 2);
+  w.items[5].name = 'Совсем другое имя';
+  r = await s.exchange(w);
+  assert.equal(r.status, 'applied', r.text);
+  assert.equal(stock(s, 'c5'), 7, 'переименован в 1С — нашёлся по коду');
+  assert.equal(s.state.backups.length, 2);
+  assert.equal((await s.exchange(w)).status, 'unchanged');
+  assert.equal(s.state.backups.length, 2, 'без изменений снимок не делаем');
+});
+
+test('проба ничего не меняет, даже когда автозапись включена', async () => {
+  const s = await stand(cards());
+  await s.exchange(world()); await s.applyByHand();
+  await s.feed.setMode('matkasym', 'auto');
+  const before = JSON.stringify(s.state.db);
+  const r = await s.exchange(world(20, () => 50), 'try');
+  assert.equal(r.status, 'try');
+  assert.match(r.text, /Изменится карточек: 20/);
+  assert.equal(JSON.stringify(s.state.db), before);
+  assert.equal(s.state.backups.length, 1);
+});
+
+test('пустая, частичная и странная посылки останавливаются, остатки целы, владельцу одно сообщение', async () => {
+  const s = await stand(cards());
+  await s.exchange(world()); await s.applyByHand();
+  await s.feed.setMode('matkasym', 'auto');
+  const before = JSON.stringify(s.state.db);
+  const bad = [
+    [{ items: [paint('К1', 'Краска, белая', 7)] }, /Не хватает нужного склада/],
+    [{ items: world().items.slice(0, 8).concat(paint('К1', 'Краска, белая', 7)) }, /Товаров с остатком стало/],
+    [world(20, i => (i < 10 ? 0 : 5)), /Обнулится карточек/],
+    [world(20, () => 900), /вырос/],
+    [{ items: [...world().items, it('Z', 'Новое', 1, { qty: { '9,Склад ГП': 4 } })] }, /Появился новый склад/],
+  ];
+  for (const [w, why] of bad) {
+    const r = await s.exchange(w);
+    assert.match(r.status, /^(blocked|failed)$/, r.text);
+    assert.match(r.text, why);
+  }
+  assert.equal(JSON.stringify(s.state.db), before);
+  assert.equal(s.state.sent.filter(x => /остановлены/.test(x)).length, 1);
+  assert.equal(s.state.runs.filter(r => r.hasFile).length, 1, 'применить можно только последнюю');
+});
+
+test('порченая посылка: обрезана, не сошлись суммы, чужая база, чужой ключ', async () => {
+  const s = await stand(cards());
+  const { sent } = await s.exchange(world(), 'try');
+  const feed = s.state.feeds[0], before = JSON.stringify(s.state.db);
+  const give = body => s.quiet(() => s.feed.receive(feed, Buffer.from(body)));
+  assert.equal((await give(sent.body.slice(0, -40))).status, 'failed');
+  const b = JSON.parse(sent.body);
+  assert.match((await give(JSON.stringify({ ...b, items: b.items.slice(1) }))).text, /неполная/);
+  assert.match((await give(JSON.stringify({ ...b, base: 'makein' }))).text, /от базы/);
+  assert.match((await give(JSON.stringify({ ...b, items: [], check: { items: 0, totals: [0, 0] } }))).text, /ни одного товара/);
+  assert.equal(await s.feed.checkKey('matkasym', 'не тот'), null);
+  assert.equal(await s.feed.checkKey('makein', sent.headers['x-feed-key']), null);
+  assert.equal(JSON.stringify(s.state.db), before);
+});
+
+test('переименован, а кода на карточке ещё нет — остаток прежний, пара в журнале', async () => {
+  const s = await stand(cards().concat(card('d', 'Стол Асыл большой', { stockByBase: { matkasym: 4 } })));
+  const w = world(); w.items.push(it('77', 'Стол Асыл большой дуб', 9));
+  await s.exchange(w); await s.applyByHand();                        // человек пару не решил
+  s.card('d').stockByBase.matkasym = 4; s.card('d').stock = 4;
+  s.card('d').codeByBase.matkasym = '';
+  await s.feed.setMode('matkasym', 'auto');
+  const r = await s.exchange({ items: w.items.map(x => ({ ...x, qty: x.code === '00001' ? { [GP]: 30 } : x.qty })) });
+  assert.equal(r.status, 'applied', r.text);
+  assert.equal(stock(s, 'c1'), 30);
+  assert.equal(stock(s, 'd'), 4);
+  assert.match(r.run.disputes[0], /Стол Асыл большой → Стол Асыл большой дуб/);
+});
+
+test('после отката автозапись ждёт, пока её не включат заново', async () => {
+  const s = await stand(cards());
+  await s.exchange(world()); await s.applyByHand();
+  await s.feed.setMode('matkasym', 'auto');
+  assert.equal((await s.exchange(world(20, i => i + 3))).status, 'applied');
+  await new Promise(r => setTimeout(r, 5));
+  await s.restore(s.state.backups.at(-1)._id);
+  assert.equal(stock(s, 'c5'), 6);
+  const r = await s.exchange(world(20, i => i + 3));
+  assert.equal(r.status, 'blocked');
+  assert.match(r.text, /откатили/);
+  await new Promise(r => setTimeout(r, 5));
+  await s.feed.setMode('matkasym', 'auto');
+  assert.equal((await s.exchange(world(20, i => i + 3))).status, 'applied');
+});
+
+test('пустая тёзка из справочника не перебивает товар с остатком', async () => {
+  for (const flip of [false, true]) {
+    const s = await stand(cards());
+    const w = world(), twin = it('999', 'Товар 3', 0);
+    if (flip) w.items.unshift(twin); else w.items.push(twin);
+    await s.exchange(w); await s.applyByHand();
+    assert.equal(stock(s, 'c3'), 4);
+    assert.equal(s.card('c3').codeByBase.matkasym, '00003');
+  }
+});
+
+test('запись одна за раз: пока идёт загрузка, посылка ждёт следующего запуска', async () => {
+  const s = await stand(cards());
+  const { sent } = await s.exchange(world(), 'try');
+  const [a, b] = await s.quiet(() => Promise.all([0, 1].map(() => s.feed.receive(s.state.feeds[0], Buffer.from(sent.body)))));
+  assert.deepEqual([a.status, b.status], ['preview', 'busy']);
+});
+
+test('остаток без товара в 1С обмену не мешает', async () => {
+  const s = await stand(cards());
+  const w = world(); w.items.push({ code: null, name: null, path: [], qty: { [GP]: 5 }, deleted: true });
+  const r = await s.exchange(w);
+  assert.equal(r.status, 'preview', r.text);
+  assert.match(runScript({ mode: 'check', world: w }).out, /без товара на «11\. Склад {2}ГП Маткасым Шаар»: 5/);
+});
+
+// ── Скрипт на сервере 1С ────────────────────────────────────────────────────
+
+test('скрипт: проверка читает 1С, ничего не шлёт, пишет копию; в тексте ни одного запроса на запись', () => {
+  const r = runScript({ mode: 'check', world: world(), settings: { 'Ключ сайта': '' } });
+  assert.equal(r.code, 0, r.out);
+  assert.equal(r.requests.length, 0);
+  assert.match(r.out, /Склад «11\. Склад {2}ГП Маткасым Шаар»: 210/);
+  assert.equal(JSON.parse(r.files[DIR + 'ostatki-iz-1c.json']).items.length, 21);
+  assert.ok(r.queries.every(q => q.startsWith('ВЫБРАТЬ ')));
+  assert.match(r.connects[0], /Pwd="p""1"/);
+  assert.ok(!Object.entries(r.files).some(([f, t]) => f !== SETTINGS_FILE && t.includes('p"1')), 'пароль не попадает ни в журнал, ни в копию');
+});
+
+test('скрипт: первый запуск создаёт настройки; пустые поля и отказ 1С объясняет', () => {
+  const first = runScript({ mode: 'check', settings: null });
+  assert.equal(first.code, 0);
+  assert.match(first.files[SETTINGS_FILE], /Пароль 1С = /);
+  assert.match(first.out, /icacls .*FIRMA\\ivan & co:F/);
+  assert.match(runScript({ mode: 'send', settings: { 'Ключ сайта': '' } }).out, /не заполнено: Ключ сайта/);
+  const no = runScript({ mode: 'send', world: { items: [], refuse: { text: 'Неправильное имя или пароль', number: -2147352567 } } });
+  assert.equal(no.code, 1);
+  assert.match(no.out, /1С не пустила: Неправильное имя/);
+});
+
+test('скрипт: не все строки, нет счетов, нет подключения к 1С, меню', () => {
+  const cut = runScript({ mode: 'send', world: { ...world(), cut: 3 } });
+  assert.equal(cut.code, 1); assert.equal(cut.requests.length, 0);
+  assert.match(cut.out, /не все строки/);
+  assert.match(runScript({ mode: 'check', world: { ...world(), accounts: ['1611'] } }).out, /Не нашёл в 1С остатки/);
+  assert.equal(runScript({ mode: 'check', noCom: true }).code, 32);
+  assert.match(runScript({ mode: 'check', noCom: true, last: true }).out, /COMConnector/);
+  assert.equal(runScript({ input: '1', world: world() }).code, 0);
+  assert.equal(runScript({ input: 'х' }).code, 1);
+  assert.equal(runScript({ mode: 'plan', settings: null, files: {} }).code, 0);
+});
+
+test('скрипт: сайт отказал или ответил чужой страницей — код ошибки', () => {
+  const go = site => runScript({ mode: 'send', world: world(), site });
+  assert.equal(go(() => ({ status: 401, headers: { 'X-Feed-Status': 'denied' }, body: 'Сайт не принял ключ' })).code, 1);
+  assert.match(go(() => ({ status: 200, body: '<html>' })).out, /ответил непонятно/);
+  assert.equal(go(() => ({ status: 200, headers: { 'X-Feed-Status': 'applied' }, body: 'ГОТОВО' })).code, 0);
+});
+
+test('скрипт: отказ 1С без текста — номер, библиотека, версии, причины; затем попытка 32-битной', () => {
+  const pc = { dll: 'C:\\PF\\1cv8\\8.3.20.1\\bin\\comcntr.dll', version: '8.3.20.1', installed: ['8.3.20.1', '8.3.24.5'], server: '8.3.24.5' };
+  const silent = { items: [], refuse: { text: '', number: -2147467259 } };
+  const r = runScript({ mode: 'check', world: silent, pc });
+  assert.equal(r.code, 41);
+  for (const part of ['0x80004005', '64-битная', pc.dll, 'Её версия: 8.3.20.1', '8.3.20.1, 8.3.24.5', 'на этом компьютере: 8.3.24.5', 'не совпадает с версией сервера']) {
+    assert.ok(r.out.includes(part), part + '\n' + r.out);
+  }
+  const x86 = runScript({ mode: 'check', world: silent, pc: { bits: 32 }, last: true, retry: true });
+  assert.equal(x86.code, 1, 'второй раз не повторяем');
+  assert.match(x86.out, /32-битная[^]*не указана[^]*Обычно это одно из четырёх/);
+  assert.match(runScript({ mode: 'check', noCom: true, last: true, retry: true }).out, /32-битного подключения/);
+  assert.equal(runScript({ input: '2', world: silent, settings: {} }).code, 42, 'пункт меню помнит код');
+});
+
+test('скрипт: 0x8002801D — команда regsvr32 с версией сервера 1С, без 32-битной попытки', () => {
+  const dll = v => `C:\\Program Files\\1cv8\\${v}\\bin\\comcntr.dll`;
+  const go = server => runScript({ mode: 'check', world: { items: [], refuse: { text: '', number: -2147319779 } }, pc: { dll: dll('8.3.25.1394'), version: '8.3.25.1394', server } });
+  const r = go('');
+  assert.equal(r.code, 1);
+  assert.match(r.out, /0x8002801D/);
+  assert.ok(r.out.includes(`regsvr32 "${dll('8.3.25.1394')}"`), r.out);
+  assert.match(r.out, /подскажет тот, кто ведёт сервер/);
+  assert.ok(go('8.3.17.1549').out.includes(`regsvr32 "${dll('8.3.17.1549')}"`));
+});
+
+test('скрипт: причины из текста 1С; пароль не выходит ни на экран, ни в журнал', () => {
+  const say = (text, pass = 'Tайна77') => runScript({ mode: 'send', world: { items: [], refuse: { text, number: -2147352567 } }, settings: { 'Пароль 1С': pass } });
+  for (const [text, hint, code] of [
+    ['Идентификация пользователя не выполнена', /неверны пользователь или пароль/, 1],
+    ['Внешнее соединение не разрешено для указанного пользователя 1С:Предприятия', /права «Внешнее соединение»/, 1],
+    ['Недостаточно прав: внешнее соединение', /права «Внешнее соединение»/, 1],
+    ['Информационная база не обнаружена', /Такой базы/, 1],
+    ['Сервер 1С:Предприятия не обнаружен', /не отвечает/, 1],
+    ['Версии клиента и сервера различаются', /regsvr32/, 43],
+  ]) { const r = say(text); assert.match(r.out, hint); assert.equal(r.code, code, text); }
+  const leak = say('Ошибка Srvr="s";Usr="u";Pwd="Tайна77"; и ещё Tайна77');
+  assert.ok(!(leak.out + leak.files[DIR + 'log\\ostatki.log']).includes('Tайна77'), leak.out);
+  const short = say('Версия 8.3.1.12, Pwd="1"; пароль 1.', '1');
+  assert.match(short.out, /8\.3\.1\.12, Pwd=\*\*\*; пароль \*\*\*\./);
+});
+
+test('файл для сервера: один, латиницей, и для cmd, и для cscript; прежние настройки читаются', () => {
+  const b = require('../1c/build').bundle();
+  assert.ok(!/[^\x00-\x7f]/.test(b));
+  assert.ok(!/[^\r]\n/.test(b), 'cmd нужны CRLF');
+  assert.match(b, /^@if \(@X\)==\(@Y\) @end \/\*/);
+  assert.equal(b.indexOf('*/'), b.indexOf('*/', b.indexOf('exit /b')), 'часть cmd не закрывает комментарий раньше времени');
+  const old = 'Впишите значения\r\n\r\nСервер 1С = s\r\nБаза 1С = b\r\nПользователь 1С = u\r\nПароль 1С = \r\nСчета = 1611; 1620; 1640\r\nСклады = склад гп; склад сырья\r\nАдрес сайта = https://x.test\r\nБаза на сайте = matkasym\r\nКлюч сайта = \r\n';
+  assert.equal(runScript({ mode: 'check', world: world(), settings: null, files: { [SETTINGS_FILE]: old } }).code, 0);
+});
+
+test('1С замолчала: одно сообщение за остановку, днём; пришла посылка — отсчёт заново', async () => {
+  const s = await stand(cards());
+  const H = 3600e3, f = s.state.feeds[0];
+  const quiet = () => s.state.sent.filter(x => /не присылает остатки/.test(x)).length;
+  const noon = new Date('2026-12-24T06:00:00Z');                       // 12:00 в Бишкеке
+  const at = (d, h) => { f.heardAt = new Date(d.getTime() - h * H); f.silentAt = f.silentAt || null; };
+  const check = d => s.quiet(() => s.feed.checkSilence(d));
+
+  await s.exchange(world(), 'send');                                   // отправили руками — расписания ещё нет
+  at(noon, 100); assert.equal(await check(noon), 0);
+
+  const hourly = { settings: { 'Ключ сайта': s.key, 'Раз в сколько часов': '3' } };
+  await s.exchange(world(), 'auto', hourly);
+  assert.equal(f.everyHours, 3);
+  at(noon, 6); assert.equal(await check(noon), 0, 'один пропуск — ещё не остановка');
+  const night = new Date('2026-12-24T18:00:00Z');
+  at(night, 8); assert.equal(await check(night), 0, 'ночью не пишем');
+  at(noon, 8);
+  s.state.telegramDown = true;  assert.equal(await check(noon), 0);
+  s.state.telegramDown = false; assert.equal(await check(noon), 1, 'не дошло — повторяем');
+  assert.equal(await check(new Date(noon.getTime() + H)), 0);
+  assert.equal(quiet(), 1);
+  at(new Date(), 8); assert.equal((await s.feed.overview())[0].silent, true);
+
+  await s.exchange(world(), 'try');
+  assert.ok(f.silentAt, 'проба тишину не прерывает');
+  await s.exchange(world(), 'auto', hourly);
+  assert.equal(f.silentAt, null);
+  at(noon, 8); await check(noon);
+  assert.equal(quiet(), 2, 'новая остановка — новое сообщение');
+  f.silentAt = null; f.mode = 'off';
+  assert.equal(await check(noon), 0, 'обмен выключен — не ждём');
+});
+
+const bishkek = (d, h, m = 0) => new Date(Date.UTC(2026, 11, d, h - 6, m));
+const twice = { 'Время запуска': '09:00; 18:00' };
+
+test('раз в день: не пришла к сроку — сообщение в тот же день, одно', async () => {
+  const s = await stand(cards()), f = s.state.feeds[0];
+  const check = d => s.quiet(() => s.feed.checkSilence(d));
+  await s.exchange(world(), 'auto');
+  assert.deepEqual([...f.runAt], ['09:00']);
+  const wait = f.awaitBy - Date.now();
+  assert.ok(wait > 0 && wait <= 86400e3, 'ждём ближайшее 09:00');
+  assert.equal((await s.feed.overview())[0].rhythm, 'каждый день в 09:00');
+
+  f.heardAt = bishkek(24, 9, 5); f.awaitBy = bishkek(25, 9);
+  assert.equal(await check(bishkek(25, 9, 40)), 0, 'час на ожидание 1С');
+  assert.equal(await check(bishkek(25, 10, 5)), 1);
+  assert.equal(await check(bishkek(25, 12)), 0);
+  assert.match(s.state.sent.at(-1), /Должны приходить каждый день в 09:00\./);
+  // Прислали руками: снова ждём только завтрашнего запуска
+  f.heardAt = bishkek(25, 12, 30); f.silentAt = null;
+  assert.equal(await check(bishkek(25, 20)), 0);
+  assert.equal(await check(bishkek(26, 11)), 1);
+  f.silentAt = null; f.heardAt = bishkek(25, 9, 5); f.awaitBy = bishkek(26, 9); f.mode = 'off';
+  assert.equal(await check(bishkek(27, 12)), 0, 'обмен выключен');
+});
+
+test('утром и вечером: ночь — не тишина, пропущены оба запуска — сообщение', async () => {
+  const s = await stand(cards()), f = s.state.feeds[0];
+  const check = d => s.quiet(() => s.feed.checkSilence(d));
+  await s.exchange(world(), 'auto', { settings: { 'Ключ сайта': s.key, ...twice } });
+  const wait = f.awaitBy - Date.now();
+  assert.ok(wait > 9 * 3600e3 && wait <= 24 * 3600e3, 'ждём второй запуск');
+  f.heardAt = bishkek(24, 18, 5); f.awaitBy = bishkek(25, 18);
+  assert.equal(await check(bishkek(25, 9)), 0);
+  assert.equal(await check(bishkek(25, 18)), 0, 'пропущен один');
+  assert.equal(await check(bishkek(25, 20)), 1, 'пропущены оба');
+  assert.match(s.state.sent.at(-1), /Должны приходить каждый день в 09:00 и в 18:00\./);
+
+  await s.exchange(world(), 'auto', { settings: { 'Ключ сайта': s.key, 'Раз в сколько часов': '6' } });
+  assert.equal(f.runAt.length, 0); assert.equal(f.awaitBy, null);
+  assert.equal((await s.feed.overview())[0].rhythm, 'раз в 6 ч');
+});
+
+test('скрипт: расписание по часам, без настройки — раз в день в 09:00', () => {
+  const plan = settings => { const r = runScript({ input: ['4', 'S\\o'], settings }); return { ...r, xml: r.files[DIR + 'raspisanie.xml'] || '' }; };
+  const starts = r => [...r.xml.matchAll(/<CalendarTrigger><StartBoundary>\d{4}-\d\d-\d\dT(\d\d:\d\d):00<\/StartBoundary><Enabled>true<\/Enabled><ScheduleByDay><DaysInterval>1<\/DaysInterval><\/ScheduleByDay><\/CalendarTrigger>/g)].map(m => m[1]);
+  const usual = plan({});
+  assert.deepEqual(starts(usual), ['09:00']);
+  assert.ok(!usual.xml.includes('<Repetition>') && usual.xml.includes('<BootTrigger>') && usual.xml.includes('<StartWhenAvailable>true<'));
+  assert.match(usual.out, /каждый день в 09:00 по часам этого компьютера, сейчас на них \d\d:\d\d/);
+  assert.deepEqual(starts(plan(twice)), ['09:00', '18:00']);
+  assert.deepEqual(starts(plan({ 'Время запуска': '19.30; 8:15;8:15', 'Раз в сколько часов': '3' })), ['08:15', '19:30'], 'время главнее часов');
+  assert.equal(starts(plan({ 'Раз в сколько часов': '3' })).length, 0);
+  for (const bad of ['утром', '25:00', '9', '09:60', ';']) { const r = plan({ 'Время запуска': bad }); assert.equal(r.code, 1, bad); assert.match(r.out, /пишется так: 09:00/); }
+});
+
+test('скрипт: без человека ждёт сервер 1С, но не при неверном пароле', () => {
+  const refuse = (text, opt = {}) => runScript({ mode: 'auto', world: { items: [], refuse: { text, number: -2147352567 } }, ...opt });
+  const down = refuse('Сервер 1С:Предприятия не обнаружен');
+  assert.equal(down.connects.length, 5); assert.equal(down.code, 1);
+  assert.equal(refuse('Идентификация пользователя не выполнена').connects.length, 1);
+  assert.equal(refuse('', { last: true, retry: true }).connects.length, 1);
+  assert.equal(refuse('').code, 44);
+  assert.equal(runScript({ mode: 'send', world: { items: [], refuse: { text: 'Сервер 1С:Предприятия не обнаружен', number: 1 } } }).connects.length, 1, 'человека не держим');
+});
+
+test('скрипт: файл расписания — служебная запись, догоняет пропуск, без пароля; сам ничего не ставит', () => {
+  const plan = (user, settings = {}) => runScript({ input: ['4', user], settings });
+  const r = plan('SRV\\obmen & co', { 'Раз в сколько часов': '6' });
+  assert.equal(r.code, 0, r.out);
+  const xml = r.files[DIR + 'raspisanie.xml'];
+  for (const part of ['<Interval>PT6H</Interval>', '<StartWhenAvailable>true<', '<BootTrigger>', '<Delay>PT10M<', 'IgnoreNew', 'LeastPrivilege', '<UserId>SRV\\obmen &amp; co<', '<Command>%windir%\\System32\\cmd.exe<', '<Arguments>/d /s /c ""D:\\Обмен &amp; сайт\\Остатки 1С\\ostatki.cmd" auto"<']) assert.ok(xml.includes(part), part);
+  assert.ok(!xml.includes('p"1') && !xml.includes('ivan'), 'ни пароля, ни личной записи');
+  assert.ok(r.out.includes('/RU "SRV\\obmen & co" /RP *'));
+  assert.ok(!r.out.includes('RUN '), 'задание ставит администратор');
+  assert.equal(r.connects.length + r.requests.length, 0);
+  for (const bad of ['', 'obmen', 'NT AUTHORITY\\SYSTEM', 'a\\b" /X']) assert.equal(plan(bad).code, 1, bad);
+  assert.match(plan('S\\o', { 'Раз в сколько часов': 'часто' }).out, /целым числом/);
+});
+
+test('скрипт: проверка называет права 1С по-настоящему найденным именам', () => {
+  const r = runScript({ mode: 'check', world: world() });
+  assert.match(r.out, /внешнее соединение; чтение регистра бухгалтерии Хозрасчетный; чтение плана счетов Хозрасчетный; чтение плана видов характеристик ВидыСубконтоХозрасчетные; чтение справочников Номенклатура и Склады/);
+  assert.ok(r.files[DIR + 'log\\ostatki.log'].includes('Права отдельному'));
+});
+
+test('скрипт: всё держит в своей папке; нет прав на запись — говорит понятно', () => {
+  const files = r => Object.keys(r.files);
+  for (const o of [{ mode: 'check', world: world() }, { input: ['4', 'S\\o'] }, { mode: 'check', settings: null }]) {
+    const r = runScript(o);
+    assert.equal(r.code, 0, r.out);
+    assert.ok(files(r).length && files(r).every(f => f.startsWith(DIR)), files(r).join());
+    assert.ok(!/matkasym\\/i.test(r.out.replace(/SERVER\\matkasym-obmen/g, '')), r.out);
+  }
+  const ro = runScript({ mode: 'check', world: world(), readOnly: DIR });
+  assert.equal(ro.code, 1); assert.match(ro.out, /нельзя записывать/);
+  const noLog = runScript({ mode: 'send', world: world(), readOnly: DIR + 'log\\ostatki.log', site: () => ({ status: 200, headers: { 'X-Feed-Status': 'applied' }, body: 'ГОТОВО' }) });
+  assert.equal(noLog.code, 0, 'из-за журнала обмен не встаёт');
+  assert.equal(noLog.out.match(/Журнал не записан/g).length, 1);
+});
+
+test('скрипт: файл с паролем после переноса снова закрывает от других, расписание прав не трогает', () => {
+  const go = (mode, inherited) => runScript({ mode, world: world(), inherited, site: () => ({ status: 200, headers: { 'X-Feed-Status': 'applied' }, body: '' }) }).out;
+  assert.match(go('check', true), /RUN icacls "D:\\Обмен & сайт\\Остатки 1С\\nastroiki\.txt" \/inheritance:r/);
+  assert.ok(!go('check', false).includes('nastroiki.txt"'), 'закрытый не трогаем');
+  assert.ok(!go('auto', true).includes('RUN '));
+});
+
+// ── Единицы измерения ───────────────────────────────────────────────────────
+
+test('единица идёт пятым полем как в 1С; без неё или без прав остатки проходят', () => {
+  const w = world(4);
+  ['лист', ' пог. м ', undefined, 'кг'].forEach((u, i) => { w.items[i].unit = u; });
+  const go = (units, settings) => {
+    const r = runScript({ mode: 'check', world: { ...w, units }, settings });
+    assert.equal(r.code, 0, r.out);
+    return { out: r.out, units: JSON.parse(r.files[DIR + 'ostatki-iz-1c.json']).items.map(i => i[4]) };
+  };
+  const n = w.items.length, first = r => r.units.slice(0, 4);
+  const usual = go();
+  assert.deepEqual(first(usual), ['лист', 'пог. м', '', 'кг']);
+  assert.equal(usual.units.length, n);
+  assert.ok(usual.units.every(u => typeof u === 'string'));
+  assert.match(usual.out, new RegExp(`Единицы измерения: есть у 3 товаров из ${n}, на наших складах у 3 из \\d+ \\(реквизит ЕдиницаИзмерения\\)`));
+  assert.match(usual.out, /чтение Справочник\.КлассификаторЕдиницИзмерения/);
+
+  assert.match(go({ fields: { ЕдиницаДляОтчетов: 'Справочник.ЕдиницыИзмерения', ЕдиницаИзмерения: '', БазоваяЕдиницаИзмерения: 'Справочник.КлассификаторЕдиницИзмерения' } }).out, /реквизит БазоваяЕдиницаИзмерения/);
+  assert.deepEqual(first(go({ fields: { ЕдиницаИзмерения: '' } })), ['лист', 'пог. м', '', 'кг'], 'единица строкой');
+  assert.match(go({ fields: { ЕдиницаХранения: '' } }, { 'Реквизит единицы': 'единицахранения' }).out, /реквизит ЕдиницаХранения/);
+
+  const none = go({ fields: { ЕдиницаДляОтчетов: '' } }), denied = go({ denied: true });
+  assert.match(none.out, /не прочитались.*похожие: ЕдиницаДляОтчетов/);
+  assert.match(denied.out, /не прочитались.*Нарушение прав.*Проверьте права: чтение Справочник\.КлассификаторЕдиницИзмерения/);
+  for (const r of [none, denied]) { assert.ok(r.units.every(u => u === '')); assert.match(r.out, /Копия для сверки/); }
+});
+
+test('у полных тёзок с разными единицами единица пустая', () => {
+  const w = world(3);
+  Object.assign(w.items[0], { unit: 'кг' });
+  w.items.push({ ...w.items[0], unit: 'шт' }, { ...w.items[0], unit: 'кг' });
+  const r = runScript({ mode: 'check', world: w });
+  assert.equal(JSON.parse(r.files[DIR + 'ostatki-iz-1c.json']).items[0][4], '');
+});
+
+test('сайту единица безразлична: без неё, с любой и с испорченной итог один', async () => {
+  const results = [];
+  for (const unit of [undefined, '', 'лист', 'x'.repeat(5000), 5, null, { a: 1 }]) {
+    const s = await stand(cards());
+    const { sent } = await s.exchange(world(), 'try');
+    const b = JSON.parse(sent.body);
+    b.items = b.items.map(i => (unit === undefined ? i.slice(0, 4) : [...i.slice(0, 4), unit]));
+    const r = await s.quiet(() => s.feed.receive(s.state.feeds[0], Buffer.from(JSON.stringify(b))));
+    await s.applyByHand();
+    results.push(r.status + JSON.stringify(s.state.db.map(c => [c._id, c.stockByBase, c.codeByBase])));
+  }
+  assert.match(results[0], /^preview/);
+  assert.equal(new Set(results).size, 1);
+});
+
+test('проверка подсказывает счёт склада, который на счетах из настроек пуст', () => {
+  const go = (elsewhere, settings, mode = 'check') => runScript({ mode, world: { ...world(), elsewhere }, settings, site: () => ({ status: 200, headers: { 'X-Feed-Status': 'applied' }, body: '' }) });
+  const TEN = '10.Склад трубопроката для продажи';
+  const r = go([[TEN, '1622', 26113.5, 40], [TEN, '1641', 12, 2], ['Общежитие', '1750', 0, 3], [GP, '1622', 5, 1]]);
+  assert.equal(r.code, 0, r.out);
+  assert.match(r.out, /Склад «10\.Склад трубопроката для продажи» пуст на счетах из настроек, но есть счёт 1622: 26113\.5 \(строк 40\), счёт 1641: 12 \(строк 2\)/);
+  assert.ok(!r.out.includes('Общежитие') && !new RegExp(`«${GP}» пуст`).test(r.out));
+  assert.ok(!r.out.includes('В настройках указан'));
+  assert.deepEqual(JSON.parse(r.files[DIR + 'ostatki-iz-1c.json']).warehouses, [GP, RAW], 'в посылку чужой счёт не попадает');
+
+  assert.match(go([], { 'Склады': 'склад гп; склад сырья; трубопроката' }).out, /указан склад «трубопроката», но склада с таким названием/);
+  const denied = go('Нарушение прав доступа');
+  assert.equal(denied.code, 0); assert.match(denied.out, /на других счетах не прочитались.*Нарушение прав/);
+  assert.ok(!go([[TEN, '1622', 1, 1]], {}, 'send').queries.some(q => q.includes(', , &Виды')), 'при отправке лишнего не спрашиваем');
+});
+
+test('склады по умолчанию: оба склада готовой продукции и сырьё, но не брак', () => {
+  const file = runScript({ mode: 'check', settings: null }).files[SETTINGS_FILE];
+  const line = /Склады = (.+)/.exec(file)[1].trim();
+  const names = ['9,Склад ГП', '11. Склад  ГП Маткасым Шаар', '8. Склад сырья и комплектующих', 'Склад ГП БРАК', '10.Склад трубопроката для продажи'];
+  const r = runScript({ mode: 'check', settings: { 'Склады': line }, world: { items: names.map((n, i) => ({ code: 'n' + i, name: 'Т' + i, path: ['А'], qty: { [n]: 1 } })) } });
+  assert.deepEqual(JSON.parse(r.files[DIR + 'ostatki-iz-1c.json']).warehouses, names.slice(0, 3));
+});

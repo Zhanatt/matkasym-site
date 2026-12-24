@@ -145,14 +145,27 @@ export const adminUploadPrices  = (file, type, base, onProgress)  => {
 };
 export const adminConfirmStockItems = (base, items, backupId) => api.post('/admin/confirm-stock-items', { base, items, backupId });
 // mode: 'preview' — только посчитать, 'confirm' — записать (после предпросмотра)
-export const adminUploadStock   = (file, base, onProgress, mode = 'preview')  => {
+// decisions — решения из предпросмотра: { links: [{ id, line, name }], keepIds: [id] },
+// feedRun — лист прислала сама 1С, это id её посылки
+export const adminUploadStock   = (file, base, onProgress, mode = 'preview', decisions = null)  => {
   const fd = new FormData();
   fd.append('file', file);
+  if (decisions) fd.append('decisions', JSON.stringify(decisions));
   const q = mode === 'confirm' ? 'confirm=1' : 'dryRun=1';
   return api.post(`/admin/upload-stock?base=${base || 'makein'}&${q}`, fd, {
     onUploadProgress: e => onProgress && onProgress(Math.round((e.loaded * 100) / e.total)),
   });
 };
+// Автообмен с 1С: посылки, которые сервер 1С шлёт сам
+export const adminStockFeed     = () => api.get('/admin/stock-feed');
+export const adminStockFeedMode = (base, mode) => api.post(`/admin/stock-feed/${base}/mode`, { mode });
+export const adminStockFeedKey  = (base) => api.post(`/admin/stock-feed/${base}/key`);
+export const adminStockFeedFile = (id) => api.get(`/admin/stock-feed/runs/${id}/file`, { responseType: 'blob' });
+// Цены из той же посылки: список «было → стало», запись отмеченных, откат
+export const adminFeedPriceMode   = (base, mode) => api.post(`/admin/stock-feed/${base}/price-mode`, { mode });
+export const adminFeedPrices      = (id) => api.get(`/admin/stock-feed/runs/${id}/prices`);
+export const adminApplyFeedPrices = (id, accept) => api.post(`/admin/stock-feed/runs/${id}/prices`, { accept });
+export const adminUndoFeedPrices  = (id) => api.post(`/admin/stock-feed/runs/${id}/prices/undo`);
 export const adminUndoStockUpload = (base) => api.post('/admin/undo-stock-upload', { base });
 export const adminStockBackups    = (limit = 10) => api.get(`/admin/stock-backups?limit=${limit}`);
 export const adminRestoreStockBackup = (id) => api.post(`/admin/stock-backups/${id}/restore`);
@@ -162,6 +175,8 @@ export const adminLinkStockItem   = (payload) => api.post('/admin/link-stock-ite
 // rename — взять имя из 1С на карточку (со stock — заодно вернуть обнулённый остаток),
 // keep — «в этой базе товар так и называется», больше не показывать.
 export const adminNomenclatureName = (payload) => api.post('/admin/nomenclature-name', payload);
+// Код 1С карточки руками (только владелец): { id, base, code }, пустой code убирает связь
+export const adminSetStockCode = (payload) => api.post('/admin/stock-code', payload);
 export const adminUploadPhotos  = (files, onProgress, sourceFile = '')       => {
   const fd = new FormData();
   for (const f of files) fd.append('files', f);

@@ -38,12 +38,14 @@ const {
   isCatalogProduct, findCatalogMatch, notifyStage, notifyRework, notifyAssigned,
 } = require('../lib/productLaunch');
 const {
-  BASES, BASE_KEYS, isBaseKey, parseStockRows, parsePriceRows, stripUnit, looksLikeGroup,
-  STOCK_SUM_BASES, basesOfCountry, PRICE_TYPES, isPriceType, currencyOf, writesShowcasePrice,
+  BASES, BASE_KEYS, isBaseKey, parseStockRows, parsePriceRows, findCodeColumn, stripUnit, looksLikeGroup,
+  STOCK_SUM_BASES, basesOfCountry, PRICE_TYPES, isPriceType, currencyOf,
   normSku, normNameLoose, normName, toInt, crossedBuffer, signOf,
 } = require('../lib/stockBases');
 const { applyStockUpload, restoreBackup, lastBackups } = require('../lib/stockSync');
 const StockBackup = require('../models/StockBackup');
+const stockFeed    = require('../lib/stockFeed');
+const { findPrice, priceUpdate } = require('../lib/prices');
 const { setMatch, viewForSet, SET_VIEW_FIELDS } = require('../lib/setView');
 const { attachUrnVolume } = require('../lib/urnVolume');
 const { BRIEF_FIELDS, attachKitPrices } = require('../lib/productBrief');
@@ -63,6 +65,20 @@ const { protect, admin, editor, viewer, warehouse, canReceiveStock, canViewBuffe
 // Себестоимость — цифра только для владельца: её не показывают в карточке товара,
 // не отдают в журнале цен и не дают править никому другому.
 const isOwner = u => u?.role === 'owner';
+
+// Код 1С на карточку. Один код базы — одна карточка: два хозяина у кода означают,
+// что остаток строки задвоится. Проверяем здесь, а не индексом в базе.
+// → '' или текст ошибки; саму карточку сохраняет вызывающий.
+async function assignCode(p, base, code) {
+  const clean = String(code || '').trim();
+  if (clean) {
+    const other = await Product.findOne({ [`codeByBase.${base}`]: clean, _id: { $ne: p._id } }, 'fullName name').lean();
+    if (other) return `Код ${clean} уже записан у карточки «${other.fullName || other.name}»`;
+  }
+  p.codeByBase = { makein: '', matkasym: '', tubes: '', qtop: '',
+    ...(p.codeByBase ? (p.codeByBase.toObject?.() || p.codeByBase) : {}), [base]: clean };
+  return '';
+}
 
 // Себестоимость видит только владелец. Интерфейс её и так прячет, но цифра
 // уезжала в ответе API — то есть была видна любому редактору через инструменты
@@ -107,7 +123,7 @@ const FIELD_LABELS = {
   specs: 'Характеристики',
 };
 
-// ── SYNC STOCK FROM 1C (PowerShell на wins1 отправляет сюда данные) ──────────
+// ── ПРОДАЖИ ИЗ 1C (PowerShell на wins1 отправляет сюда данные) ───────────────
 // Объявлен ДО router.use(protect, ...): у скрипта нет JWT, он авторизуется по x-api-key.
 const SYNC_KEY = process.env.SYNC_API_KEY || 'matkasym-sync-2026';
 
@@ -168,67 +184,8 @@ function countryFilter(country) {
     : { $and: [{ $or: keys.map(k => ({ [`inBase.${k}`]: true })) }] };
 }
 
-// POST /api/admin/sync-stock
-// Body: { apiKey?, stocks: [{name, osnovnoy, kommercheskiy}] }
-// Header: x-api-key: <SYNC_KEY>
-router.post('/sync-stock', async (req, res) => {
-  const key = req.headers['x-api-key'] || req.body.apiKey;
-  if (key !== SYNC_KEY) return res.status(401).json({ error: 'Неверный API ключ' });
-
-  const { stocks } = req.body;
-  if (!Array.isArray(stocks) || stocks.length === 0) {
-    return res.status(400).json({ error: 'stocks должен быть непустым массивом' });
-  }
-
-  // Build map: norm(name) → stock
-  const stockMap = new Map();
-  for (const item of stocks) {
-    const name = String(item.name || '').trim();
-    if (!name) continue;
-    const osnNum  = toInt(item.osnovnoy);
-    const kommRaw = Number(item.kommercheskiy);
-    const kommNum = (!isNaN(kommRaw) && Number.isInteger(kommRaw)) ? Math.max(0, kommRaw) : 0;
-    stockMap.set(normName(name), osnNum + kommNum);
-  }
-
-  const products = await Product.find({});
-  let matched = 0, zeroed = 0;
-  const stockLogDocs = [];
-  const bufferAlerts = [];
-
-  for (const p of products) {
-    const key2     = normName(p.fullName || p.name || '');
-    const newStock = stockMap.has(key2) ? stockMap.get(key2) : 0;
-    const inStock  = newStock > 0;
-    const oldStock = p.stock || 0;
-    await Product.updateOne({ _id: p._id }, {
-      $set: { stock: newStock, inStock, stockStatus: inStock ? 'in_stock' : 'out_of_stock' }
-    });
-    if (stockMap.has(key2)) matched++; else zeroed++;
-    if (newStock !== oldStock) {
-      stockLogDocs.push({
-        productId:   p._id,
-        productName: p.fullName || p.name || '',
-        sku:         p.sku || '',
-        delta:       newStock - oldStock,
-        fromStock:   oldStock,
-        toStock:     newStock,
-        source:      'sync_1c',
-        notInFile:   !stockMap.has(key2),
-        changedBy:   {},
-      });
-      // Алерт только если товар реально есть в выгрузке (обнуление "не найден" — не продажа)
-      if (stockMap.has(key2) && crossedBuffer(oldStock, newStock, p.bufferStock)) {
-        bufferAlerts.push({ name: p.fullName || p.name, sku: p.sku, stock: newStock, bufferStock: p.bufferStock, zone: zoneOf(p) });
-      }
-    }
-  }
-  if (stockLogDocs.length) await StockLog.insertMany(stockLogDocs, { ordered: false });
-  if (bufferAlerts.length) sendBufferStockAlerts(bufferAlerts).catch(e => console.error('[BufferAlert]', e.message));
-
-  console.log(`[sync-stock] ${new Date().toISOString()} matched=${matched} zeroed=${zeroed}`);
-  res.json({ success: true, matched, zeroed, total: matched + zeroed, date: new Date().toISOString() });
-});
+// Старый POST /sync-stock убран: искал товары только по названию и обнулял всё, чего не нашёл.
+// Остатки из 1С принимает routes/stockFeed.js.
 
 // POST /api/admin/sync-sales — приём продаж по агентам из 1С (документы «Реализация ТМЗ и услуг»)
 // Header: x-api-key: <SYNC_KEY>
@@ -676,7 +633,7 @@ router.patch('/products/:id/buffer-stock', async (req, res) => {
 // отсутствующим, хотя лежит на складе.
 router.post('/nomenclature-name', editor, async (req, res) => {
   try {
-    const { id, base, name, action = 'rename', stock } = req.body || {};
+    const { id, base, name, action = 'rename', stock, code } = req.body || {};
     if (!isBaseKey(base)) return res.status(400).json({ error: `Неизвестная база 1С: ${base}` });
 
     const clean = String(name || '').trim();
@@ -707,6 +664,11 @@ router.post('/nomenclature-name', editor, async (req, res) => {
     // Имя совпало с базой — принимать больше нечего.
     ack[base] = '';
     p.nameAckByBase = ack;
+    // «Это он» у догадки — человек подтвердил пару, значит и код строки его
+    if (code) {
+      const err = await assignCode(p, base, code);
+      if (err) return res.status(409).json({ error: err });
+    }
 
     // Остаток возвращаем только если его прислали: у «названы иначе» товар из выгрузки
     // не пропадал, и трогать его остаток нельзя.
@@ -747,9 +709,36 @@ router.post('/nomenclature-name', editor, async (req, res) => {
   } catch (e) { res.status(500).json({ error: mongoErr(e) }); }
 });
 
+// POST /admin/stock-code — код 1С карточки руками, только владелец: неверный код
+// уводит остаток на чужую карточку. body: { id, base, code } — пустой code убирает связь.
+router.post('/stock-code', editor, async (req, res) => {
+  if (!isOwner(req.user)) return res.status(403).json({ error: 'Код 1С меняет только владелец' });
+  try {
+    const { id, base, code = '' } = req.body || {};
+    if (!isBaseKey(base)) return res.status(400).json({ error: `Неизвестная база 1С: ${base}` });
+    if (!isValidId(id))   return res.status(400).json({ error: 'Неверный идентификатор товара' });
+    const p = await Product.findById(id);
+    if (!p) return res.status(404).json({ error: 'Товар не найден' });
+    const from = p.codeByBase?.[base] || '';
+    const err  = await assignCode(p, base, code);
+    if (err) return res.status(409).json({ error: err });
+    const to = p.codeByBase[base];
+    if (from !== to) {
+      await p.save();
+      await ChangeLog.create({
+        productId: p._id, productName: p.fullName || p.name || '',
+        changedBy: { id: req.user._id, name: req.user.name, email: req.user.email },
+        changes: [{ field: `Код 1С (${BASES[base].label || base})`, from, to }],
+      });
+    }
+    res.json({ ok: true, codeByBase: p.codeByBase });
+  } catch (e) { res.status(500).json({ error: mongoErr(e) }); }
+});
+
 // Editor+ required for mutations
 router.post('/products', editor, async (req, res) => {
   try {
+    delete req.body.codeByBase;   // код 1С — только загрузкой и POST /stock-code
     const p = await Product.create(req.body);
     // createdAt при создании не ставится: поле isNew в схеме ломает timestamps.
     // Без даты карточка уходит в хвост сортировки {stock:-1, createdAt:-1} — пишем
@@ -845,6 +834,8 @@ router.patch('/products/:id', editor, async (req, res) => {
     // с пустым (скрытым) полем не обнулило цифру.
     if (!isOwner(req.user)) delete req.body.priceCost;
     delete req.body.maker;
+    // Код 1С форма не правит: устаревшая вкладка затёрла бы связь, записанную загрузкой
+    delete req.body.codeByBase;
     // Пустая единица («») не входит в список и валила сохранение всей карточки —
     // так не сохранялась «Услуга порошковой покраски». Пусто = не трогаем поле.
     if (req.body.unit === '' || req.body.unit === null) delete req.body.unit;
@@ -2089,10 +2080,23 @@ router.post('/upload-stock', editor, upload.single('file'), async (req, res) => 
   if (!dryRun && req.query.confirm !== '1') {
     return res.status(400).json({ error: 'Сначала предпросмотр: загрузка применяется только после подтверждения' });
   }
+  // Решения из предпросмотра: { links: [{ id, line, name }], keepIds: [id] }
+  let decisions = {};
+  if (req.body?.decisions) {
+    try { decisions = JSON.parse(req.body.decisions) || {}; }
+    catch { return res.status(400).json({ error: 'Не разобрал решения из предпросмотра — загрузите файл заново' }); }
+  }
   try {
-    res.json(await applyStockUpload(req.file.buffer, baseKey, req.user, {
+    // Лист прислала сама 1С (lib/stockFeed.js), а применяет человек: пока он смотрел,
+    // могла прийти посылка новее — тогда эту не пишем
+    const run = !dryRun && decisions.feedRun ? await stockFeed.pendingRun(decisions.feedRun) : null;
+    const report = await applyStockUpload(run ? run.file : req.file.buffer, run ? run.base : baseKey, req.user, {
       notifyTelegram: !dryRun, dryRun, fileName: req.file.originalname || '',
-    }));
+      links:   Array.isArray(decisions.links)   ? decisions.links   : [],
+      keepIds: Array.isArray(decisions.keepIds) ? decisions.keepIds : [],
+    });
+    if (run) await stockFeed.markApplied(run, req.user, report);
+    res.json(report);
   } catch (e) {
     res.status(500).json({ error: 'Ошибка обработки файла: ' + e.message });
   }
@@ -2137,16 +2141,20 @@ router.post('/undo-stock-upload', editor, async (req, res) => {
 // POST /api/admin/link-stock-item — строка выгрузки, которой нет в каталоге, это
 // старая карточка под другим именем. Запоминаем имя 1С на карточке (по нему
 // следующая загрузка её найдёт) и кладём остаток. Фото, цена и описание — старые.
-// body: { base, productId, name, stock, buffer? }
+// body: { base, productId, name, stock, buffer?, code? } — code запоминаем как связь
 router.post('/link-stock-item', editor, async (req, res) => {
   try {
-    const { base, productId, name, stock } = req.body || {};
+    const { base, productId, name, stock, code } = req.body || {};
     if (!isBaseKey(base)) return res.status(400).json({ error: `Неизвестная база 1С: ${base}` });
     const clean = String(name || '').trim();
     if (!clean) return res.status(400).json({ error: 'Не передано имя из 1С' });
     const p = await Product.findById(productId);
     if (!p) return res.status(404).json({ error: 'Карточка не найдена' });
 
+    if (code) {
+      const err = await assignCode(p, base, code);
+      if (err) return res.status(409).json({ error: err });
+    }
     const label = BASES[base].label || base;
     const obj = v => (v ? (v.toObject?.() || v) : {});
     p.nameByBase    = { makein: '', matkasym: '', tubes: '', qtop: '', ...obj(p.nameByBase), [base]: clean };
@@ -2174,7 +2182,8 @@ router.post('/link-stock-item', editor, async (req, res) => {
     }
     await ChangeLog.create({
       productId: p._id, productName: p.fullName || p.name || '',
-      changes: [{ field: `Имя номенклатуры (${label})`, from: '', to: clean }],
+      changes: [{ field: `Имя номенклатуры (${label})`, from: '', to: clean },
+        ...(code ? [{ field: `Код 1С (${label})`, from: '', to: p.codeByBase[base] }] : [])],
       changedBy: { id: req.user._id, name: req.user.name, email: req.user.email },
     }).catch(() => {});
     res.json({ ok: true, id: String(p._id), name: p.fullName, stock: total });
@@ -2182,7 +2191,7 @@ router.post('/link-stock-item', editor, async (req, res) => {
 });
 
 // POST /api/admin/confirm-stock-items — создать товары, найденные в выгрузке остатков
-// body: { base, items: [{ name, stock, buffer, brand?, set? }] }
+// body: { base, items: [{ name, stock, buffer, code?, brand?, set? }] }
 // Вызывается после upload-stock, когда пользователь отметил, что из newItems реально товар.
 router.post('/confirm-stock-items', editor, async (req, res) => {
   const { base, items } = req.body;
@@ -2212,7 +2221,11 @@ router.post('/confirm-stock-items', editor, async (req, res) => {
       if (known.has(normName(name))) { skipped.push(name); continue; }
 
       const stock = Math.max(0, Math.floor(Number(item.stock) || 0));
+      const code  = String(item.code || '').trim();
       try {
+        if (code && await Product.exists({ [`codeByBase.${base}`]: code })) {
+          skipped.push(`${name} (код ${code} уже у другой карточки)`); continue;
+        }
         const p = await Product.create({
           name, fullName: name,
           brand:    String(item.brand || 'matkasym-home'),
@@ -2224,6 +2237,10 @@ router.post('/confirm-stock-items', editor, async (req, res) => {
           stockStatus:  isKG && stock > 0 ? 'in_stock' : 'out_of_stock',
           stockByBase:  { [base]: stock },
           inBase:       { [base]: true },
+          // Связь с 1С — сразу: иначе карточку, переименованную на сайте до
+          // следующей загрузки, выгрузка уже не нашла бы
+          nameByBase:   { [base]: rawName },
+          ...(code ? { codeByBase: { [base]: code } } : {}),
           bufferStock:  Math.max(0, Math.floor(Number(item.buffer) || 0)),
           productStatus: 'for_sale',
         });
@@ -2370,19 +2387,20 @@ router.post('/upload-prices', editor, upload.single('file'), async (req, res) =>
     return res.status(400).json({ error: `У базы «${BASES[baseKey].label}» нет цены «${PRICE_TYPES[type].label}»` });
   }
 
-  const path  = `pricesByBase.${baseKey}.${type}`;
   // Старое поле товара под этот тип цены (у экспортного прайса его нет)
   const field = PRICE_TYPES[type].legacyField || null;
-  // Продажная цена — та, что показывается на витрине; закупочную флаг не касается
-  const isSalePrice = ['retail', 'wholesale', 'dealer'].includes(type);
 
   try {
     const wb   = xlsx.read(req.file.buffer, { type: 'buffer' });
     const ws   = wb.Sheets[wb.SheetNames[0]];
     const rows = xlsx.utils.sheet_to_json(ws, { header: 1, defval: '' });
+    // Тот же лист текстом: ведущие нули кода, сохранённого числом, есть только там
+    const getText = () => xlsx.utils.sheet_to_json(ws, { header: 1, defval: '', raw: false });
 
-    let priceMap;
-    if (BASES[baseKey].legacyParser) {
+    let priceMap, priceByCode;
+    // Колонка «Код» сдвигает остальные, и по номерам взялась бы чужая цена — такой
+    // прайс Make-in разбираем по шапке; не нашлась нужная цена — ошибка, а не запись.
+    if (BASES[baseKey].legacyParser && findCodeColumn(rows.slice(0, 6).map(r => ['', ...r])) < 0) {
       // Make-in: формат его выгрузки известен — col 3 = name, col 32 = price, data from row 6
       priceMap = new Map();
       for (let i = 6; i < rows.length; i++) {
@@ -2392,26 +2410,21 @@ router.post('/upload-prices', editor, upload.single('file'), async (req, res) =>
         if (!name || isNaN(price) || price <= 0) continue;
         priceMap.set(normName(name), Math.round(price));
       }
+      priceByCode = new Map();
     } else {
-      ({ priceMap } = parsePriceRows(rows, type, normName));
+      ({ priceMap, priceByCode } = parsePriceRows(rows, type, normName, getText));
     }
 
-    const products = await Product.find({}, `_id fullName name sku brand pricesByBase inBase priceUndefined ${field || ''}`);
+    const products = await Product.find({}, `_id fullName name sku brand pricesByBase inBase nameByBase codeByBase priceUndefined ${field || ''}`);
+    const cardNames = new Set(products.map(p => normName(p.fullName || p.name || '')));
     let matched = 0, skipped = 0;
     const ops = [];
     const priceLogDocs = [];
     for (const p of products) {
-      const key      = normName(p.fullName || p.name || '');
-      const newPrice = priceMap.get(key);
+      const newPrice = findPrice(p, baseKey, { priceMap, priceByCode, cardNames });
       if (newPrice === undefined) { skipped++; continue; }
       const oldPrice = Number(p.pricesByBase?.[baseKey]?.[type]) || 0;
-      const set      = { [path]: newPrice };
-      if (field && writesShowcasePrice(p, baseKey)) {
-        set[field] = newPrice;
-        // Флаг ставили, пока цены не было (импорт привозных: «узнаем у поставщика») —
-        // цена пришла, значит он устарел, иначе карточка так и пишет «не определена»
-        if (isSalePrice && newPrice > 0 && p.priceUndefined) set.priceUndefined = false;
-      }
+      const set      = priceUpdate(p, baseKey, type, newPrice);
       ops.push({ updateOne: { filter: { _id: p._id }, update: { $set: set } } });
       if (newPrice !== oldPrice) {
         priceLogDocs.push({
