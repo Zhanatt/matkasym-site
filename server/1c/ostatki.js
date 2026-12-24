@@ -6,6 +6,8 @@
  * Всё своё держит в той папке, где лежит сам: nastroiki.txt (пароль 1С и ключ сайта, в этом
  * файле их нет), журнал log\ostatki.log, копию для сверки и файл расписания.
  *
+ * У каждой базы 1С своя папка со скриптом: свои настройки, ключ, журнал и задание Планировщика.
+ *
  *   ostatki.cmd         меню
  *   ostatki.cmd auto    отправить без человека: ждёт, пока поднимется сервер 1С (для Планировщика)
  *
@@ -33,6 +35,7 @@ var TASK_XML   = DIR + 'raspisanie.xml';
 var AT         = 'Время запуска';
 var AT_DEF     = '09:00';
 var EVERY      = 'Раз в сколько часов';
+var BASE       = 'База на сайте';
 var WAIT_TIMES = 5, WAIT_MINUTES = 3;     // после включения компьютера 1С поднимается не сразу
 
 var fso = new ActiveXObject('Scripting.FileSystemObject');
@@ -175,7 +178,7 @@ var FIELDS = [
   ['Счета', '1611; 1620; 1640'],
   ['Склады', '9,склад гп; гп маткасым шаар; склад сырья'],   // просто «склад гп» взял бы и «Склад ГП БРАК»
   ['Адрес сайта', 'https://matkasym-site.onrender.com'],
-  ['База на сайте', 'matkasym'],
+  [BASE, 'matkasym'],
   ['Ключ сайта', ''],
   [AT, AT_DEF]
 ];
@@ -202,6 +205,7 @@ function readSettings(needKey) {
     f.WriteLine('Впишите значения после знака = и сохраните файл. Здесь пароль: не пересылайте этот файл.');
     f.WriteLine('Счета и склады берутся как в отчёте по остаткам, через точку с запятой. У склада хватит части названия.');
     f.WriteLine('Ключ сайта нужен только для отправки, для проверки 1С его можно не заполнять.');
+    f.WriteLine('Для Make-in отдельная папка со скриптом. В ней: ' + BASE + ' = makein, Склады = основной; мерческий, ' + AT + ' = 09:15, счета как в отчёте этой базы.');
     f.WriteLine('');
     each(FIELDS, function (x) { f.WriteLine(x[0] + ' = ' + x[1]); });
     f.Close();
@@ -442,7 +446,7 @@ function readStock(ib, s, now) {
       'чтение плана видов характеристик ' + src.kindsName, 'чтение справочников ' + src.items + ' и ' + src.stores],
     other: other, stocked: stocked, otherAccounts: function () { return otherAccounts(ib, src, day, wanted, norm, seenStores); },
     batch: {
-      v: 1, base: s['База на сайте'], readAt: iso(now), warehouses: stores, folders: folders, items: items,
+      v: 1, base: s[BASE], readAt: iso(now), warehouses: stores, folders: folders, items: items,
       check: { items: items.length, totals: totals }
     }
   };
@@ -720,7 +724,7 @@ function send(s, batch, dryRun) {
   var site = s['Адрес сайта'].replace(/\/+$/, '');
   if (!/^https:\/\//i.test(site)) throw fail('Адрес сайта должен начинаться с https://');
   wake(site);
-  var h = http('POST', site + '/api/stock-feed/' + s['База на сайте'] + (dryRun ? '?dryRun=1' : ''),
+  var h = http('POST', site + '/api/stock-feed/' + s[BASE] + (dryRun ? '?dryRun=1' : ''),
     { 'Content-Type': 'application/octet-stream', 'x-feed-key': s['Ключ сайта'] }, json(batch), 900);
   var status = '';
   try { status = h.GetResponseHeader('X-Feed-Status'); } catch (e) {}
@@ -744,6 +748,9 @@ function schedule(s, now) {
   var user = trim(WScript.StdIn.ReadLine());
   if (!/^[^\\\/"%]+\\[^\\\/"%]+$/.test(user)) throw fail('Учётную запись нужно написать полностью, например SERVER\\matkasym-obmen.');
   if (/\\(system|система)$/i.test(user)) throw fail('От имени SYSTEM запускать нельзя: файл в этой папке может изменить не только администратор.');
+  // Имя своё у каждой базы: с одним на двоих /F молча заменил бы задание соседней папки
+  if (!/^[a-z]+$/.test(s[BASE])) throw fail('В файле ' + SETTINGS + ' «' + BASE + '» пишется как matkasym или makein.');
+  var task = 'Ostatki na sait' + (s[BASE] === 'matkasym' ? '' : ' ' + s[BASE]);
   var esc  = function (x) { return x.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;'); };
   var day  = now.getFullYear() + '-' + two(now.getMonth() + 1) + '-' + two(now.getDate());
   var start = function (time) { return '<StartBoundary>' + day + 'T' + time + ':00</StartBoundary><Enabled>true</Enabled>'; };
@@ -753,7 +760,7 @@ function schedule(s, now) {
   var xml = [
     '<?xml version="1.0" encoding="UTF-16"?>',
     '<Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">',
-    '  <RegistrationInfo><Description>Остатки и цены из 1С на сайт. Только читает 1С.</Description></RegistrationInfo>',
+    '  <RegistrationInfo><Description>Остатки и цены из 1С на сайт, база ' + esc(s[BASE]) + '. Только читает 1С.</Description></RegistrationInfo>',
     '  <Triggers>',
     triggers.join('\r\n'),
     '    <BootTrigger><Enabled>true</Enabled><Delay>PT10M</Delay></BootTrigger>',
@@ -778,7 +785,7 @@ function schedule(s, now) {
   say('Готов файл расписания: ' + TASK_XML + '\n' +
     'Запуск ' + when.text + ' по часам этого компьютера, сейчас на них ' + two(now.getHours()) + ':' + two(now.getMinutes()) + '. И ещё через 10 минут после включения сервера. Само расписание ещё не включено.\n' +
     'Администратор сервера включает его одной командой (командная строка от имени администратора):\n\n' +
-    'schtasks /Create /TN "Ostatki na sait" /XML "' + TASK_XML + '" /RU "' + user + '" /RP * /F\n\n' +
+    'schtasks /Create /TN "' + task + '" /XML "' + TASK_XML + '" /RU "' + user + '" /RP * /F\n\n' +
     'Программа спросит пароль от «' + user + '».');
   return 0;
 }
@@ -825,6 +832,12 @@ function run(mode) {
     }
     say(lines.concat(prices.lines).join('\n') + '\nОтправляю на сайт...');
     var r = send(s, b, mode === 'try');
+    // Сайт занят другой загрузкой, например соседней базой. Следующий запуск может быть только завтра
+    for (var i = 1; mode === 'auto' && r.status === 'busy' && i < WAIT_TIMES; i++) {
+      say(r.text + '\nСледующая попытка через ' + WAIT_MINUTES + ' мин.');
+      WScript.Sleep(WAIT_MINUTES * 60000);
+      r = send(s, b, false);
+    }
     say(r.text);
     return /^(try|preview|applied|unchanged)$/.test(r.status) ? 0 : 1;
   } catch (e) {

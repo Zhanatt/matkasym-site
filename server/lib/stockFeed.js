@@ -22,8 +22,8 @@ const StockBackup = require('../models/StockBackup');
 
 const SITE_URL = process.env.SITE_URL || 'https://matkasym-site.onrender.com';
 
-// Пока только Matkasym: у остальных баз отчёт устроен иначе, их запрос к 1С не проверен
-const FEED_BASES = ['matkasym'];
+// Трубы и Q-top ведут отчёты иначе, их запрос к 1С не проверен
+const FEED_BASES = ['matkasym', 'makein'];
 
 const LIMITS = {
   zeroCards:  100,    // столько же, сколько красное предупреждение в предпросмотре
@@ -64,9 +64,14 @@ function parseBatch(raw, base) {
   if (!ok) throw new Error('В посылке не хватает данных.');
   if (!b.items.length) throw new Error('1С не вернула ни одного товара.');
 
-  const { warehouses, groupWarehouses = [] } = BASES[base];
-  if ([...warehouses, ...groupWarehouses.flatMap(g => g.warehouses)].some(re => !b.warehouses.some(w => re.test(w)))) {
+  const { warehouses, groupWarehouses = [], feedWarehouses } = BASES[base];
+  const need = feedWarehouses || [...warehouses, ...groupWarehouses.flatMap(g => g.warehouses)];
+  if (need.some(re => !b.warehouses.some(w => re.test(w)))) {
     throw new Error(`Не хватает нужного склада. Пришли: ${b.warehouses.join(', ') || 'ни одного'}.`);
+  }
+  // Парсер Make-in берёт первый подходящий склад, остальные молча пропускает
+  if (feedWarehouses && (b.warehouses.length !== need.length || need.some(re => b.warehouses.filter(w => re.test(w)).length !== 1))) {
+    throw new Error(`Нужны ровно два склада, основной и коммерческий. Пришли: ${b.warehouses.join(', ')}. Уточните строку «Склады» в настройках скрипта.`);
   }
 
   const totals = b.warehouses.map((_, w) => b.items.reduce((n, i) => n + i[3][w], 0));
@@ -97,22 +102,25 @@ function pickItems(items, ownedCodes) {
 
 /** Посылка → Excel в виде отчёта 1С. */
 function buildWorkbook(batch, items) {
+  // Make-in разбирается построчно: папка с суммой раздела стала бы там товаром, поэтому их не выводим
+  const flat = !!BASES[batch.base].legacyParser;
   const root = { kids: new Map(), items: [] };
   for (const it of items) {
     let node = root;
-    for (const name of (it[2] >= 0 ? batch.folders[it[2]] : [])) {
+    for (const name of (it[2] >= 0 && !flat ? batch.folders[it[2]] : [])) {
       if (!node.kids.has(name)) node.kids.set(name, { kids: new Map(), items: [] });
       node = node.kids.get(name);
     }
     node.items.push(it);
   }
   const blank = batch.warehouses.map(() => '');
-  const rows = [['Код', 'Товар', 'Ед.изм', ...batch.warehouses], ['', '', '', ...batch.warehouses.map(() => 'Остаток')]];
+  const unit = flat ? [] : ['Ед.изм'];
+  const rows = [['Код', 'Товар', ...unit, ...batch.warehouses], ['', '', ...unit.map(() => ''), ...batch.warehouses.map(() => 'Остаток')]];
   const levels = [0, 0];
   const add = (row, level) => { rows.push(row); levels.push(Math.min(level, 7)); };
-  // Единица у товара условная: сайт её отрезает, но по пустой узнаёт папку.
+  // Единица у товара условная: сайт её отрезает, но по пустой узнаёт папку. Make-in пишет её в названии.
   const walk = (node, level) => {
-    for (const [code, name, , qty] of node.items) add([code.trim(), name.trim(), 'шт', ...qty], level);
+    for (const [code, name, , qty] of node.items) add(flat ? [code.trim(), `${name.trim()}, шт`, ...qty] : [code.trim(), name.trim(), 'шт', ...qty], level);
     for (const [name, kid] of node.kids) { add(['', name, '', ...blank], level); walk(kid, level + 1); }
   };
   walk(root, 0);
@@ -361,15 +369,24 @@ async function checkSilence(now = new Date()) {
 }
 
 /**
- * Для ежедневного напоминания: 'ok' — сегодня 1С прислала сама (или о тишине уже сказали),
- * 'silent' — должна была и молчит, '' — автообмена нет
+ * Для ежедневного напоминания: какие базы сегодня не обновлялись, ни сами, ни файлом.
+ * У каждой свой счёт: Matkasym пришла сама — это не повод молчать о забытом файле Make-in.
+ * → null, если сама не пишется ни одна: тогда напоминание работает по-прежнему;
+ *   иначе [{ label, auto }] — auto: должна была прийти сама. О тишине уже сказали — не повторяем.
  */
-async function feedToday(dayStart) {
+async function staleToday(dayStart) {
   const feeds = await StockFeed.find({ mode: 'auto' }, 'base silentAt').lean();
-  if (!feeds.length) return '';
-  if (feeds.some(f => f.silentAt)) return 'ok';
-  const done = await StockFeedRun.exists({ base: { $in: feeds.map(f => f.base) }, status: { $in: ['applied', 'unchanged'] }, createdAt: { $gte: dayStart } });
-  return done ? 'ok' : 'silent';
+  if (!feeds.length) return null;
+  const out = [], today = { createdAt: { $gte: dayStart } };
+  for (const base of FEED_BASES) {
+    const feed = feeds.find(f => f.base === base);
+    if (feed?.silentAt) continue;
+    // Снимок делает любая записанная загрузка, даже если ни одно число не сдвинулось
+    const done = await StockBackup.exists({ base, ...today })
+      || await StockFeedRun.exists({ base, status: { $in: ['applied', 'unchanged'] }, ...today });
+    if (!done) out.push({ label: BASES[base].label, auto: !!feed });
+  }
+  return out;
 }
 
 // ── Тексты ──────────────────────────────────────────────────────────────────
@@ -424,5 +441,5 @@ async function tellOwners(text) {
 
 module.exports = {
   FEED_BASES, LIMITS, isFeedBase, parseBatch, pickItems, buildWorkbook, judge, describe,
-  checkKey, receive, pendingRun, markApplied, setMode, newKey, overview, feedToday, checkSilence,
+  checkKey, receive, pendingRun, markApplied, setMode, newKey, overview, staleToday, checkSilence,
 };

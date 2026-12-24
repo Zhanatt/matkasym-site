@@ -73,10 +73,10 @@ function makeStand(db, libDir = path.join(__dirname, '../lib'), { withFeed = fal
     deleteMany: async () => ({}),
   };
   const StockBackup = {
-    async create(d) { const b = { ...clone(d), _id: 'b' + (state.backups.length + 1), save: async () => {} }; state.backups.push(b); return b; },
+    async create(d) { const b = { ...clone(d), _id: 'b' + (state.backups.length + 1), createdAt: new Date(), save: async () => {} }; state.backups.push(b); return b; },
     findById: async id => state.backups.find(b => b._id === id),
     find: () => chain([]), deleteMany: async () => ({}), updateOne: async () => ({}),
-    exists: async f => state.backups.some(b => b.base === f.base && b.restoredAt > f.restoredAt.$gt),
+    exists: async f => state.backups.some(b => b.base === f.base && (f.createdAt ? b.createdAt >= f.createdAt.$gte : b.restoredAt > f.restoredAt.$gt)),
   };
   const StockLog = { insertMany: async d => state.logs.push(...clone(d)), deleteMany: async () => ({ deletedCount: 0 }) };
   const xlsx = {

@@ -5,6 +5,7 @@ const assert = require('node:assert/strict');
 const { makeStand, card } = require('./stockHarness');
 const { runScript, SETTINGS_FILE, DIR } = require('./fake1c');
 
+const MAKEIN = { 'База на сайте': 'makein', 'Склады': 'основной; мерческий' };
 const GP = '11. Склад  ГП Маткасым Шаар', RAW = '8. Склад сырья и комплектующих';
 const it = (code, name, gp = 0, extra = {}) => ({ code, name, path: ['1 Готовая продукция/1640', '02 Вешалки'], qty: { [GP]: gp }, ...extra });
 const paint = (code, name, raw) => ({ code, name, path: ['2 КРАСКИ И РАСТВОРИТЕЛИ'], qty: { [RAW]: raw } });
@@ -13,23 +14,23 @@ const world = (n = 20, f = i => i + 1) => ({ items: [
 const cards = (n = 20, stock = () => 1) => Array.from({ length: n }, (_, i) => card(`c${i}`, `Товар ${i}`, { stockByBase: { matkasym: stock(i) } }))
   .concat(card('k', 'Краска, белая', { stockByBase: { matkasym: 3 } }));
 
-async function stand(db, mode = 'preview') {
+async function stand(db, mode = 'preview', base = 'matkasym') {
   const s = makeStand(db, undefined, { withFeed: true });
-  const key = await s.feed.newKey('matkasym');
+  const key = await s.feed.newKey(base);
   s.state.feeds[0].mode = mode;
   s.key = key;
   // Скрипт 1С шлёт — сайт принимает: как в маршруте, но без сети
   s.exchange = async (w, how = 'send', opts = {}) => {
     let sent;
-    const r = runScript({ mode: how, world: w, settings: { 'Ключ сайта': key }, site: q => { sent = q; return { status: 200, headers: { 'X-Feed-Status': 'applied' }, body: '' }; }, ...opts });
+    const r = runScript({ mode: how, world: w, settings: { 'Ключ сайта': key, ...(base === 'makein' ? MAKEIN : {}) }, site: q => { sent = q; return { status: 200, headers: { 'X-Feed-Status': 'applied' }, body: '' }; }, ...opts });
     if (!sent) return { script: r };
-    const feed = await s.feed.checkKey('matkasym', sent.headers['x-feed-key']);
+    const feed = await s.feed.checkKey(base, sent.headers['x-feed-key']);
     return { script: r, sent, ...(await s.quiet(() => s.feed.receive(feed, Buffer.from(sent.body), { dryRun: /dryRun=1/.test(sent.url) }))) };
   };
   // Человек нажал «Применить» — тот же порядок, что в /upload-stock
   s.applyByHand = async () => {
     const run = await s.feed.pendingRun(s.state.runs.at(-1)._id);
-    const r = await s.quiet(() => s.sync.applyStockUpload(run.file, 'matkasym', { name: 'Владелец' }, {}));
+    const r = await s.quiet(() => s.sync.applyStockUpload(run.file, base, { name: 'Владелец' }, {}));
     await s.feed.markApplied(run, { name: 'Владелец' }, r);
     return r;
   };
@@ -470,8 +471,124 @@ test('проверка подсказывает счёт склада, кото�
 
 test('склады по умолчанию: оба склада готовой продукции и сырьё, но не брак', () => {
   const file = runScript({ mode: 'check', settings: null }).files[SETTINGS_FILE];
-  const line = /Склады = (.+)/.exec(file)[1].trim();
+  const line = /^Склады = (.+)/m.exec(file)[1].trim();
   const names = ['9,Склад ГП', '11. Склад  ГП Маткасым Шаар', '8. Склад сырья и комплектующих', 'Склад ГП БРАК', '10.Склад трубопроката для продажи'];
   const r = runScript({ mode: 'check', settings: { 'Склады': line }, world: { items: names.map((n, i) => ({ code: 'n' + i, name: 'Т' + i, path: ['А'], qty: { [n]: 1 } })) } });
   assert.deepEqual(JSON.parse(r.files[DIR + 'ostatki-iz-1c.json']).warehouses, names.slice(0, 3));
+});
+
+// ── Make-in: вторая база со своей папкой, ключом и расписанием ──────────────
+
+const OSN = '1 Основной склад', KOMM = 'Комерческий склад';     // с одной «м», как в самой 1С
+const mk = (code, name, osn, komm = 0, extra = {}) => ({ code, name, path: ['Товары для дома', 'ЭКО МАНГАЛ'], qty: { [OSN]: osn, [KOMM]: komm }, ...extra });
+const makeinWorld = (f = i => i + 1) => ({ items: Array.from({ length: 20 }, (_, i) => mk(`M${i}`, `Товар ${i}`, f(i), 2)) });
+const makeinCards = () => Array.from({ length: 20 }, (_, i) => card(`c${i}`, `Товар ${i}`, { stockByBase: { makein: 1, matkasym: 100 + i } }));
+
+test('Make-in: складываются два её склада, часть Matkasym цела, общий остаток — сумма', async () => {
+  // Карточка с именем папки 1С: сумма раздела не должна на неё лечь
+  const s = await stand([...makeinCards(), card('g', 'Эко мангал', { stockByBase: { makein: 0 } })], 'preview', 'makein');
+  let r = await s.exchange(makeinWorld());
+  assert.equal(r.status, 'preview', r.text);
+  await s.applyByHand();
+  const c = s.card('c5');
+  assert.equal(c.stockByBase.makein, 8, '6 на основном + 2 на коммерческом');
+  assert.equal(c.stockByBase.matkasym, 105);
+  assert.equal(c.stock, 113);
+  assert.equal(c.codeByBase.makein, 'M5'); assert.equal(c.codeByBase.matkasym, '');
+  assert.equal(s.card('g').stock, 0, 'папка не стала товаром');
+
+  await s.feed.setMode('makein', 'auto');
+  const w = makeinWorld(i => i + 3); w.items[5].name = 'Переименован';
+  r = await s.exchange(w);
+  assert.equal(r.status, 'applied', r.text);
+  assert.equal(s.card('c5').stockByBase.makein, 10, 'нашёлся по коду');
+  assert.equal(s.card('c5').stockByBase.matkasym, 105);
+});
+
+test('Make-in: посылка даёт тот же итог, что её файл Excel', async () => {
+  const xlsx = require('xlsx');
+  const names = ['Плечики (4шт)', 'Стол, раскладной', 'Коврик «Эва» 50*80', 'Полка 3 шт', 'Сетка, м2'];
+  const w = { items: names.map((n, i) => mk(`M${i}`, n, i * 700 + 0.9, i === 2 ? -4 : i)) };
+  const db = () => names.map((n, i) => card(`c${i}`, n, { stockByBase: { makein: 9, matkasym: i } }));
+  const s = await stand(db(), 'preview', 'makein');
+  await s.exchange(w); await s.applyByHand();
+
+  const byFile = makeStand(db(), undefined, { withFeed: true });
+  const wb = xlsx.utils.book_new();
+  xlsx.utils.book_append_sheet(wb, xlsx.utils.aoa_to_sheet([
+    ['Товар', 'Код', OSN, KOMM, 'Итого'], ['', '', 'Остаток', 'Остаток', 'Остаток'],
+    ...w.items.map(i => [`${i.name}, шт`, i.code, i.qty[OSN], i.qty[KOMM], 0])]), 'A');
+  await byFile.quiet(() => byFile.sync.applyStockUpload(xlsx.write(wb, { type: 'buffer', bookType: 'xlsx' }), 'makein', null, {}));
+  const total = x => x.state.db.map(p => [p.fullName, p.stock, p.stockByBase, p.codeByBase.makein]);
+  assert.deepEqual(total(s), total(byFile));
+  assert.deepEqual(s.state.db.map(p => p.stockByBase.makein), [0, 701, 1400, 2103, 2804]);
+});
+
+test('Make-in: нет склада или лишний — остатки целы', async () => {
+  const s = await stand(makeinCards(), 'preview', 'makein');
+  const before = JSON.stringify(s.state.db);
+  let r = await s.exchange({ items: [mk('M1', 'Товар 1', 5)].map(i => ({ ...i, qty: { [OSN]: 5 } })) });
+  assert.equal(r.status, 'failed'); assert.match(r.text, /Не хватает нужного склада/);
+  r = await s.exchange({ items: [...makeinWorld().items, { ...mk('M9', 'Сырьё', 0), qty: { '2 Основной склад сырья': 9 } }] });
+  assert.equal(r.status, 'failed'); assert.match(r.text, /ровно два склада/);
+  assert.equal(JSON.stringify(s.state.db), before);
+});
+
+test('две базы: ключ, режим и тишина у каждой свои', async () => {
+  const s = await stand(cards());
+  const other = await s.feed.newKey('makein');
+  assert.ok(await s.feed.checkKey('makein', other));
+  assert.equal(await s.feed.checkKey('makein', s.key), null);
+  assert.equal(await s.feed.checkKey('matkasym', other), null);
+  await s.exchange(world()); await s.applyByHand();
+  await s.feed.setMode('matkasym', 'auto');
+  await assert.rejects(s.feed.setMode('makein', 'auto'), /вручную/, 'посылка Matkasym доверия к Make-in не даёт');
+  assert.deepEqual((await s.feed.overview()).map(f => [f.label, f.mode]), [['Matkasym', 'auto'], ['Make-in', 'preview']]);
+
+  for (const f of s.state.feeds) Object.assign(f, { everyHours: 24, runAt: ['09:00'], heardAt: bishkek(24, 9, 5), awaitBy: bishkek(25, 9), silentAt: null });
+  s.state.feeds.find(f => f.base === 'matkasym').awaitBy = bishkek(26, 9);
+  assert.equal(await s.quiet(() => s.feed.checkSilence(bishkek(25, 11))), 1);
+  assert.match(s.state.sent.at(-1), /остатки «Make-in»/);
+});
+
+test('ежедневное напоминание: Matkasym пришла сама, а забытый Make-in всё равно назван', async () => {
+  const { remindText } = require('../lib/stockBot');
+  const s = await stand(cards());
+  const day = new Date(Date.now() - 3600e3);
+  const stale = () => s.quiet(() => s.feed.staleToday(day));
+  await s.exchange(world()); await s.applyByHand();
+  assert.equal(await stale(), null, 'сама ничего не пишет — напоминаем по-старому');
+  await s.feed.setMode('matkasym', 'auto');
+  assert.deepEqual(await stale(), [{ label: 'Make-in', auto: false }]);
+  assert.match(remindText(await stale()), /Make-in: пришлите выгрузку/);
+  assert.ok(!/Matkasym/.test(remindText(await stale())));
+
+  // Файл Make-in загрузили, а числа не изменились: в журнале остатков пусто, но загрузка была
+  s.state.backups.push({ base: 'makein', createdAt: new Date() });
+  assert.deepEqual(await stale(), []);
+
+  s.state.backups.length = 0; s.state.runs.length = 0;
+  assert.deepEqual(await stale(), [{ label: 'Matkasym', auto: true }, { label: 'Make-in', auto: false }]);
+  s.state.feeds[0].silentAt = new Date();
+  assert.deepEqual((await stale()).map(b => b.label), ['Make-in'], 'о тишине уже написали отдельно');
+  assert.match(remindText(null), /Пришлите выгрузку из 1С/);
+});
+
+test('скрипт: у каждой базы своё задание Планировщика', () => {
+  const plan = settings => runScript({ input: ['4', 'S\\o'], settings });
+  assert.match(plan({}).out, /\/TN "Ostatki na sait" \/XML/);
+  const r = plan({ ...MAKEIN, 'Время запуска': '09:15' });
+  assert.match(r.out, /\/TN "Ostatki na sait makein" \/XML/);
+  assert.match(r.files[DIR + 'raspisanie.xml'], /база makein\./);
+  assert.match(r.files[DIR + 'raspisanie.xml'], /T09:15:00/);
+  assert.equal(plan({ 'База на сайте': 'make-in" /X' }).code, 1);
+});
+
+test('скрипт: сайт занят соседней базой — без человека повторяет, человеку говорит сразу', () => {
+  const go = (mode, busy) => { let n = 0; return runScript({ mode, world: world(), site: () => ({ status: 200, headers: { 'X-Feed-Status': n++ < busy ? 'busy' : 'applied' }, body: 'ответ' }) }); };
+  const r = go('auto', 2);
+  assert.equal(r.requests.length, 3); assert.equal(r.code, 0);
+  const stuck = go('auto', 99);
+  assert.equal(stuck.requests.length, 5); assert.equal(stuck.code, 1);
+  assert.equal(go('send', 1).requests.length, 1);
 });

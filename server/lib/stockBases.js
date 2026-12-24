@@ -37,8 +37,10 @@ const BASES = {
     country: 'KG',
     currency: 'KGS',
     priceTypes: ['retail', 'wholesale', 'dealer', 'cost'],
-    // Разбирается старым detectStockColumns в routes/admin.js — формат не трогаем
+    // Разбирается старым detectStockColumns (lib/stockSync.js) — формат не трогаем
     legacyParser: true,
+    // Для автообмена (lib/stockFeed.js): те же два склада, что detectStockColumns ищет в Excel
+    feedWarehouses: [/основной/i, /ком+ерческ/i],
   },
   matkasym: {
     key:        'matkasym',

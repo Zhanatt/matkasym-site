@@ -34,38 +34,38 @@ export default function StockFeedPanel({ onOpen, reload }) {
   const [feeds, setFeeds] = useState([]);
   const [key, setKey]     = useState(null);     // { base, key } — показываем один раз
   const [busy, setBusy]   = useState(false);
-  const [error, setError] = useState('');
+  const [error, setError] = useState(null);     // { base, text }: баз две, сообщение — у своей; без base — у всех
   const [priceRun, setPriceRun] = useState(null);   // чей список цен открыт
-  const [note, setNote]   = useState('');
+  const [note, setNote]   = useState(null);     // { base, text }
 
-  const load = useCallback(() => adminStockFeed().then(r => setFeeds(r.data)).catch(() => setError('Не удалось загрузить автообмен')), []);
+  const load = useCallback(() => adminStockFeed().then(r => setFeeds(r.data)).catch(() => setError({ text: 'Не удалось загрузить автообмен' })), []);
   useEffect(() => { load(); }, [load, reload]);
 
-  const act = async fn => {
-    setBusy(true); setError('');
+  const act = async (base, fn) => {
+    setBusy(true); setError(null);
     try { await fn(); await load(); }
     catch (e) {
       // Лист просим как blob, и текст ошибки приходит в нём же
       let d = e?.response?.data;
       if (d instanceof Blob) d = await d.text().then(JSON.parse).catch(() => null);
-      setError(d?.error || e.message || 'Не получилось');
+      setError({ base, text: d?.error || e.message || 'Не получилось' });
     }
     finally { setBusy(false); }
   };
   const makeKey = f => {
     if (f.hasKey && !window.confirm('Старый ключ перестанет работать, новый нужно вписать на сервере 1С. Создать?')) return;
-    act(async () => { const r = await adminStockFeedKey(f.base); setKey({ base: f.base, key: r.data.key }); });
+    act(f.base, async () => { const r = await adminStockFeedKey(f.base); setKey({ base: f.base, key: r.data.key }); });
   };
-  const open = (f, run) => act(async () => {
+  const open = (f, run) => act(f.base, async () => {
     const r = await adminStockFeedFile(run._id);
     await onOpen({ file: new File([r.data], `Посылка 1С ${fmt(run.createdAt)}.xlsx`), base: f.base, feedRun: run._id });
   });
 
-  const undoPrices = run => {
+  const undoPrices = (f, run) => {
     if (!window.confirm('Вернуть цены, какими они были до этой записи? Карточки, которые вы правили после неё, не изменятся.')) return;
-    act(async () => {
+    act(f.base, async () => {
       const { data: r } = await adminUndoFeedPrices(run._id);
-      setNote(`Цены возвращены: ${r.restored}.${r.skipped ? ` Не тронуты, их правили позже: ${r.skipped}.` : ''} Сами цены больше не пишутся, пока вы не включите.`);
+      setNote({ base: f.base, text: `Цены возвращены: ${r.restored}.${r.skipped ? ` Не тронуты, их правили позже: ${r.skipped}.` : ''} Сами цены больше не пишутся, пока вы не включите.` });
     });
   };
   // Последняя запись цен — только её и можно откатить
@@ -79,7 +79,7 @@ export default function StockFeedPanel({ onOpen, reload }) {
           <button key={m} type="button" title={m === 'auto' && !f.canAuto ? 'Сначала примените одну посылку вручную' : hint}
             disabled={busy || (m === 'auto' && !f.canAuto)}
             // Включить заново после отката — то же нажатие, поэтому активную «auto» на паузе не блокируем
-            onClick={() => (f.mode !== m || f.paused) && act(() => adminStockFeedMode(f.base, m))}
+            onClick={() => (f.mode !== m || f.paused) && act(f.base, () => adminStockFeedMode(f.base, m))}
             style={{ ...btn(f.mode === m && !f.paused), opacity: m === 'auto' && !f.canAuto ? .45 : 1 }}>{label}</button>
         ))}
         <button type="button" disabled={busy} onClick={() => makeKey(f)} style={btn(false)}>{f.hasKey ? 'Сменить ключ' : 'Создать ключ'}</button>
@@ -91,13 +91,13 @@ export default function StockFeedPanel({ onOpen, reload }) {
             const locked = m === 'auto' && !f.canAutoPrices;
             return (
               <button key={m} type="button" title={locked ? 'Сначала один раз примените список цен вручную' : hint} disabled={busy || locked}
-                onClick={() => f.priceMode !== m && act(() => adminFeedPriceMode(f.base, m))}
+                onClick={() => f.priceMode !== m && act(f.base, () => adminFeedPriceMode(f.base, m))}
                 style={{ ...btn(f.priceMode === m), opacity: locked ? .45 : 1 }}>{label}</button>
             );
           })}
         </div>
       )}
-      {note && <div style={{ marginTop: 10, fontSize: 13, color: '#2d7a3a' }}>{note}</div>}
+      {note?.base === f.base && <div style={{ marginTop: 10, fontSize: 13, color: '#2d7a3a' }}>{note.text}</div>}
 
       {f.silent && <div style={{ marginTop: 10, fontSize: 13, color: '#c0392b' }}>1С давно не присылала остатки, последние пришли {fmt(f.heardAt)}. Должны приходить {f.rhythm}. Проверьте, включены ли сервер 1С и компьютер со скриптом.</div>}
       {f.paused && <div style={{ marginTop: 10, fontSize: 13, color: '#c0392b' }}>Загрузку откатили, поэтому сайт сам больше не пишет. Чтобы продолжить, нажмите «Записывать самим».</div>}
@@ -107,7 +107,7 @@ export default function StockFeedPanel({ onOpen, reload }) {
           <code style={{ display: 'block', marginTop: 6, userSelect: 'all', wordBreak: 'break-all' }}>{key.key}</code>
         </div>
       )}
-      {error && <div style={{ marginTop: 10, fontSize: 13, fontWeight: 700, color: '#c0392b' }}>{error}</div>}
+      {error && (!error.base || error.base === f.base) && <div style={{ marginTop: 10, fontSize: 13, fontWeight: 700, color: '#c0392b' }}>{error.text}</div>}
 
       {!f.runs.length && <div style={{ marginTop: 10, fontSize: 13, color: '#888' }}>1С ещё ничего не присылала.</div>}
       {f.runs.map(r => {
@@ -124,8 +124,8 @@ export default function StockFeedPanel({ onOpen, reload }) {
               <PriceLine p={r.prices} />
             </span>
             {r.hasFile && <button type="button" disabled={busy} onClick={() => open(f, r)} style={btn(false)}>Посмотреть и применить</button>}
-            {r.prices?.status === 'preview' && r.status !== 'try' && <button type="button" disabled={busy} onClick={() => { setNote(''); setPriceRun(r._id); }} style={btn(false)}>Цены: было и станет</button>}
-            {undoable(f) === r._id && <button type="button" disabled={busy} onClick={() => undoPrices(r)} style={btn(false)}>Вернуть прежние цены</button>}
+            {r.prices?.status === 'preview' && r.status !== 'try' && <button type="button" disabled={busy} onClick={() => { setNote(null); setPriceRun(r._id); }} style={btn(false)}>Цены: было и станет</button>}
+            {undoable(f) === r._id && <button type="button" disabled={busy} onClick={() => undoPrices(f, r)} style={btn(false)}>Вернуть прежние цены</button>}
           </div>
         );
       })}
@@ -133,7 +133,7 @@ export default function StockFeedPanel({ onOpen, reload }) {
         <FeedPriceList runId={priceRun} onClose={() => { setPriceRun(null); load(); }}
           onDone={r => {
             setPriceRun(null); load();
-            setNote(`Записано цен: ${r.written}. Осталась цена сайта: ${r.kept}.${r.skipped ? ` Пропущено, цену успели поменять: ${r.skipped}.` : ''}`);
+            setNote({ base: f.base, text: `Записано цен: ${r.written}. Осталась цена сайта: ${r.kept}.${r.skipped ? ` Пропущено, цену успели поменять: ${r.skipped}.` : ''}` });
           }} />
       )}
     </div>
