@@ -3,12 +3,14 @@ import { adminFeedPrices, adminApplyFeedPrices } from '../../api';
 
 // Цены из 1С до записи: было → станет (server/lib/feedPrices.js). Видит только владелец.
 // Галочка — взять цену из 1С. Без неё останется цена сайта, и об этой паре больше не
-// спросим, пока в 1С цена не сменится.
+// спросим, пока в 1С цена не сменится. О цене, которой в 1С нет, спросим и в следующий раз.
 
 const TYPE = { retail: 'розничная', wholesale: 'оптовая', dealer: 'дилерская' };
 const SECTIONS = [
   ['hand',  'На сайте цена не из 1С', 'Её поставили на сайте, а в 1С записана другая. Галочки сняты: останется цена сайта.', '#c0392b', false],
   ['jump',  'Похоже на ошибку', 'Цена изменилась больше чем в полтора раза вверх или на треть вниз либо не вяжется с другими ценами этого товара. Проверьте, нет ли опечатки в 1С. Галочки сняты.', '#b45309', false],
+  ['clear', 'В 1С цены нет, на карточке станет пусто', 'Без розничной цены товар пропадёт из Telegram-магазина, пока цену не заведут в 1С.', '#c0392b', true],
+  ['lost',  'Карточка не связана с 1С', 'По коду и названию товар в этой базе не нашёлся. Сначала проверьте, нет ли его там под другим названием. С галочкой цена станет пустой. Галочки сняты.', '#b45309', false],
   ['new',   'На сайте цены не было', 'С розничной ценой товар, который есть в наличии, появится и в Telegram-магазине.', '#1d4ed8', true],
   ['usual', 'Остальные', '', '#444', true],
 ];
@@ -44,7 +46,7 @@ export default function FeedPriceList({ runId, onClose, onDone }) {
       <div style={{ background: '#fff', borderRadius: 16, width: '100%', maxWidth: 720, maxHeight: '85vh', display: 'flex', flexDirection: 'column', padding: 22 }} onClick={e => e.stopPropagation()}>
         <div style={{ fontSize: 18, fontWeight: 800, color: '#111' }}>Цены из 1С: было и станет</div>
         <div style={{ fontSize: 12.5, color: '#888', margin: '6px 0 12px' }}>
-          Пока ничего не записано. Если цены в 1С нет, на сайте остаётся нынешняя, таких товаров в списке нет.
+          Пока ничего не записано. Галочка: взять как в 1С. Если цены там нет, на карточке станет пусто.
           {data?.types && <> Типы в 1С: {data.types.map(t => `«${t.name}» (${t.count})`).join(', ')}.</>}
         </div>
         {data?.reasons?.map(r => <div key={r} style={{ fontSize: 12.5, color: '#b45309', marginBottom: 6 }}>{r}</div>)}
@@ -69,11 +71,11 @@ export default function FeedPriceList({ runId, onClose, onDone }) {
                     <span style={{ flex: 1, minWidth: 0 }}>
                       {c.name}
                       <span style={{ display: 'block', fontSize: 11.5, color: '#999' }}>
-                        {TYPE[c.type]}{c.odd && ', не вяжется с другими ценами товара'}{c.manualAt && `, поставлена вручную ${new Date(c.manualAt).toLocaleDateString('ru')}`}
+                        {TYPE[c.type]}{c.odd && ', не вяжется с другими ценами товара'}{c.kit && ', комплект: нет цены у одной из деталей'}{c.manualAt && `, поставлена вручную ${new Date(c.manualAt).toLocaleDateString('ru')}`}
                       </span>
                     </span>
                     <span style={{ whiteSpace: 'nowrap', fontWeight: 700 }}>
-                      <span style={{ color: '#999' }}>{c.from ? money(c.from) : 'нет'}</span> → <span style={{ color: c.to > c.from ? '#2d7a3a' : '#c0392b' }}>{money(c.to)}</span> сом
+                      <span style={{ color: '#999' }}>{c.from ? money(c.from) : 'нет'}</span> → <span style={{ color: c.to > c.from ? '#2d7a3a' : '#c0392b' }}>{c.to ? `${money(c.to)} сом` : 'пусто'}</span>
                     </span>
                   </label>
                 ))}

@@ -44,7 +44,7 @@ const {
 const { applyStockUpload, restoreBackup, lastBackups } = require('../lib/stockSync');
 const StockBackup = require('../models/StockBackup');
 const stockFeed    = require('../lib/stockFeed');
-const { findPrice, priceUpdate } = require('../lib/prices');
+const { excelClears, findPrice, priceUpdate } = require('../lib/prices');
 const { setMatch, viewForSet, SET_VIEW_FIELDS } = require('../lib/setView');
 const { attachUrnVolume } = require('../lib/urnVolume');
 const { BRIEF_FIELDS, attachKitPrices } = require('../lib/productBrief');
@@ -2411,15 +2411,20 @@ router.post('/upload-prices', editor, upload.single('file'), async (req, res) =>
       ({ priceMap, priceByCode } = parsePriceRows(rows, type, normName, getText));
     }
 
-    const products = await Product.find({}, `_id fullName name sku brand pricesByBase inBase nameByBase codeByBase priceUndefined ${field || ''}`);
+    const products = await Product.find({}, `_id fullName name sku brand pricesByBase inBase nameByBase codeByBase priceUndefined isKit ${field || ''}`);
     const cardNames = new Set(products.map(p => normName(p.fullName || p.name || '')));
     let matched = 0, skipped = 0;
     const ops = [];
     const priceLogDocs = [];
+    const found = new Map(products.map(p => [String(p._id), findPrice(p, baseKey, { priceMap, priceByCode, cardNames })]).filter(([, v]) => v !== undefined));
+    // Нет цены в прайсе своей базы — на карточке пусто
+    const { clear, why: clearNote } = excelClears(products, baseKey, type, found);
+    clear.forEach(p => found.set(String(p._id), 0));
     for (const p of products) {
-      const newPrice = findPrice(p, baseKey, { priceMap, priceByCode, cardNames });
+      const newPrice = found.get(String(p._id));
       if (newPrice === undefined) { skipped++; continue; }
-      const oldPrice = Number(p.pricesByBase?.[baseKey]?.[type]) || 0;
+      // У пропавшей цены прежняя — та, что стояла на карточке: прайс базы мог быть и пустым
+      const oldPrice = Number(newPrice === 0 ? p[field] : p.pricesByBase?.[baseKey]?.[type]) || 0;
       const set      = priceUpdate(p, baseKey, type, newPrice);
       ops.push({ updateOne: { filter: { _id: p._id }, update: { $set: set } } });
       if (newPrice !== oldPrice) {
@@ -2436,7 +2441,7 @@ router.post('/upload-prices', editor, upload.single('file'), async (req, res) =>
           changedBy:   req.user ? { id: req.user._id, name: req.user.name, email: req.user.email } : {},
         });
       }
-      matched++;
+      if (newPrice > 0) matched++;
     }
     if (ops.length) await Product.bulkWrite(ops, { ordered: false });
 
@@ -2453,7 +2458,7 @@ router.post('/upload-prices', editor, upload.single('file'), async (req, res) =>
     res.json({
       success: true, base: baseKey, baseLabel: BASES[baseKey].label,
       type, typeLabel: PRICE_TYPES[type].label, currency: currencyOf(baseKey, type),
-      matched, skipped,
+      matched, skipped, cleared: clear.length, clearNote,
     });
   } catch (e) {
     res.status(500).json({ error: 'Ошибка обработки файла: ' + e.message });

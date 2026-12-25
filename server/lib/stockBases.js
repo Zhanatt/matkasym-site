@@ -123,7 +123,8 @@ const BASE_KEYS = Object.keys(BASES);
 
 // Из какой базы цена идёт на витрину (price/priceWholesale/priceDealer) — по направлению
 // и типу цены. Правило строгое: чужая база на карточку не пишет никогда, даже если в своей
-// товара или цены нет. Тогда на карточке остаётся прежняя цена (решение от 25.12.2026).
+// товара или цены нет. Тогда на карточке пусто, прежняя цена не остаётся (решение от 25.12.2026;
+// когда именно убираем — planClears в lib/feedPrices.js и excelClears в lib/prices.js).
 const SHOWCASE_PRICE_BASE = {
   'matkasym-shaar': { retail: 'matkasym', wholesale: 'matkasym', dealer: 'matkasym' },
   'matkasym-home':  { retail: 'makein',   wholesale: 'makein',   dealer: 'matkasym' },

@@ -21,7 +21,8 @@ export const photosOf = (p, width = 900) => {
   return list.length ? list.slice(0, 8) : [NO_PHOTO];
 };
 
-export const money = n => `${Number(n || 0).toLocaleString('ru')} сом`;
+// Цены может не быть: её убирают с карточки, когда её нет в 1С. «0 сом» покупатель понял бы как «бесплатно»
+export const money = n => (Number(n) > 0 ? `${Number(n).toLocaleString('ru')} сом` : 'Цена по запросу');
 
 // «kosh-keliniz» → «Kosh Keliniz»: имена сетов латиницей и читаются как есть
 export const setLabel = s => String(s || '')

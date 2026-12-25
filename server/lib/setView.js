@@ -30,9 +30,9 @@ function placementOf(product, slug) {
  * Карточка глазами сета: остаток и цены той базы, что за этот сет отвечает.
  *
  * Остаток берём как есть — ноль у базы значит ноль на её складе.
- * Цену — только если она у базы заполнена: пустая строка прайса почти всегда
- * значит «прайс этой базы ещё не загружали», а карточка без цены продавцу
- * бесполезна. На такой позиции остаётся общая цена товара.
+ * Цену — если она у базы заполнена, иначе общую цену товара. Но не чужую: общая годится,
+ * только когда на карточку её пишет та же база, что и для этого сета. У стеллажа HOME в
+ * сете SHAAR общая розничная — из Make-in, и там вместо неё пусто (решение от 25.12.2026).
  *
  * Идентичность (brand, set, _id) не трогаем: карточка одна и живёт в своём сете,
  * подменить её поля здесь — значит однажды сохранить подмену обратно в базу.
@@ -52,14 +52,18 @@ function viewForSet(product, slug, country = 'KG') {
   const stock  = product.stockByBase?.[base] || 0;
   const kg     = BASES[base].country === 'KG';
   const priceOf = type => pricesByBase?.[(kg && showcasePriceBase(brand, type)) || base]?.[type];
+  const shown = (type, common) => {
+    const own = kg && showcasePriceBase(brand, type);
+    return priceOf(type) || (own && showcasePriceBase(product.brand, type) !== own ? 0 : common);
+  };
   return {
     ...card,
     stock,
     inStock:        stock > 0,
     bufferStock:    bufferByBase?.[base] || 0,
-    price:          priceOf('retail')    || card.price,
-    priceWholesale: priceOf('wholesale') || card.priceWholesale,
-    priceDealer:    priceOf('dealer')    || card.priceDealer,
+    price:          shown('retail',    card.price),
+    priceWholesale: shown('wholesale', card.priceWholesale),
+    priceDealer:    shown('dealer',    card.priceDealer),
     // Чьи это цифры — подпись для витрины.
     _setView: { set: slug, base, baseLabel: BASES[base].label },
   };

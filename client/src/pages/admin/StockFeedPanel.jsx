@@ -136,7 +136,7 @@ export default function StockFeedPanel({ onOpen, reload }) {
         <FeedPriceList runId={priceRun} onClose={() => { setPriceRun(null); load(); }}
           onDone={r => {
             setPriceRun(null); load();
-            setNote({ base: f.base, text: `Записано цен: ${r.written}. Осталась цена сайта: ${r.kept}.${r.skipped ? ` Пропущено, цену успели поменять: ${r.skipped}.` : ''}` });
+            setNote({ base: f.base, text: `Записано цен: ${r.written}${r.cleared ? `, из них стало пусто: ${r.cleared}` : ''}. Осталась цена сайта: ${r.kept}.${r.skipped ? ` Пропущено, цену успели поменять: ${r.skipped}.` : ''}` });
           }} />
       )}
     </div>
@@ -148,8 +148,8 @@ function PriceLine({ p }) {
   if (!p || p.status === 'off') return null;
   const text = {
     try:       () => `Цены: изменилось бы ${p.changed}`,
-    preview:   () => !p.changed ? 'Цены совпали с сайтом, подтвердите это в списке' : `Цены ждут вас: ${p.changed}${p.hand ? `, на сайте другая не из 1С: ${p.hand}` : ''}${p.written ? `. Уже записано: ${p.written}` : ''}`,
-    applied:   () => `Цен записано: ${p.written}${p.kept ? `, оставлена цена сайта: ${p.kept}` : ''}`,
+    preview:   () => !p.changed ? (p.reasons.length ? `Цены на карточках прежние. ${p.reasons.join(' ')}` : 'Цены совпали с сайтом, подтвердите это в списке') : `Цены ждут вас: ${p.changed}${p.hand ? `, на сайте другая не из 1С: ${p.hand}` : ''}${p.clear || p.lost ? `, в 1С цены нет: ${(p.clear || 0) + (p.lost || 0)}` : ''}${p.written ? `. Уже записано: ${p.written}` : ''}`,
+    applied:   () => `Цен записано: ${p.written}${p.cleared ? `, стало пусто: ${p.cleared}` : ''}${p.kept ? `, оставлена цена сайта: ${p.kept}` : ''}`,
     unchanged: () => 'Цены без изменений',
     replaced:  () => 'Цены: список сменил новый',
     undone:    () => 'Цены возвращены к прежним',

@@ -20,7 +20,7 @@ const APP_LINK = () => {
   return `https://t.me/${bot}/${app}`;
 };
 
-const money = n => `${Number(n || 0).toLocaleString('ru')} сом`;
+const money = n => (Number(n) > 0 ? `${Number(n).toLocaleString('ru')} сом` : 'по запросу');
 
 /**
  * Ссылка на оплату в MBank (ссылка приёма перевода или QR-страница магазина).
@@ -60,7 +60,7 @@ const payPhone = () => {
  */
 function keyboardFor(request, status) {
   const rows = [];
-  if (status === 'in_stock' && payUrl()) {
+  if (status === 'in_stock' && payUrl() && requestSum(request) > 0) {
     rows.push([{ text: `💳 Оплатить ${money(requestSum(request))}`, url: `${APP_LINK()}?startapp=pay` }]);
   }
   rows.push([{ text: '🛍 Открыть магазин', url: APP_LINK() }]);
@@ -139,7 +139,8 @@ async function notifyRestocked(stockLogDocs = []) {
     const chatId = req.customer?.tgUserId;
     if (!chatId || chatId === 'dev') continue;
 
-    const price = req.product?.price || req.snapshot.price;
+    // Нынешняя цена, а не та, что была при заявке: её могли убрать
+    const price = req.product ? req.product.price : req.snapshot.price;
     const text = [
       '🎉 <b>Товар снова в наличии!</b>',
       '',

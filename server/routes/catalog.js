@@ -72,7 +72,7 @@ function format(p) {
 
     // Цены. С флагом «цена ещё не определена» не отдаём ни одной цифры:
     // в полях лежит прикидка, а бот назовёт её клиенту как цену товара.
-    price:          p.priceUndefined ? null : p.price,                      // розничная (на сайте)
+    price:          p.priceUndefined ? null : (p.price || null),                      // розничная (на сайте)
     priceWholesale: p.priceUndefined ? null : (p.priceWholesale || null),   // оптовая
     priceDealer:    p.priceUndefined ? null : (p.priceDealer    || null),   // дилерская
     priceUndefined: !!p.priceUndefined,        // true → цена по запросу
