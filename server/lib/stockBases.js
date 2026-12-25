@@ -121,16 +121,27 @@ const fmtMoney = (value, product) => {
 
 const BASE_KEYS = Object.keys(BASES);
 
-// Из какой базы цена идёт на витрину (price/priceWholesale/priceDealer/priceCost).
-// SHAAR продаётся по прайсам Matkasym, HOME — по прайсам Make-in. Товар, которого
-// в «своей» базе нет вовсе (бак 360 л — SHAAR, но лежит только в Make-in), берёт
-// цену из той киргизской базы, где он есть: иначе его цена перестала бы обновляться.
-const SHOWCASE_PRICE_BASE = { 'matkasym-shaar': 'matkasym', 'matkasym-home': 'makein' };
-const showcasePriceBase = product => SHOWCASE_PRICE_BASE[product?.brand] || 'makein';
-function writesShowcasePrice(product, baseKey) {
-  if (BASES[baseKey]?.country !== 'KG') return false;   // Q-top в тенге — витрина считает в сомах
-  const own = showcasePriceBase(product);
+// Из какой базы цена идёт на витрину (price/priceWholesale/priceDealer) — по направлению
+// и типу цены. Правило строгое: чужая база на карточку не пишет никогда, даже если в своей
+// товара или цены нет. Тогда на карточке остаётся прежняя цена (решение от 25.12.2026).
+const SHOWCASE_PRICE_BASE = {
+  'matkasym-shaar': { retail: 'matkasym', wholesale: 'matkasym', dealer: 'matkasym' },
+  'matkasym-home':  { retail: 'makein',   wholesale: 'makein',   dealer: 'matkasym' },
+};
+// Закупочная и остальные направления (KYZMAT) — по-старому: своя база одна на товар, а
+// которого в ней нет вовсе, берёт цену из той киргизской базы, где он есть.
+const fallbackPriceBase = product => (product?.brand === 'matkasym-shaar' ? 'matkasym' : 'makein');
+function writesByFallback(product, baseKey) {
+  const own = fallbackPriceBase(product);
   return baseKey === own || !product?.inBase?.[own];
+}
+
+/** База, из которой у направления берётся цена этого типа; '' — строгого правила нет */
+const showcasePriceBase = (brand, type) => SHOWCASE_PRICE_BASE[brand]?.[type] || '';
+function writesShowcasePrice(product, baseKey, type) {
+  if (BASES[baseKey]?.country !== 'KG') return false;   // Q-top в тенге — витрина считает в сомах
+  const own = showcasePriceBase(product?.brand, type);
+  return own ? baseKey === own : writesByFallback(product, baseKey);
 }
 
 // Страны учёта. Остатки разных стран не складываются: Q-top — это отдельный
@@ -661,6 +672,6 @@ function uniqueCodes(pairs) {
 module.exports = {
   BASES, BASE_KEYS, isBaseKey, parseStockRows, parsePriceRows, parseTurnoverRows, stripUnit, stripUnitTail, stripPcsTail, looksLikeGroup,
   normSku, normNameLoose, normName, toInt, crossedBuffer, detectColumns, findSkuColumn, findCodeColumn, alignNameColumn, codeText, uniqueCodes,
-  COUNTRIES, basesOfCountry, STOCK_SUM_BASES, showcasePriceBase, writesShowcasePrice,
+  COUNTRIES, basesOfCountry, STOCK_SUM_BASES, showcasePriceBase, writesShowcasePrice, writesByFallback,
   PRICE_TYPES, PRICE_TYPE_KEYS, isPriceType, currencyOf, CURRENCY_SIGN, signOf, fmtMoney,
 };

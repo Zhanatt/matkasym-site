@@ -6,7 +6,7 @@
  * отдельно. По умолчанию ('ask') цены только показываются списком «было → стало», пишет
  * их человек. Нет цены в 1С — на сайте остаётся нынешняя.
  */
-const { PRICE_TYPES, currencyOf, normName, uniqueCodes } = require('./stockBases');
+const { PRICE_TYPES, currencyOf, normName, uniqueCodes, writesByFallback } = require('./stockBases');
 const { SALE_TYPES, findPrice, showcaseField, priceUpdate } = require('./prices');
 const { withStockLock } = require('./stockLock');
 const { StockFeed, StockFeedRun } = require('../models/StockFeed');
@@ -117,7 +117,7 @@ async function writePrices(base, changes, user) {
     if (!p || visible(p, base, c.type) !== c.from) { skipped++; continue; }
     const set = priceUpdate(p, base, c.type, c.to);
     ops.push({ updateOne: { filter: { _id: p._id }, update: { $set: set } } });
-    done.push({ id: c.id, type: c.type, from: c.from, to: c.to, last: c.last, undefinedWas: 'priceUndefined' in set });
+    done.push({ id: c.id, type: c.type, from: c.from, to: c.to, last: c.last, field: showcaseField(p, base, c.type), undefinedWas: 'priceUndefined' in set });
     if (c.from !== c.to) logs.push(logOf(p, base, c.type, c.from, c.to, user));
   }
   if (ops.length) await Product.bulkWrite(ops, { ordered: false });
@@ -252,8 +252,10 @@ async function undoPrices(runId, user) {
     let skipped = 0;
     for (const c of run.priceDone) {
       const p = products.get(c.id);
-      if (!p || visible(p, run.base, c.type) !== c.to) { skipped++; continue; }
-      const field = showcaseField(p, run.base, c.type);
+      // Возвращаем туда, куда писали: правило «чья цена на карточке» с тех пор могло смениться.
+      // У записей до 25.12.2026 поля нет, тогда для всех типов действовало прежнее правило
+      const field = !p ? '' : c.field ?? (writesByFallback(p, run.base) ? PRICE_TYPES[c.type].legacyField : '');
+      if (!p || (field ? Number(p[field]) || 0 : byBase(p, run.base, c.type)) !== c.to) { skipped++; continue; }
       ops.push({ updateOne: { filter: { _id: p._id }, update: { $set: {
         [`pricesByBase.${run.base}.${c.type}`]: c.last, ...(field ? { [field]: c.from } : {}), ...(c.undefinedWas ? { priceUndefined: true } : {}),
       } } } });

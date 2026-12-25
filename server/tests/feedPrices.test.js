@@ -4,7 +4,9 @@ const test   = require('node:test');
 const assert = require('node:assert/strict');
 const { makeStand, card } = require('./stockHarness');
 const { runScript, DIR } = require('./fake1c');
-const { PRICE_TYPES } = require('../lib/stockBases');
+const { PRICE_TYPES, normName } = require('../lib/stockBases');
+const { findPrice, priceUpdate } = require('../lib/prices');
+const { viewForSet } = require('../lib/setView');
 
 const GP = '11. Склад ГП', RAW = '8. Склад сырья';
 const T = { retail: 'Розничная KGS', wholesale: 'Оптовая KGS', dealer: 'Дилерская KGS' };
@@ -20,14 +22,14 @@ const shaar = (id, name, code, price, last = {}, extra = {}) => card(id, name, {
   codeByBase: { matkasym: code }, inBase: { matkasym: true }, stockByBase: { matkasym: 3 },
   pricesByBase: { matkasym: { retail: 0, wholesale: 0, dealer: 0, ...last }, makein: {} }, ...extra });
 
-async function stand(db) {
+async function stand(db, base = 'matkasym') {
   const s = makeStand(db, undefined, { withFeed: true });
-  const key = await s.feed.newKey('matkasym');
+  const key = await s.feed.newKey(base);
   const f = s.state.feeds[0];
   s.f = f;
   s.exchange = async (w, how = 'send') => {
     let sent;
-    runScript({ mode: how, world: w, settings: { 'Ключ сайта': key }, site: q => { sent = q; return { status: 200, headers: { 'X-Feed-Status': 'applied' } }; } });
+    runScript({ mode: how, world: w, settings: { 'Ключ сайта': key, ...(base === 'makein' ? { 'База на сайте': 'makein', 'Склады': 'основной; мерческий' } : {}) }, site: q => { sent = q; return { status: 200, headers: { 'X-Feed-Status': 'applied' } }; } });
     const r = await s.quiet(() => s.feed.receive(f, Buffer.from(sent.body), { dryRun: /dryRun/.test(sent.url) }));
     return { ...r, prices: r.run.prices };
   };
@@ -255,4 +257,96 @@ test('цена, которая не вяжется с остальными це�
   await s.prices.setPriceMode('matkasym', 'auto');
   const r = await s.exchange(world([item('1', 'Кронштейн X', 3000.5, bad + 1, 2000.25), item('2', 'Урна F1', 15000, 12000, 11000)]));
   assert.equal(r.prices.jump, 1); assert.equal(s.card('a').priceWholesale, 0);
+});
+
+// ── Чья цена на карточке ────────────────────────────────────────────────────
+// HOME: розничная и оптовая из Make-in, дилерская из Matkasym. SHAAR: всё из Matkasym.
+
+const both = { inBase: { makein: true, matkasym: true }, codeByBase: { makein: '1', matkasym: '1' } };
+const only = b => ({ inBase: { makein: b === 'makein', matkasym: b === 'matkasym' }, codeByBase: { [b]: '1' } });
+const FROM = { price: 100, priceWholesale: 90, priceDealer: 80 };
+const three = p => [p.price, p.priceWholesale, p.priceDealer];
+const MAIN = '1Основной склад', SHOP = 'Комерческий склад';
+const makeinWorld = items => world(items.map(i => ({ ...i, qty: { [MAIN]: 3, [SHOP]: 1 } })));
+
+test('правило цен: чужая база на карточку не пишет, даже если в своей товара нет; через 1С и через Excel одинаково', async () => {
+  const cases = [
+    // бренд, где есть товар, что на карточке после Make-in, что после Matkasym
+    ['matkasym-home',  both,             [200, 190, 80], [100, 90, 180]],
+    ['matkasym-home',  only('makein'),   [200, 190, 80], null],
+    ['matkasym-home',  only('matkasym'), null,           [100, 90, 180]],
+    ['matkasym-shaar', both,             [100, 90, 80],  [200, 190, 180]],
+    ['matkasym-shaar', only('makein'),   [100, 90, 80],  null],
+    ['matkasym-shaar', only('matkasym'), null,           [200, 190, 180]],
+    ['matkasym-kyzmat', both,            [200, 190, 180], [100, 90, 80]],
+  ];
+  for (const [brand, where, makein, matkasym] of cases) {
+    for (const [base, want] of Object.entries({ makein, matkasym })) {
+      if (!want) continue;
+      const why = `${brand}, есть в ${Object.keys(where.codeByBase)}, прайс ${base}`;
+      const c = () => card('a', 'Товар', { brand, ...FROM, ...where, pricesByBase: { makein: {}, matkasym: {} } });
+      const it = [item('1', 'Товар', 200, 190, 180)];
+
+      const s = await stand([c()], base);
+      await s.exchange(base === 'makein' ? makeinWorld(it) : world(it));
+      await s.apply((await s.list()).map(x => `${x.id}:${x.type}`));
+      assert.deepEqual(three(s.card('a')), want, why);
+      const { retail, wholesale, dealer } = s.card('a').pricesByBase[base];
+      assert.deepEqual([retail, wholesale, dealer], [200, 190, 180], `прайс базы полный: ${why}`);
+
+      const x = c();
+      for (const [type, price] of Object.entries({ retail: 200, wholesale: 190, dealer: 180 })) {
+        const v = findPrice(x, base, { priceMap: new Map([[normName('Товар'), price]]), priceByCode: new Map(), cardNames: new Set() });
+        for (const [k, n] of Object.entries(priceUpdate(x, base, type, v))) if (!k.includes('.')) x[k] = n;
+      }
+      assert.deepEqual(three(x), want, `Excel: ${why}`);
+    }
+  }
+});
+
+test('у HOME нет дилерской в Matkasym, у SHAAR нет цен в Matkasym — на карточке прежние', async () => {
+  const s = await stand([
+    card('h', 'Полка', { brand: 'matkasym-home', ...FROM, ...both, pricesByBase: { makein: {}, matkasym: {} } }),
+    card('s', 'Бак', { brand: 'matkasym-shaar', ...FROM, inBase: both.inBase, codeByBase: { matkasym: '2' }, pricesByBase: { makein: {}, matkasym: {} } }),
+  ]);
+  await s.exchange(world([item('1', 'Полка', 200, 190), item('2', 'Бак')]));
+  await s.apply((await s.list()).map(x => `${x.id}:${x.type}`));
+  assert.deepEqual(three(s.card('h')), [100, 90, 80]);
+  assert.deepEqual(three(s.card('s')), [100, 90, 80]);
+});
+
+test('автозапись держит то же правило', async () => {
+  const last = { retail: 100, wholesale: 90, dealer: 80 };
+  const db = () => [['h', 'matkasym-home'], ['s', 'matkasym-shaar']].map(([id, brand], i) => card(id, 'Товар ' + id, { brand, ...FROM, inBase: both.inBase,
+    codeByBase: { makein: String(i + 1), matkasym: String(i + 1) }, pricesByBase: { makein: { ...last }, matkasym: { ...last } } }));
+  const items = [item('1', 'Товар h', 105, 95, 85), item('2', 'Товар s', 105, 95, 85)];
+  for (const [base, home, shaarCard] of [['makein', [105, 95, 80], [100, 90, 80]], ['matkasym', [100, 90, 85], [105, 95, 85]]]) {
+    const s = await stand(db(), base);
+    Object.assign(s.f, { priceMode: 'auto', priceBaseline: { retail: 2, wholesale: 2, dealer: 2 } });
+    const r = await s.exchange(base === 'makein' ? makeinWorld(items) : world(items), 'auto');
+    assert.equal(r.prices.status, 'applied', base);
+    assert.deepEqual(three(s.card('h')), home, base); assert.deepEqual(three(s.card('s')), shaarCard, base);
+  }
+});
+
+test('откат записи, сделанной до смены правила: дилерскую на карточке HOME не трогает', async () => {
+  // Дилерская HOME легла тогда только в прайс Matkasym, а на карточке случайно стоит та же цифра
+  const s = await stand([card('h', 'Стеллаж', { brand: 'matkasym-home', ...FROM, ...both, pricesByBase: { makein: {}, matkasym: { dealer: 0 } } })]);
+  await s.exchange(world([item('1', 'Стеллаж', 0, 0, 80)]));
+  const run = s.state.runs.at(-1);
+  Object.assign(run, { prices: { ...run.prices, status: 'applied', written: 1 }, priceDone: [{ id: 'h', type: 'dealer', from: 0, to: 80, last: 0, undefinedWas: false }] });
+  s.card('h').pricesByBase.matkasym.dealer = 80;
+  await s.quiet(() => s.prices.undoPrices(run._id, {}));
+  assert.equal(s.card('h').priceDealer, 80);
+  assert.equal(s.card('h').pricesByBase.matkasym.dealer, 0);
+});
+
+test('карточка в сете: у HOME дилерская из Matkasym, хотя сет ведёт Make-in; в сете SHAAR всё из Matkasym', () => {
+  const p = { brand: 'matkasym-home', set: 'baary-oorunda', stockBase: 'makein', alsoIn: [{ brand: 'matkasym-shaar', set: 'onoi-sakta', base: 'matkasym' }],
+    ...FROM, stockByBase: { makein: 5, matkasym: 7 }, pricesByBase: { makein: { retail: 1, wholesale: 2, dealer: 3 }, matkasym: { retail: 4, wholesale: 5, dealer: 6 } } };
+  const home = viewForSet(p, 'baary-oorunda');
+  assert.deepEqual(three(home), [1, 2, 6]); assert.equal(home.stock, 5);
+  assert.deepEqual(three(viewForSet(p, 'onoi-sakta')), [4, 5, 6]);
+  p.pricesByBase.matkasym.dealer = 0;
+  assert.equal(viewForSet(p, 'baary-oorunda').priceDealer, 80, 'нет в Matkasym — остаётся цена карточки, а не Make-in');
 });

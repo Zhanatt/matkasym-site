@@ -1,6 +1,7 @@
 /**
  * Пересчёт цен витрины (price/priceWholesale/priceDealer/priceCost) по правилу
- * «SHAAR — прайсы Matkasym, HOME — прайсы Make-in» из уже загруженных pricesByBase.
+ * «SHAAR — прайсы Matkasym, HOME — розничная и оптовая Make-in, дилерская Matkasym»
+ * из уже загруженных pricesByBase.
  *
  * До 01.10.2026 загрузка прайса писала на витрину цену Make-in всем товарам, которые
  * есть в Make-in, — у SHAAR-товаров из обеих баз на сайте стояла цена не той базы.
@@ -13,7 +14,7 @@ const fs = require('fs');
 const path = require('path');
 const mongoose = require('mongoose');
 const MONGO_URI = require('../lib/atlas');
-const { PRICE_TYPES, writesShowcasePrice, showcasePriceBase, STOCK_SUM_BASES } = require('../lib/stockBases');
+const { PRICE_TYPES, writesShowcasePrice, STOCK_SUM_BASES } = require('../lib/stockBases');
 
 const APPLY = process.argv.includes('--apply');
 const TYPES = ['retail', 'wholesale', 'dealer', 'cost'];
@@ -28,17 +29,15 @@ const TYPES = ['retail', 'wholesale', 'dealer', 'cost'];
 
   const changes = [];
   for (const p of products) {
-    // База-источник: своя по бренду, а если товара в ней нет — та киргизская, где он есть
-    const own = showcasePriceBase(p);
-    const base = [own, ...STOCK_SUM_BASES.filter(b => b !== own)]
-      .find(b => p.inBase?.[b] && writesShowcasePrice(p, b));
-    if (!base) continue;
-    // Только те, у кого база-источник поменялась (по старому правилу — Make-in, если товар
-    // в нём есть). Где база та же, расхождение — ручная правка цены, её не трогаем.
-    const oldBase = p.inBase?.makein ? 'makein' : base;
-    if (oldBase === base) continue;
     const set = {};
+    let base = '';
     for (const t of TYPES) {
+      // База-источник — по направлению и типу цены
+      const src = STOCK_SUM_BASES.find(b => p.inBase?.[b] && writesShowcasePrice(p, b, t));
+      // Только те, у кого она поменялась (по старому правилу — Make-in, если товар
+      // в нём есть). Где база та же, расхождение — ручная правка цены, её не трогаем.
+      if (!src || src === 'makein' || !p.inBase?.makein) continue;
+      base = src;
       const field = PRICE_TYPES[t].legacyField;
       const v = Number(p.pricesByBase?.[base]?.[t]) || 0;
       if (v > 0 && v !== Number(p[field] || 0)) set[field] = v;

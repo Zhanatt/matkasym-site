@@ -2369,8 +2369,8 @@ router.post('/confirm-nomenclature', editor, async (req, res) => {
 // У каждой базы свой прайс: пишем в pricesByBase[base][type]. Цена «своей» базы товара
 // дополнительно дублируется в price/priceWholesale/... — на них завязан остальной сайт:
 // карточки, каталог, PDF, посты и буферный запас читают старое поле, а не pricesByBase.
-// Своя база — по бренду: SHAAR продаётся по прайсам Matkasym, HOME — по прайсам Make-in
-// (writesShowcasePrice в lib/stockBases.js). Прайс Q-top старое поле не трогает
+// Своя база — по бренду и типу цены: у SHAAR всё из Matkasym, у HOME розничная и оптовая
+// из Make-in, дилерская из Matkasym (writesShowcasePrice в lib/stockBases.js). Прайс Q-top старое поле не трогает
 // никогда: он в тенге, а витрина читает его как сомы.
 router.post('/upload-prices', editor, upload.single('file'), async (req, res) => {
   if (!req.file) return res.status(400).json({ error: 'Файл не загружен' });

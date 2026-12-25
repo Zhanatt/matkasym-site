@@ -9,8 +9,11 @@
  * У места может быть своя база 1С: в Baary Oorunda этими стеллажами торгует
  * Make-in, в Onoy Sakta — Matkasym. Тогда на витрине сета стоят остаток и цены
  * именно этой базы, а не сумма по Кыргызстану.
+ *
+ * Какая база задаёт цену, решает направление сета и тип цены (showcasePriceBase): в сете
+ * HOME дилерская идёт из Matkasym, даже если торгует там Make-in.
  */
-const { BASES } = require('./stockBases');
+const { BASES, showcasePriceBase } = require('./stockBases');
 
 // Выборка «товары этого сета»: свои плюс те, кого сюда одолжили.
 const setMatch = slug => ({ $or: [{ set: slug }, { alsoIn: { $elemMatch: { set: slug } } }] });
@@ -43,19 +46,20 @@ function viewForSet(product, slug, country = 'KG') {
   // Служебные поля нужны только здесь — наружу они лишний вес в каждой карточке.
   const { pricesByBase, bufferByBase, alsoIn, stockBase, ...card } = product;
 
-  const base = placementOf(product, slug)?.base;
+  const { base, brand } = placementOf(product, slug) || {};
   if (!base || BASES[base]?.country !== (country || 'KG')) return card;
 
   const stock  = product.stockByBase?.[base] || 0;
-  const prices = pricesByBase?.[base] || {};
+  const kg     = BASES[base].country === 'KG';
+  const priceOf = type => pricesByBase?.[(kg && showcasePriceBase(brand, type)) || base]?.[type];
   return {
     ...card,
     stock,
     inStock:        stock > 0,
     bufferStock:    bufferByBase?.[base] || 0,
-    price:          prices.retail    || card.price,
-    priceWholesale: prices.wholesale || card.priceWholesale,
-    priceDealer:    prices.dealer    || card.priceDealer,
+    price:          priceOf('retail')    || card.price,
+    priceWholesale: priceOf('wholesale') || card.priceWholesale,
+    priceDealer:    priceOf('dealer')    || card.priceDealer,
     // Чьи это цифры — подпись для витрины.
     _setView: { set: slug, base, baseLabel: BASES[base].label },
   };

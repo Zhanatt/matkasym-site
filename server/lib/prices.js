@@ -22,7 +22,7 @@ function findPrice(p, baseKey, { priceMap, priceByCode, cardNames }) {
 
 /** Поле витрины, куда эта цена пишется у этой карточки; '' — только в прайс базы */
 const showcaseField = (p, baseKey, type) =>
-  (PRICE_TYPES[type].legacyField && writesShowcasePrice(p, baseKey) ? PRICE_TYPES[type].legacyField : '');
+  (PRICE_TYPES[type].legacyField && writesShowcasePrice(p, baseKey, type) ? PRICE_TYPES[type].legacyField : '');
 
 /** Что записать карточке → $set */
 function priceUpdate(p, baseKey, type, value) {
