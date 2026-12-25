@@ -572,12 +572,15 @@ export default function AdminProductModal({ product, onClose, onDeleted, onSaved
       .map(t => ({ label: PRICE_FULL[t], value: `${Number(pr[t]).toLocaleString('ru-RU')} ${priceCurrency(b.key, t)}` }));
     const qty   = localProduct.stockByBase?.[b.key] || 0;
     const known = localProduct.inBase?.[b.key];
-    if (!rows.length && !qty && !known) return null;             // базе товар неизвестен — не мусорим
+    // Владельцу Make-in и Matkasym показываем всегда, пусть и пустыми: код 1С вписывают
+    // как раз карточке, которой база ещё не знает, иначе связать её было бы негде
+    const linkable = user?.role === 'owner' && !localProduct.isKit && ['makein', 'matkasym'].includes(b.key);
+    if (!rows.length && !qty && !known && !linkable) return null; // базе товар неизвестен — не мусорим
     const buffer = bufferOf(b.key);
     return {
       ...b, rows, qty, buffer,
       code: localProduct.codeByBase?.[b.key] || '',
-      showStock:  !isIndependentKit && (qty > 0 || known),
+      showStock:  !isIndependentKit && (qty > 0 || known || linkable),
       // Буфер ведут по Кыргызстану и только там, где база знает товар
       showBuffer: !isIndependentKit && !b.kz && (qty > 0 || known),
       belowBuffer: buffer > 0 && qty < buffer,
