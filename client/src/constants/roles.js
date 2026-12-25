@@ -37,6 +37,9 @@ export const DRAWING_ROLES = ['owner', KONSTRUKTOR];
 export const STOCK_FEED_ROLES = ['owner', 'designer'];
 export const canOpenStockFeed = role => STOCK_FEED_ROLES.includes(role);
 
+/** «Сортировка» товаров по сетам и категориям (server: SORT_ROLES). */
+export const SORT_ROLES = ['owner', 'designer'];
+
 /**
  * Роли, которым можно править каталог: заводить и удалять товары, менять
  * порядок категорий и карточек в сете. Совпадает с middleware `editor`

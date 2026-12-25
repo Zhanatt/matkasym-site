@@ -156,7 +156,7 @@ function Page({ owner }) {
         </Fold>
       )}
       {stats?.unsorted > 0 && (
-        <Alert title={`Неразобранные товары: ${stats.unsorted}`} action={<Link to="/admin/no-set" className="feed-btn">Разобрать →</Link>}>
+        <Alert title={`Неразобранные товары: ${stats.unsorted}`} action={<Link to="/admin/sort" className="feed-btn">Разобрать →</Link>}>
           без сета {stats.noSet}, в категории «Прочее» {stats.noCat}: их не видно ни в выгрузках, ни на витрине
         </Alert>
       )}

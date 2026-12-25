@@ -1,0 +1,43 @@
+/* «Сортировка» товаров. Карточки, кнопки и плашки — из StockFeed.css */
+.sort-page { padding-bottom: 110px; }
+.sort-bar { height: 6px; border-radius: 6px; background: #eef2f4; margin-top: 10px; overflow: hidden; }
+.sort-bar span { display: block; height: 100%; background: #2d7a3a; border-radius: 6px; }
+.sort-chips { display: flex; gap: 8px; flex-wrap: wrap; }
+.sort-chip { padding: 8px 14px; border-radius: 20px; border: 1.5px solid #e2e8f0; background: #fff; color: #475569; font: inherit; font-size: 13px; font-weight: 600; cursor: pointer; }
+.sort-chip b { opacity: .7; margin-left: 2px; }
+.sort-chip.is-on { background: var(--admin-red-wash); border-color: var(--red); color: var(--red); }
+.sort-filters { display: flex; gap: 10px; margin-top: 12px; }
+.sort-filters > * { flex: 1; min-width: 0; }
+.sort-search { width: 100%; padding: 10px 14px; border: 1.5px solid var(--gray-200); border-radius: 6px; font: inherit; font-size: 14px; background: #fff; outline: none; }
+
+.sort-item { display: flex; align-items: center; gap: 8px; background: #fff; border: 1px solid var(--admin-line); border-radius: 12px; margin-bottom: 8px; padding-right: 10px; }
+.sort-item.is-on { background: #f0faf2; border-color: #8fc9a0; }
+.sort-item label { display: flex; align-items: center; gap: 12px; flex: 1; min-width: 0; padding: 10px; cursor: pointer; }
+.sort-item input { width: 20px; height: 20px; flex-shrink: 0; accent-color: #2d7a3a; }
+.sort-item img { width: 52px; height: 52px; border-radius: 8px; object-fit: contain; background: #f6f7f9; flex-shrink: 0; }
+.sort-text { flex: 1; min-width: 0; line-height: 1.35; }
+.sort-text > span { display: block; }
+.sort-name { font-size: 14px; font-weight: 700; color: #111; }
+.sort-where { font-size: 13px; color: #475569; margin-top: 2px; }
+.sort-where em { font-style: normal; font-weight: 700; color: #c0392b; }
+.sort-info { width: 38px; height: 38px; border-radius: 10px; flex-shrink: 0; border: 1.5px solid #e2e8f0; background: #fff; font-size: 15px; cursor: pointer; }
+
+/* Перенос прилип к низу: список длинный, а он нужен всё время. fixed, а не sticky:
+   .admin-main сам себе область прокрутки, и sticky в нём не держится. 232px — меню слева */
+.sort-dock { position: fixed; left: 264px; right: 32px; bottom: 12px; z-index: 20; display: flex; gap: 10px; align-items: center; padding: 12px 14px; background: #fff; border: 1.5px solid #2d7a3a; border-radius: 12px; box-shadow: 0 8px 28px rgba(0,0,0,.14); }
+.sort-dock > .ss, .sort-new { flex: 1; min-width: 0; }
+.sort-dock-title { white-space: nowrap; font-size: 14px; color: #111; }
+.sort-new { display: flex; align-items: center; }
+
+@media (max-width: 900px) {
+  .sort-dock { left: 16px; right: 16px; }
+}
+@media (max-width: 640px) {
+  .sort-filters { flex-direction: column; }
+  .sort-filters > * { flex: none; width: 100%; }
+  /* Два ряда: сколько и кнопка, под ними сет и категория. Выше нельзя, закроет список */
+  .sort-dock { left: 8px; right: 8px; bottom: 8px; flex-wrap: wrap; gap: 8px; padding: 10px 12px; }
+  .sort-dock-title, .sort-dock > .feed-btn { flex: 1 1 40%; }
+  .sort-dock > .ss, .sort-new { flex: 1 1 40%; order: 1; }
+  .sort-page { padding-bottom: 150px; }
+}

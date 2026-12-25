@@ -3,12 +3,13 @@ import { NavLink, Outlet, useNavigate, useLocation, Navigate } from 'react-route
 import { useAuth } from '../../context/AuthContext';
 import { FrontmenProvider } from '../../context/FrontmenContext';
 import { adminStats, adminGetNewsUnread, adminGetTelegramLink, adminUnlinkTelegram, adminGetReceiveAlertsCount, adminGetPendingReceiveCount, adminGetTechRequestCount, adminStockFeedWaiting } from '../../api';
-import { canEnterAdmin, KONSTRUKTOR, DRAWING_ROLES, STOCK_FEED_ROLES, canOpenStockFeed, konstruktorCanOpen } from '../../constants/roles';
+import { canEnterAdmin, KONSTRUKTOR, DRAWING_ROLES, STOCK_FEED_ROLES, SORT_ROLES, canOpenStockFeed, konstruktorCanOpen } from '../../constants/roles';
 import './Admin.css';
 
 const NAV_ALL = [
   { to: '/admin',          label: 'Дашборд',             icon: '◻', end: true, roles: ['owner','editor','viewer','navigator','warehouse','designer'] },
   { to: '/admin/sets',     label: 'Каталог',             icon: '🗂', roles: ['owner','editor','viewer','navigator','designer','konstruktor'] },
+  { to: '/admin/sort',     label: 'Сортировка',          icon: '🧺', roles: SORT_ROLES },
   { to: '/admin/pending-receive', label: 'Склад', icon: '📦', roles: ['owner','editor','warehouse','viewer','navigator','purchaser','designer'], badge: 'pending_receive' },
   // Посылки 1С и их разбор: владелец и дизайнер
   { to: '/admin/stock-feed', label: 'Обмен с 1С', icon: '🔄', roles: STOCK_FEED_ROLES, badge: 'stock_feed' },

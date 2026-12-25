@@ -167,6 +167,10 @@ export const adminStockReview        = () => api.get('/admin/stock-feed/review')
 export const adminStockReviewHide    = (base, row) => api.post(`/admin/stock-feed/review/${base}/hide`, { name: row.name, code: row.code });
 export const adminStockReviewUnhide  = (base, row) => api.post(`/admin/stock-feed/review/${base}/unhide`, { name: row.name, code: row.code });
 export const adminStockReviewNotSame = (base, id) => api.post(`/admin/stock-feed/review/${base}/not-same`, { id });
+// Сортировка: весь каталог одним списком, перенос пачкой в сет и категорию, отмена последнего
+export const adminSortList = () => api.get('/admin/product-sort');
+export const adminSortMove = (ids, to) => api.post('/admin/product-sort/move', { ids, to });
+export const adminSortUndo = (id) => api.post('/admin/product-sort/undo', { id });
 // Цены из той же посылки: список «было → стало», запись отмеченных, откат
 export const adminFeedPriceMode   = (base, mode) => api.post(`/admin/stock-feed/${base}/price-mode`, { mode });
 export const adminFeedPrices      = (id) => api.get(`/admin/stock-feed/runs/${id}/prices`);

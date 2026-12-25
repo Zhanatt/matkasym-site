@@ -80,6 +80,15 @@ exports.stockFeed = (req, res, next) => {
   next();
 };
 
+// «Сортировка» товаров по сетам и категориям пачкой — владелец и дизайнер.
+// Список ДОЛЖЕН совпадать с client/src/constants/roles.js → SORT_ROLES.
+const SORT_ROLES = ['owner', 'designer'];
+exports.SORT_ROLES = SORT_ROLES;
+exports.productSort = (req, res, next) => {
+  if (!SORT_ROLES.includes(req.user?.role)) return res.status(403).json({ message: 'Сортировка открыта только владельцу и дизайнеру' });
+  next();
+};
+
 exports.warehouse = (req, res, next) => {
   if (!ADMIN_ROLES.includes(req.user?.role)) return res.status(403).json({ message: 'Доступ запрещён' });
   next();
