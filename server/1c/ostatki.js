@@ -6,6 +6,8 @@
  * Всё своё держит в той папке, где лежит сам: nastroiki.txt (пароль 1С и ключ сайта, в этом
  * файле их нет), журнал log\ostatki.log, копию для сверки и файл расписания.
  *
+ * У каждой базы 1С своя папка со скриптом: свои настройки, ключ, журнал и задание Планировщика.
+ *
  *   ostatki.cmd         меню
  *   ostatki.cmd auto    отправить без человека: ждёт, пока поднимется сервер 1С (для Планировщика)
  *
@@ -21,6 +23,7 @@ var SETTINGS = DIR + 'nastroiki.txt';
 var LOG_DIR  = DIR + 'log';
 var LOG      = LOG_DIR + '\\ostatki.log';
 var COPY     = DIR + 'ostatki-iz-1c.json';
+var COPY_TUBES = DIR + 'truby-iz-1c.json';
 var DEPTH    = 8;               // сколько папок над товаром читать
 // По этим кодам ostatki.cmd запускает нас ещё раз 32-битными: подключения к 1С нет вовсе
 // или оно не сработало (тогда код помнит выбранный пункт меню)
@@ -31,8 +34,12 @@ var TASK_XML   = DIR + 'raspisanie.xml';
 // Когда запускаться: по часам каждый день или, вместо этого, через равные промежутки.
 // Обе строки необязательные, в старых файлах их нет
 var AT         = 'Время запуска';
-var AT_DEF     = '09:00';
+var AT_DEF     = '09:00; 11:00; 13:00; 15:00; 17:00; 18:30';   // последний — после закрытия: в нём вечерние продажи
 var EVERY      = 'Раз в сколько часов';
+var BASE       = 'База на сайте';
+// Трубы для продажи лежат в базе Matkasym, но на своём счёте: отдельное чтение и отдельная посылка
+var TUBE_STORE = 'Склад труб', TUBE_STORE_DEF = 'склад трубопроката';
+var TUBE_ACC   = 'Счета труб', TUBE_ACC_DEF   = '1622';
 var WAIT_TIMES = 5, WAIT_MINUTES = 3;     // после включения компьютера 1С поднимается не сразу
 
 var fso = new ActiveXObject('Scripting.FileSystemObject');
@@ -175,8 +182,9 @@ var FIELDS = [
   ['Счета', '1611; 1620; 1640'],
   ['Склады', '9,склад гп; гп маткасым шаар; склад сырья'],   // просто «склад гп» взял бы и «Склад ГП БРАК»
   ['Адрес сайта', 'https://matkasym-site.onrender.com'],
-  ['База на сайте', 'matkasym'],
+  [BASE, 'matkasym'],
   ['Ключ сайта', ''],
+  [TUBE_STORE, TUBE_STORE_DEF], [TUBE_ACC, TUBE_ACC_DEF],     // в старом файле этих строк нет, тогда действуют эти же значения
   [AT, AT_DEF]
 ];
 
@@ -202,6 +210,7 @@ function readSettings(needKey) {
     f.WriteLine('Впишите значения после знака = и сохраните файл. Здесь пароль: не пересылайте этот файл.');
     f.WriteLine('Счета и склады берутся как в отчёте по остаткам, через точку с запятой. У склада хватит части названия.');
     f.WriteLine('Ключ сайта нужен только для отправки, для проверки 1С его можно не заполнять.');
+    f.WriteLine('Для Make-in отдельная папка со скриптом. В ней: ' + BASE + ' = makein, Склады = основной; мерческий, ' + AT + ' = 09:15; 11:15; 13:15; 15:15; 17:15; 18:45, счета как в отчёте этой базы.');
     f.WriteLine('');
     each(FIELDS, function (x) { f.WriteLine(x[0] + ' = ' + x[1]); });
     f.Close();
@@ -212,7 +221,7 @@ function readSettings(needKey) {
   if (!out['Сервер 1С'] && !out['Счета']) out = parseSettings(readText(0));   // Блокнот сохранил не в Юникоде
   var empty = [];
   each(FIELDS, function (x) {
-    if (!out[x[0]] && x[0] !== 'Пароль 1С' && x[0] !== AT && (needKey || x[0] !== 'Ключ сайта')) empty.push(x[0]);
+    if (!out[x[0]] && x[0] !== 'Пароль 1С' && x[0] !== AT && x[0] !== TUBE_STORE && x[0] !== TUBE_ACC && (needKey || x[0] !== 'Ключ сайта')) empty.push(x[0]);
   });
   SECRETS = [out['Пароль 1С'], out['Ключ сайта']];
   if (empty.length) throw fail('В файле ' + SETTINGS + ' не заполнено: ' + empty.join(', ') + '.');
@@ -234,7 +243,7 @@ function timing(s) {
   if (!at.length) throw bad;
   at.sort();
   at = at.join(' ').replace(/(\d\d:\d\d)( \1)+/g, '$1').split(' ');
-  return { at: at, every: Math.ceil(24 / at.length), text: 'каждый день в ' + at.join(' и в ') };
+  return { at: at, every: Math.ceil(24 / at.length), text: 'каждый день в ' + at.join(', ').replace(/, ([^,]+)$/, ' и в $1') };
 }
 /** К какому времени сайту ждать посылку: ближайший запуск, а если их в день несколько — второй, один пропустить можно */
 function awaitBy(at, now) {
@@ -371,8 +380,8 @@ function readFolders(r, from) {
   return out;
 }
 
-/** Остатки на конец сегодняшнего дня, как в отчёте 1С. → посылка для сайта */
-function readStock(ib, s, now) {
+/** Остатки на конец сегодняшнего дня, как в отчёте 1С. onlyStocked — без пустых позиций справочника. → посылка для сайта */
+function readStock(ib, s, now, onlyStocked) {
   var accounts = list(s['Счета']), wanted = list(s['Склады']);
   var src = findSource(ib, accounts);
 
@@ -424,13 +433,14 @@ function readStock(ib, s, now) {
       var qty = Number(r(3)) || 0;
       // Остаток без товара ни на какую карточку не ляжет: вычитаем из итога и говорим о нём
       if (!name) { totals[w] -= qty; if (qty) other.push('без товара на «' + trim(r(2)) + '»: ' + round2(qty)); return; }
+      if (onlyStocked && !qty) return;
       var row = put(trim(r(0)), name, readFolders(r, 4));
       row[3][w] = (row[3][w] || 0) + qty;
     });
   var stocked = items.length;
 
   // Весь справочник: сайту нужны и товары с нулём, чтобы отличить «кончился» от «пропал»
-  query(ib,
+  if (!onlyStocked) query(ib,
     'ВЫБРАТЬ Тов.Код, Тов.Наименование' + folderFields('Тов') + ' ИЗ Справочник.' + src.items + ' КАК Тов ГДЕ НЕ Тов.ЭтоГруппа И НЕ Тов.ПометкаУдаления', {},
     function (r) { if (trim(r(1))) put(trim(r(0)), trim(r(1)), readFolders(r, 2)); });
 
@@ -440,12 +450,41 @@ function readStock(ib, s, now) {
     source: 'регистр ' + src.reg + ', справочник ' + src.items,
     rights: ['внешнее соединение', 'чтение регистра бухгалтерии ' + src.reg, 'чтение плана счетов ' + src.chart,
       'чтение плана видов характеристик ' + src.kindsName, 'чтение справочников ' + src.items + ' и ' + src.stores],
-    other: other, stocked: stocked, otherAccounts: function () { return otherAccounts(ib, src, day, wanted, norm, seenStores); },
+    other: other, stocked: stocked, otherAccounts: function (taken) { each(taken || [], function (n) { seenStores[n] = 1; }); return otherAccounts(ib, src, day, wanted, norm, seenStores); },
     batch: {
-      v: 1, base: s['База на сайте'], readAt: iso(now), warehouses: stores, folders: folders, items: items,
+      v: 1, base: s[BASE], readAt: iso(now), warehouses: stores, folders: folders, items: items,
       check: { items: items.length, totals: totals }
     }
   };
+}
+
+/**
+ * Склад труб: свой счёт, поэтому второе чтение. Просто добавить счёт к остальным нельзя: на нём же
+ * числятся полуфабрикаты складов 8, 9 и 11. Ошибка здесь остальным остаткам не мешает.
+ * → null, если трубы не нужны; { lines, batch?, stores }
+ */
+function readTubes(ib, s, got, now) {
+  var store = s[TUBE_STORE] === undefined ? TUBE_STORE_DEF : s[TUBE_STORE];
+  if (s[BASE] !== 'matkasym' || !store || /^нет$/i.test(store)) return null;
+  try {
+    var own = { 'Счета': s[TUBE_ACC] || TUBE_ACC_DEF, 'Склады': store };
+    own[BASE] = 'tubes';
+    var t = readStock(ib, own, now, true), b = t.batch, meters = 0, odd = [];
+    if (!b.warehouses.length) throw fail('на счёте ' + own['Счета'] + ' нет остатков склада «' + store + '»');
+    each(b.items, function (it) {
+      var i = got.indexOf(it[0], it[1]);
+      if (i !== undefined) it[4] = got.batch.items[i][4];      // единицы уже прочитаны вместе со справочником
+      if (it[4] === 'м') meters++; else odd.push(it[1] + ', ' + round2(it[3][0]) + ' ' + (it[4] || 'без единицы'));
+    });
+    var lines = ['Трубы, отдельной посылкой: счёт ' + own['Счета']];
+    each(b.warehouses, function (w, i) { lines.push('  Склад «' + w + '»: ' + round2(b.check.totals[i])); });
+    lines.push('  Позиций с остатком: ' + b.items.length + ', из них в метрах: ' + meters);
+    if (odd.length) lines.push('  Не в метрах: ' + odd.slice(0, 5).join('; ') + (odd.length > 5 ? ' и ещё ' + (odd.length - 5) : ''));
+    each(t.other, function (x) { if (/^без товара/.test(x)) lines.push('  Не идёт, ' + x); });
+    return { lines: lines, batch: b, stores: b.warehouses };
+  } catch (e) {
+    return { lines: ['Трубы не прочитаны, остальным остаткам это не мешает: ' + errText(e)], stores: [] };
+  }
 }
 
 /** Для проверки: склады, у которых на наших счетах пусто, а на других остаток есть, и строки настроек без склада */
@@ -720,7 +759,7 @@ function send(s, batch, dryRun) {
   var site = s['Адрес сайта'].replace(/\/+$/, '');
   if (!/^https:\/\//i.test(site)) throw fail('Адрес сайта должен начинаться с https://');
   wake(site);
-  var h = http('POST', site + '/api/stock-feed/' + s['База на сайте'] + (dryRun ? '?dryRun=1' : ''),
+  var h = http('POST', site + '/api/stock-feed/' + batch.base + (dryRun ? '?dryRun=1' : ''),
     { 'Content-Type': 'application/octet-stream', 'x-feed-key': s['Ключ сайта'] }, json(batch), 900);
   var status = '';
   try { status = h.GetResponseHeader('X-Feed-Status'); } catch (e) {}
@@ -744,6 +783,9 @@ function schedule(s, now) {
   var user = trim(WScript.StdIn.ReadLine());
   if (!/^[^\\\/"%]+\\[^\\\/"%]+$/.test(user)) throw fail('Учётную запись нужно написать полностью, например SERVER\\matkasym-obmen.');
   if (/\\(system|система)$/i.test(user)) throw fail('От имени SYSTEM запускать нельзя: файл в этой папке может изменить не только администратор.');
+  // Имя своё у каждой базы: с одним на двоих /F молча заменил бы задание соседней папки
+  if (!/^[a-z]+$/.test(s[BASE])) throw fail('В файле ' + SETTINGS + ' «' + BASE + '» пишется как matkasym или makein.');
+  var task = 'Ostatki na sait' + (s[BASE] === 'matkasym' ? '' : ' ' + s[BASE]);
   var esc  = function (x) { return x.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;'); };
   var day  = now.getFullYear() + '-' + two(now.getMonth() + 1) + '-' + two(now.getDate());
   var start = function (time) { return '<StartBoundary>' + day + 'T' + time + ':00</StartBoundary><Enabled>true</Enabled>'; };
@@ -753,7 +795,7 @@ function schedule(s, now) {
   var xml = [
     '<?xml version="1.0" encoding="UTF-16"?>',
     '<Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">',
-    '  <RegistrationInfo><Description>Остатки и цены из 1С на сайт. Только читает 1С.</Description></RegistrationInfo>',
+    '  <RegistrationInfo><Description>Остатки и цены из 1С на сайт, база ' + esc(s[BASE]) + '. Только читает 1С.</Description></RegistrationInfo>',
     '  <Triggers>',
     triggers.join('\r\n'),
     '    <BootTrigger><Enabled>true</Enabled><Delay>PT10M</Delay></BootTrigger>',
@@ -778,7 +820,7 @@ function schedule(s, now) {
   say('Готов файл расписания: ' + TASK_XML + '\n' +
     'Запуск ' + when.text + ' по часам этого компьютера, сейчас на них ' + two(now.getHours()) + ':' + two(now.getMinutes()) + '. И ещё через 10 минут после включения сервера. Само расписание ещё не включено.\n' +
     'Администратор сервера включает его одной командой (командная строка от имени администратора):\n\n' +
-    'schtasks /Create /TN "Ostatki na sait" /XML "' + TASK_XML + '" /RU "' + user + '" /RP * /F\n\n' +
+    'schtasks /Create /TN "' + task + '" /XML "' + TASK_XML + '" /RU "' + user + '" /RP * /F\n\n' +
     'Программа спросит пароль от «' + user + '».');
   return 0;
 }
@@ -803,7 +845,11 @@ function run(mode) {
     got.batch.prices = prices.data;
     var units = readUnits(ib, s, got.src, got.batch.items, got.stocked, got.indexOf);
     // По этому сайт знает, что посылки идут по расписанию и когда их хватиться
-    if (mode === 'auto') { var when = timing(s); got.batch.every = when.every; if (when.at) { got.batch.at = when.at; got.batch.awaitBy = awaitBy(when.at, new Date()); } }
+    var tubes = readTubes(ib, s, got, new Date());
+    if (mode === 'auto') {
+      var when = timing(s), by = when.at && awaitBy(when.at, new Date());
+      each(tubes && tubes.batch ? [got.batch, tubes.batch] : [got.batch], function (x) { x.every = when.every; if (when.at) { x.at = when.at; x.awaitBy = by; } });
+    }
     var b = got.batch, lines = ['Прочитано из 1С: ' + got.source];
     each(b.warehouses, function (w, i) { lines.push('  Склад «' + w + '»: ' + round2(b.check.totals[i])); });
     if (!b.warehouses.length) lines.push('  Нужных складов с остатками нет.');
@@ -811,12 +857,21 @@ function run(mode) {
     lines.push('  ' + units.line);
     if (mode === 'check') {
       if (got.other.length) lines.push('  На сайт не идёт: ' + got.other.join('; '));
-      try { lines = lines.concat(got.otherAccounts()); }
+      try { lines = lines.concat(got.otherAccounts(tubes && tubes.stores)); }
       catch (e) { lines.push('  Остатки на других счетах не прочитались, проверке это не мешает: ' + errText(e)); }
       var f = fso.CreateTextFile(COPY, true, false);
       f.Write(json(b));
       f.Close();
       protect(COPY);      // в копии оптовые и дилерские цены
+      if (tubes) {
+        lines = lines.concat(tubes.lines);
+        if (tubes.batch) {
+          f = fso.CreateTextFile(COPY_TUBES, true, false);
+          f.Write(json(tubes.batch));
+          f.Close();
+          lines.push('  Копия для сверки: ' + COPY_TUBES);
+        }
+      }
       lines = lines.concat(prices.lines);
       lines.push('Права отдельному пользователю 1С, только эти: ' + got.rights.concat(units.rights, prices.rights).join('; '));
       lines.push('На сайт ничего не отправлено. Копия для сверки: ' + COPY);
@@ -824,14 +879,32 @@ function run(mode) {
       return 0;
     }
     say(lines.concat(prices.lines).join('\n') + '\nОтправляю на сайт...');
-    var r = send(s, b, mode === 'try');
-    say(r.text);
-    return /^(try|preview|applied|unchanged)$/.test(r.status) ? 0 : 1;
+    var ok = deliver(s, b, mode).ok;
+    if (!tubes) return ok ? 0 : 1;
+    say(tubes.lines.join('\n'));
+    if (!tubes.batch) return 1;
+    try { if (!deliver(s, tubes.batch, mode, 'Трубы сайт пока не принимает: нужна его новая версия. Остальных остатков это не касается.').ok) ok = false; }
+    catch (e) { say('Трубы не отправлены, остальных остатков это не касается. ' + errText(e)); ok = false; }
+    return ok ? 0 : 1;
   } catch (e) {
     say('ОШИБКА. ' + (mode === 'plan' ? 'Расписание не подготовлено. ' : 'Остатки не отправлены. ') + errText(e));
     if (e.retry && !LAST) { say('Пробую ещё раз 32-битной программой...'); return EXIT_RETRY[mode]; }
     return 1;
   }
+}
+
+/** Отправить посылку и напечатать ответ. denied — что сказать, если ключ для неё не подошёл: тогда это не ошибка */
+function deliver(s, b, mode, denied) {
+  var r = send(s, b, mode === 'try');
+  // Сайт занят другой загрузкой, например соседней базой. Следующий запуск может быть только завтра
+  for (var i = 1; mode === 'auto' && r.status === 'busy' && i < WAIT_TIMES; i++) {
+    say(r.text + '\nСледующая попытка через ' + WAIT_MINUTES + ' мин.');
+    WScript.Sleep(WAIT_MINUTES * 60000);
+    r = send(s, b, false);
+  }
+  if (denied && r.status === 'denied') { say(denied); return { ok: true }; }
+  say(r.text);
+  return { ok: /^(try|preview|applied|unchanged)$/.test(r.status) };
 }
 
 function menu() {

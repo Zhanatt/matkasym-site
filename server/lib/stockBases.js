@@ -37,8 +37,10 @@ const BASES = {
     country: 'KG',
     currency: 'KGS',
     priceTypes: ['retail', 'wholesale', 'dealer', 'cost'],
-    // Разбирается старым detectStockColumns в routes/admin.js — формат не трогаем
+    // Разбирается старым detectStockColumns (lib/stockSync.js) — формат не трогаем
     legacyParser: true,
+    // Для автообмена (lib/stockFeed.js): те же два склада, что detectStockColumns ищет в Excel
+    feedWarehouses: [/основной/i, /ком+ерческ/i],
   },
   matkasym: {
     key:        'matkasym',
@@ -80,6 +82,10 @@ const BASES = {
     // затирая проставленную руками (11.09.2026 цены обнулили — ближайшая
     // загрузка остатков вернула их обратно). Остатки обновляют остатки.
     matchBy:    'tube',          // связь по геометрии, а не по имени
+    // Для автообмена (lib/stockFeed.js). Склад 10 лежит в базе Matkasym, только на своём счёте:
+    // шлёт его тот же скрипт с тем же ключом, отдельной посылкой
+    feedWarehouses: [/склад\s+трубопроката/i],
+    feedKey:        'matkasym',
   },
   qtop: {
     key:        'qtop',
@@ -552,8 +558,13 @@ function parseTurnoverRows(rows, normName, getText = () => rows) {
   const hasCode = codeCol >= 0;
   const text    = hasCode ? getText() : rows;
 
+  // Такая колонка есть только в листе автообмена (lib/stockFeed.js): строку не в метрах
+  // не берём, но и трубу этого размера не обнуляем — сколько её, просто неизвестно
+  const skipCol = head.findIndex(c => lower(c) === 'не в метрах');
+
   const stockMap = new Map();
   const allRows  = [];
+  const skipped  = [];
   let rowsRead = 0;
   for (let i = headRow + 3; i < rows.length; i++) {
     const row = rows[i] || [];
@@ -565,11 +576,12 @@ function parseTurnoverRows(rows, normName, getText = () => rows) {
     const price = priceCol >= 0 ? Math.round(toNum(row[priceCol]) * 100) / 100 : 0;
     const code  = hasCode ? codeText(row[codeCol], (text[i] || [])[codeCol]) : '';
     const entry = { stock, price, buffer: 0, name, raw: name, sku: '', code, line: i };
+    if (skipCol >= 0 && String(row[skipCol] ?? '').trim()) { skipped.push(entry); continue; }
     stockMap.set(normName(name), entry);
     allRows.push(entry);
     rowsRead++;
   }
-  return { stockMap, allRows, hasCode, rowsRead, qtyCol, priceCol, headRow };
+  return { stockMap, allRows, skipped, hasCode, rowsRead, qtyCol, priceCol, headRow };
 }
 
 /**

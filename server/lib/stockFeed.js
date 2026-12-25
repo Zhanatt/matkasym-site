@@ -15,6 +15,7 @@ const xlsx   = require('xlsx');
 const { BASES, normNameLoose } = require('./stockBases');
 const { applyStockUpload } = require('./stockSync');
 const { withStockLock } = require('./stockLock');
+const { keyOfName } = require('./tubes');
 const { parsePrices, handlePrices, describePrices, dropOldUndo } = require('./feedPrices');
 const { StockFeed, StockFeedRun } = require('../models/StockFeed');
 const Product     = require('../models/Product');
@@ -22,8 +23,8 @@ const StockBackup = require('../models/StockBackup');
 
 const SITE_URL = process.env.SITE_URL || 'https://matkasym-site.onrender.com';
 
-// Пока только Matkasym: у остальных баз отчёт устроен иначе, их запрос к 1С не проверен
-const FEED_BASES = ['matkasym'];
+// Q-top — отдельная база в Казахстане, туда скрипт не ставили
+const FEED_BASES = ['matkasym', 'makein', 'tubes'];
 
 const LIMITS = {
   zeroCards:  100,    // столько же, сколько красное предупреждение в предпросмотре
@@ -38,6 +39,8 @@ const KEEP_RUNS = 200;
 
 const sha     = s => crypto.createHash('sha256').update(String(s)).digest('hex');
 const isFeedBase = b => FEED_BASES.includes(b);
+// Трубы приходят из базы Matkasym тем же скриптом, поэтому и ключ у них её
+const keyBase = b => BASES[b].feedKey || b;
 const BOT     = { name: 'Автообмен с 1С', email: '' };
 
 // ── Посылка ─────────────────────────────────────────────────────────────────
@@ -45,7 +48,7 @@ const BOT     = { name: 'Автообмен с 1С', email: '' };
 /**
  * Разбор и проверка целостности. Формат:
  *   { v: 1, base, readAt, warehouses: [имя], folders: [[папка, подпапка…]],
- *     items: [[код, название, номер папки | -1, [остаток по складам], единица]],   — единицу сайт не читает, она для посредника
+ *     items: [[код, название, номер папки | -1, [остаток по складам], единица]],   — единицу сайт сверяет только у труб, остальным она для посредника
  *     check: { items, totals: [сумма по складам] },
  *     every?, at?, awaitBy?: из запуска по расписанию — раз в сколько часов ждать посылку, в какое время её шлют и к какому сроку ждать следующую,
  *     prices?: { types: [{ key, name, currency }], rows: [[номер товара, розн., опт., дилер.]], counts } | { error } }
@@ -64,9 +67,14 @@ function parseBatch(raw, base) {
   if (!ok) throw new Error('В посылке не хватает данных.');
   if (!b.items.length) throw new Error('1С не вернула ни одного товара.');
 
-  const { warehouses, groupWarehouses = [] } = BASES[base];
-  if ([...warehouses, ...groupWarehouses.flatMap(g => g.warehouses)].some(re => !b.warehouses.some(w => re.test(w)))) {
+  const { warehouses, groupWarehouses = [], feedWarehouses } = BASES[base];
+  const need = feedWarehouses || [...warehouses, ...groupWarehouses.flatMap(g => g.warehouses)];
+  if (need.some(re => !b.warehouses.some(w => re.test(w)))) {
     throw new Error(`Не хватает нужного склада. Пришли: ${b.warehouses.join(', ') || 'ни одного'}.`);
+  }
+  // Парсер Make-in берёт первый подходящий склад, остальные молча пропускает; у труб склад один
+  if (feedWarehouses && (b.warehouses.length !== need.length || need.some(re => b.warehouses.filter(w => re.test(w)).length !== 1))) {
+    throw new Error(`${need.length === 1 ? 'Нужен ровно один склад, трубопроката' : 'Нужны ровно два склада, основной и коммерческий'}. Пришли: ${b.warehouses.join(', ')}. Уточните строку «${need.length === 1 ? 'Склад труб' : 'Склады'}» в настройках скрипта.`);
   }
 
   const totals = b.warehouses.map((_, w) => b.items.reduce((n, i) => n + i[3][w], 0));
@@ -95,30 +103,67 @@ function pickItems(items, ownedCodes) {
   return items.filter(i => has(i) || ownedCodes.has(i[0].trim()) || !names.has(normNameLoose(i[1])));
 }
 
+/**
+ * Трубы: в 1С один размер бывает заведён несколько раз («ПФ Труба Ф16*0,5мм» и она же «пробный»),
+ * а карточка на сайте одна и берёт одну строку. Складываем метры одинаковых размеров.
+ * Код и название оставляем той позиции, чей код уже записан у карточки, иначе той, где метров больше.
+ */
+function mergeTubes(items, ownedCodes) {
+  const out = [], byKey = new Map();
+  for (const it of items) {
+    const key = keyOfName(it[1]);
+    if (!key || notMeters(it)) { out.push(it); continue; }
+    if (!byKey.has(key)) { byKey.set(key, []); out.push(key); }
+    byKey.get(key).push(it);
+  }
+  return out.map(x => {
+    if (typeof x !== 'string') return x;
+    const same = byKey.get(x);
+    const main = same.find(i => ownedCodes.has(i[0].trim())) || same.reduce((a, b) => (b[3][0] > a[3][0] ? b : a));
+    // Метры дробные: 0,1 + 0,2 не должно стать 0,30000000000000004
+    return [main[0], main[1], main[2], main[3].map((_, w) => Math.round(same.reduce((n, i) => n + i[3][w], 0) * 1000) / 1000), main[4]];
+  });
+}
+
+// Без единицы считаем метрами, как и раньше: остаток труб ведут в них
+const isMeters  = u => /^(м|метр\S*|м\.?\s*п|пог\S*\s*м\S*)\.?$/i.test(String(u).trim());
+const notMeters = it => !!String(it[4] || '').trim() && !isMeters(it[4]);
+
 /** Посылка → Excel в виде отчёта 1С. */
 function buildWorkbook(batch, items) {
+  // Трубы сайт читает из оборотной ведомости: остаток — дебет сальдо на конец периода
+  if (BASES[batch.base].report === 'turnover') {
+    return toFile(xlsx.utils.aoa_to_sheet([['Наименование', 'Код', 'Не в метрах', 'Сальдо на конец периода'], ['', '', '', 'Дебет'], ['', '', '', 'Количество'],
+      ...items.map(i => [i[1].trim(), i[0].trim(), notMeters(i) ? i[4] : '', i[3][0]])]));
+  }
+  // Make-in разбирается построчно: папка с суммой раздела стала бы там товаром, поэтому их не выводим
+  const flat = !!BASES[batch.base].legacyParser;
   const root = { kids: new Map(), items: [] };
   for (const it of items) {
     let node = root;
-    for (const name of (it[2] >= 0 ? batch.folders[it[2]] : [])) {
+    for (const name of (it[2] >= 0 && !flat ? batch.folders[it[2]] : [])) {
       if (!node.kids.has(name)) node.kids.set(name, { kids: new Map(), items: [] });
       node = node.kids.get(name);
     }
     node.items.push(it);
   }
   const blank = batch.warehouses.map(() => '');
-  const rows = [['Код', 'Товар', 'Ед.изм', ...batch.warehouses], ['', '', '', ...batch.warehouses.map(() => 'Остаток')]];
+  const unit = flat ? [] : ['Ед.изм'];
+  const rows = [['Код', 'Товар', ...unit, ...batch.warehouses], ['', '', ...unit.map(() => ''), ...batch.warehouses.map(() => 'Остаток')]];
   const levels = [0, 0];
   const add = (row, level) => { rows.push(row); levels.push(Math.min(level, 7)); };
-  // Единица у товара условная: сайт её отрезает, но по пустой узнаёт папку.
+  // Единица у товара условная: сайт её отрезает, но по пустой узнаёт папку. Make-in пишет её в названии.
   const walk = (node, level) => {
-    for (const [code, name, , qty] of node.items) add([code.trim(), name.trim(), 'шт', ...qty], level);
+    for (const [code, name, , qty] of node.items) add(flat ? [code.trim(), `${name.trim()}, шт`, ...qty] : [code.trim(), name.trim(), 'шт', ...qty], level);
     for (const [name, kid] of node.kids) { add(['', name, '', ...blank], level); walk(kid, level + 1); }
   };
   walk(root, 0);
 
   const ws = xlsx.utils.aoa_to_sheet(rows);
   ws['!rows'] = levels.map(level => (level ? { level } : {}));
+  return toFile(ws);
+}
+function toFile(ws) {
   const wb = xlsx.utils.book_new();
   xlsx.utils.book_append_sheet(wb, ws, 'Остатки 1С');
   return xlsx.write(wb, { type: 'buffer', bookType: 'xlsx', compression: true });
@@ -155,9 +200,10 @@ function judge({ batch, result, before, after, baseline }) {
 // ── Приём ───────────────────────────────────────────────────────────────────
 
 async function checkKey(base, key) {
-  const feed = isFeedBase(base) && key ? await StockFeed.findOne({ base }) : null;
-  if (!feed?.keyHash) return null;
-  return crypto.timingSafeEqual(Buffer.from(sha(key)), Buffer.from(feed.keyHash)) ? feed : null;
+  const feed = isFeedBase(base) && key ? await StockFeed.findOne({ base: keyBase(base) }) : null;
+  if (!feed?.keyHash || !crypto.timingSafeEqual(Buffer.from(sha(key)), Buffer.from(feed.keyHash))) return null;
+  // Режим, журнал и сравнение с прошлой посылкой у труб свои
+  return feed.base === base ? feed : StockFeed.findOneAndUpdate({ base }, { $set: { base } }, { new: true, upsert: true });
 }
 
 /** Загрузку откатили после включения — сама 1С её повторить не должна. */
@@ -194,7 +240,12 @@ async function handle(feed, raw, dryRun) {
 
   const cards = await Product.find({ isKit: { $ne: true } }, '_id stockByBase codeByBase').lean();
   const owned = new Set(cards.map(p => String(p.codeByBase?.[base] || '').trim()).filter(Boolean));
-  const file  = buildWorkbook(batch, pickItems(batch.items, owned));
+  const tubes = BASES[base].matchBy === 'tube';
+  const items = tubes ? mergeTubes(batch.items, owned) : pickItems(batch.items, owned);
+  // Одна позиция в штуках не повод держать все трубы: её строку пропускаем, остаток карточки прежний
+  const odd = tubes ? items.filter(notMeters) : [];
+  batch.stocked -= odd.filter(i => i[3].some(q => q > 0)).length;
+  const file  = buildWorkbook(batch, items);
   const fileName = `1С сама ${stamp(batch.readAt || new Date())}.xlsx`;
 
   // Два расчёта: первый находит переименования, второй — уже с прежним остатком у них.
@@ -215,7 +266,7 @@ async function handle(feed, raw, dryRun) {
     status = reasons.length ? 'blocked' : same ? 'unchanged' : 'applied';
   }
   const prev = await lastRun(base);
-  const disputes = result.renameSuspects.filter(r => r.kept).map(r => `${r.card} → ${r.now}`);
+  const disputes = result.renameSuspects.filter(r => r.kept).map(r => (r.alike > 1 ? `${r.card}: похожих строк в 1С несколько, выберите сами` : `${r.card} → ${r.now}`));
 
   if (status === 'applied') {
     const fresh = result.renamed.length || disputes.join() !== (prev?.disputes || []).join();
@@ -234,10 +285,11 @@ async function handle(feed, raw, dryRun) {
 
   const run = await saveRun(feed, {
     ...prices, status, reasons, readAt: batch.readAt, stocked: batch.stocked, disputes, backupId,
+    skipped: odd.map(i => `${i[1].trim()}: ${i[3][0]} ${i[4]}`),
     warehouses: batch.warehouses.map((name, w) => ({ name, total: Math.round(batch.totals[w] * 100) / 100 })),
     summary: {
       matched: result.matched, byCode: result.matchedBy.code, codeIssues: result.codeIssues.length,
-      codeLearned: result.codeLearned, ...result.preview,
+      codeLearned: result.codeLearned, ...result.preview, ...(tubes ? { mergedRows: batch.items.length - items.length } : {}),
     },
   }, status === 'preview' || status === 'blocked' ? file : null);
   if (status === 'blocked' && !stopped(prev)) await alertOwners(feed, run);
@@ -301,6 +353,7 @@ async function setMode(base, mode, user) {
 /** Новый ключ базы. Показывается один раз, прежний сразу перестаёт работать. */
 async function newKey(base) {
   if (!isFeedBase(base)) throw new Error('Для этой базы автообмен ещё не сделан');
+  if (keyBase(base) !== base) throw new Error(`Отдельный ключ не нужен: работает ключ «${BASES[keyBase(base)].label}».`);
   const key = crypto.randomBytes(24).toString('hex');
   await StockFeed.updateOne({ base }, { $set: { keyHash: sha(key), keyAt: new Date() } }, { upsert: true });
   return key;
@@ -310,9 +363,11 @@ async function overview() {
   return Promise.all(FEED_BASES.map(async base => {
     const feed = (await StockFeed.findOne({ base }).lean()) || { base, mode: 'preview' };
     const runs = await StockFeedRun.find({ base }).sort({ createdAt: -1 }).limit(10).lean();
+    const owner = keyBase(base) === base ? feed : await StockFeed.findOne({ base: keyBase(base) }).lean();
     return {
       base, label: BASES[base].label, mode: feed.mode, modeAt: feed.modeAt || null,
-      hasKey: !!feed.keyHash, keyAt: feed.keyAt || null, canAuto: !!feed.baseline,
+      hasKey: !!owner?.keyHash, keyAt: owner?.keyAt || null, keyOf: keyBase(base) === base ? '' : BASES[keyBase(base)].label, canAuto: !!feed.baseline,
+      hasPrices: BASES[base].priceTypes.length > 0,
       priceMode: feed.priceMode || 'ask', canAutoPrices: !!feed.priceBaseline,
       rhythm: rhythm(feed), heardAt: feed.heardAt || null, silent: isSilent(feed),
       paused: feed.mode === 'auto' && !!(await rolledBack(feed)), runs,
@@ -332,7 +387,7 @@ const dueAt = feed => {
 const isSilent = (feed, now = new Date()) => { const due = dueAt(feed); return !!due && now > due; };
 
 // Как должны приходить посылки, словами
-const rhythm = feed => (feed.runAt?.length ? `каждый день в ${feed.runAt.join(' и в ')}` : `раз в ${feed.everyHours} ч`);
+const rhythm = feed => (feed.runAt?.length ? `каждый день в ${feed.runAt.join(', ').replace(/, ([^,]+)$/, ' и в $1')}` : `раз в ${feed.everyHours} ч`);
 
 const bishkekHour = now => (now.getUTCHours() + 6) % 24;
 
@@ -347,6 +402,9 @@ async function checkSilence(now = new Date()) {
   let told = 0;
   for (const feed of await StockFeed.find({ silentAt: null, everyHours: { $gt: 0 } }).lean()) {
     if (!isSilent(feed, now)) continue;
+    // Трубы шлёт тот же скрипт. Замолчал он весь — хватит одного сообщения, о Matkasym
+    const owner = keyBase(feed.base) === feed.base ? null : await StockFeed.findOne({ base: keyBase(feed.base) }).lean();
+    if (owner && isSilent(owner, now)) continue;
     // Отметку ставим условно: тиков два, внутренний и внешний, а сообщение нужно одно
     const claim = await StockFeed.updateOne({ base: feed.base, silentAt: null }, { $set: { silentAt: now } });
     if (!claim.modifiedCount) continue;
@@ -361,15 +419,26 @@ async function checkSilence(now = new Date()) {
 }
 
 /**
- * Для ежедневного напоминания: 'ok' — сегодня 1С прислала сама (или о тишине уже сказали),
- * 'silent' — должна была и молчит, '' — автообмена нет
+ * Для ежедневного напоминания: какие базы сегодня не обновлялись, ни сами, ни файлом.
+ * У каждой свой счёт: Matkasym пришла сама — это не повод молчать о забытом файле Make-in.
+ * → null, если сама не пишется ни одна: тогда напоминание работает по-прежнему;
+ *   иначе [{ label, auto }] — auto: должна была прийти сама. О тишине уже сказали — не повторяем.
  */
-async function feedToday(dayStart) {
+async function staleToday(dayStart) {
   const feeds = await StockFeed.find({ mode: 'auto' }, 'base silentAt').lean();
-  if (!feeds.length) return '';
-  if (feeds.some(f => f.silentAt)) return 'ok';
-  const done = await StockFeedRun.exists({ base: { $in: feeds.map(f => f.base) }, status: { $in: ['applied', 'unchanged'] }, createdAt: { $gte: dayStart } });
-  return done ? 'ok' : 'silent';
+  if (!feeds.length) return null;
+  const out = [], today = { createdAt: { $gte: dayStart } };
+  for (const base of FEED_BASES) {
+    const feed = feeds.find(f => f.base === base);
+    if (feed?.silentAt) continue;
+    // Файл труб каждый день и раньше не просили
+    if (!feed && keyBase(base) !== base) continue;
+    // Снимок делает любая записанная загрузка, даже если ни одно число не сдвинулось
+    const done = await StockBackup.exists({ base, ...today })
+      || await StockFeedRun.exists({ base, status: { $in: ['applied', 'unchanged'] }, ...today });
+    if (!done) out.push({ label: BASES[base].label, auto: !!feed });
+  }
+  return out;
 }
 
 // ── Тексты ──────────────────────────────────────────────────────────────────
@@ -386,7 +455,9 @@ const HEAD = {
 function describe(run) {
   const s = run.summary || {};
   const lines = [HEAD[run.status] || ''];
-  for (const w of run.warehouses) lines.push(`  Склад «${w.name}»: ${w.total}`);
+  const unit = BASES[run.base]?.unit;
+  for (const w of run.warehouses) lines.push(`  Склад «${w.name}»: ${w.total}${unit ? ` ${unit}` : ''}`);
+  if (s.mergedRows) lines.push(`  Сложено позиций одного размера: ${s.mergedRows}`);
   lines.push(
     `  Товаров с остатком в 1С: ${run.stocked}`,
     `  Карточек нашлось: ${s.matched || 0}, из них по коду: ${s.byCode || 0}`,
@@ -397,6 +468,10 @@ function describe(run) {
   if (run.disputes.length) {
     lines.push(`  Похоже на переименование, остаток оставлен прежним: ${run.disputes.length}`);
     for (const d of run.disputes.slice(0, 10)) lines.push(`    ${d}`);
+  }
+  if (run.skipped?.length) {
+    lines.push(`  Не в метрах, не взяты, остаток на сайте прежний: ${run.skipped.length}`);
+    for (const x of run.skipped.slice(0, 10)) lines.push(`    ${x}`);
   }
   for (const r of run.reasons) lines.push(`  ! ${r}`);
   lines.push(...describePrices(run.prices));
@@ -423,6 +498,6 @@ async function tellOwners(text) {
 }
 
 module.exports = {
-  FEED_BASES, LIMITS, isFeedBase, parseBatch, pickItems, buildWorkbook, judge, describe,
-  checkKey, receive, pendingRun, markApplied, setMode, newKey, overview, feedToday, checkSilence,
+  FEED_BASES, LIMITS, isFeedBase, parseBatch, pickItems, mergeTubes, buildWorkbook, judge, describe,
+  checkKey, receive, pendingRun, markApplied, setMode, newKey, overview, staleToday, checkSilence,
 };

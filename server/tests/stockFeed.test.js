@@ -5,6 +5,7 @@ const assert = require('node:assert/strict');
 const { makeStand, card } = require('./stockHarness');
 const { runScript, SETTINGS_FILE, DIR } = require('./fake1c');
 
+const MAKEIN = { 'База на сайте': 'makein', 'Склады': 'основной; мерческий' };
 const GP = '11. Склад  ГП Маткасым Шаар', RAW = '8. Склад сырья и комплектующих';
 const it = (code, name, gp = 0, extra = {}) => ({ code, name, path: ['1 Готовая продукция/1640', '02 Вешалки'], qty: { [GP]: gp }, ...extra });
 const paint = (code, name, raw) => ({ code, name, path: ['2 КРАСКИ И РАСТВОРИТЕЛИ'], qty: { [RAW]: raw } });
@@ -13,23 +14,23 @@ const world = (n = 20, f = i => i + 1) => ({ items: [
 const cards = (n = 20, stock = () => 1) => Array.from({ length: n }, (_, i) => card(`c${i}`, `Товар ${i}`, { stockByBase: { matkasym: stock(i) } }))
   .concat(card('k', 'Краска, белая', { stockByBase: { matkasym: 3 } }));
 
-async function stand(db, mode = 'preview') {
+async function stand(db, mode = 'preview', base = 'matkasym') {
   const s = makeStand(db, undefined, { withFeed: true });
-  const key = await s.feed.newKey('matkasym');
+  const key = await s.feed.newKey(base);
   s.state.feeds[0].mode = mode;
   s.key = key;
   // Скрипт 1С шлёт — сайт принимает: как в маршруте, но без сети
   s.exchange = async (w, how = 'send', opts = {}) => {
     let sent;
-    const r = runScript({ mode: how, world: w, settings: { 'Ключ сайта': key }, site: q => { sent = q; return { status: 200, headers: { 'X-Feed-Status': 'applied' }, body: '' }; }, ...opts });
+    const r = runScript({ mode: how, world: w, settings: { 'Ключ сайта': key, ...(base === 'makein' ? MAKEIN : {}) }, site: q => { sent = q; return { status: 200, headers: { 'X-Feed-Status': 'applied' }, body: '' }; }, ...opts });
     if (!sent) return { script: r };
-    const feed = await s.feed.checkKey('matkasym', sent.headers['x-feed-key']);
+    const feed = await s.feed.checkKey(base, sent.headers['x-feed-key']);
     return { script: r, sent, ...(await s.quiet(() => s.feed.receive(feed, Buffer.from(sent.body), { dryRun: /dryRun=1/.test(sent.url) }))) };
   };
   // Человек нажал «Применить» — тот же порядок, что в /upload-stock
   s.applyByHand = async () => {
     const run = await s.feed.pendingRun(s.state.runs.at(-1)._id);
-    const r = await s.quiet(() => s.sync.applyStockUpload(run.file, 'matkasym', { name: 'Владелец' }, {}));
+    const r = await s.quiet(() => s.sync.applyStockUpload(run.file, base, { name: 'Владелец' }, {}));
     await s.feed.markApplied(run, { name: 'Владелец' }, r);
     return r;
   };
@@ -295,12 +296,14 @@ test('1С замолчала: одно сообщение за остановк�
 });
 
 const bishkek = (d, h, m = 0) => new Date(Date.UTC(2026, 11, d, h - 6, m));
+const once  = { 'Время запуска': '09:00' };
 const twice = { 'Время запуска': '09:00; 18:00' };
+const DAY   = ['09:00', '11:00', '13:00', '15:00', '17:00', '18:30'];
 
 test('раз в день: не пришла к сроку — сообщение в тот же день, одно', async () => {
   const s = await stand(cards()), f = s.state.feeds[0];
   const check = d => s.quiet(() => s.feed.checkSilence(d));
-  await s.exchange(world(), 'auto');
+  await s.exchange(world(), 'auto', { settings: { 'Ключ сайта': s.key, ...once } });
   assert.deepEqual([...f.runAt], ['09:00']);
   const wait = f.awaitBy - Date.now();
   assert.ok(wait > 0 && wait <= 86400e3, 'ждём ближайшее 09:00');
@@ -336,13 +339,38 @@ test('утром и вечером: ночь — не тишина, пропущ
   assert.equal((await s.feed.overview())[0].rhythm, 'раз в 6 ч');
 });
 
-test('скрипт: расписание по часам, без настройки — раз в день в 09:00', () => {
+test('каждые два часа в рабочее время: один пропуск и ночь — не тишина, два подряд — сообщение', async () => {
+  const s = await stand(cards()), f = s.state.feeds[0];
+  const check = d => s.quiet(() => s.feed.checkSilence(d));
+  await s.exchange(world(), 'auto');                                   // без настройки
+  assert.deepEqual([...f.runAt], DAY);
+  assert.equal((await s.feed.overview())[0].rhythm, 'каждый день в 09:00, 11:00, 13:00, 15:00, 17:00 и в 18:30');
+  // [последняя посылка, срок от скрипта, ещё молчим, уже пишем]
+  for (const [heard, by, calm, alarm] of [
+    [bishkek(24, 9, 3), bishkek(24, 13), bishkek(24, 13, 55), bishkek(24, 14, 5)],      // встала днём
+    [bishkek(24, 17, 3), bishkek(25, 9), bishkek(25, 9, 55), bishkek(25, 10, 5)],
+    [bishkek(24, 18, 33), bishkek(25, 11), bishkek(25, 11, 55), bishkek(25, 12, 5)],    // не проснулась утром
+  ]) {
+    Object.assign(f, { heardAt: heard, awaitBy: by, silentAt: null });
+    assert.equal(await check(calm), 0); assert.equal(await check(alarm), 1); assert.equal(await check(alarm), 0);
+  }
+});
+
+test('скрипт: срок ожидания — второй запуск вперёд, и через ночь тоже', () => {
+  const src = require('fs').readFileSync(require('path').join(__dirname, '../1c/ostatki.js'), 'utf8');
+  const awaitBy = new Function('iso', 'return ' + /function awaitBy[\s\S]*?\n}\n/.exec(src)[0])(t => [t.getDate(), t.getHours(), t.getMinutes()].join(' '));
+  const at = (h, m) => awaitBy(DAY, new Date(2026, 11, 24, h, m));
+  assert.deepEqual([at(9, 3), at(17, 3), at(18, 33), at(8, 0)], ['24 13 0', '25 9 0', '25 11 0', '24 11 0']);
+});
+
+test('скрипт: расписание по часам, без настройки — каждые два часа в рабочее время', () => {
   const plan = settings => { const r = runScript({ input: ['4', 'S\\o'], settings }); return { ...r, xml: r.files[DIR + 'raspisanie.xml'] || '' }; };
   const starts = r => [...r.xml.matchAll(/<CalendarTrigger><StartBoundary>\d{4}-\d\d-\d\dT(\d\d:\d\d):00<\/StartBoundary><Enabled>true<\/Enabled><ScheduleByDay><DaysInterval>1<\/DaysInterval><\/ScheduleByDay><\/CalendarTrigger>/g)].map(m => m[1]);
   const usual = plan({});
-  assert.deepEqual(starts(usual), ['09:00']);
+  assert.deepEqual(starts(usual), DAY);
+  assert.deepEqual(starts(plan(once)), ['09:00']);
   assert.ok(!usual.xml.includes('<Repetition>') && usual.xml.includes('<BootTrigger>') && usual.xml.includes('<StartWhenAvailable>true<'));
-  assert.match(usual.out, /каждый день в 09:00 по часам этого компьютера, сейчас на них \d\d:\d\d/);
+  assert.match(usual.out, /каждый день в 09:00, 11:00, 13:00, 15:00, 17:00 и в 18:30 по часам этого компьютера, сейчас на них \d\d:\d\d/);
   assert.deepEqual(starts(plan(twice)), ['09:00', '18:00']);
   assert.deepEqual(starts(plan({ 'Время запуска': '19.30; 8:15;8:15', 'Раз в сколько часов': '3' })), ['08:15', '19:30'], 'время главнее часов');
   assert.equal(starts(plan({ 'Раз в сколько часов': '3' })).length, 0);
@@ -470,8 +498,321 @@ test('проверка подсказывает счёт склада, кото�
 
 test('склады по умолчанию: оба склада готовой продукции и сырьё, но не брак', () => {
   const file = runScript({ mode: 'check', settings: null }).files[SETTINGS_FILE];
-  const line = /Склады = (.+)/.exec(file)[1].trim();
+  const line = /^Склады = (.+)/m.exec(file)[1].trim();
   const names = ['9,Склад ГП', '11. Склад  ГП Маткасым Шаар', '8. Склад сырья и комплектующих', 'Склад ГП БРАК', '10.Склад трубопроката для продажи'];
   const r = runScript({ mode: 'check', settings: { 'Склады': line }, world: { items: names.map((n, i) => ({ code: 'n' + i, name: 'Т' + i, path: ['А'], qty: { [n]: 1 } })) } });
   assert.deepEqual(JSON.parse(r.files[DIR + 'ostatki-iz-1c.json']).warehouses, names.slice(0, 3));
+});
+
+// ── Make-in: вторая база со своей папкой, ключом и расписанием ──────────────
+
+const OSN = '1 Основной склад', KOMM = 'Комерческий склад';     // с одной «м», как в самой 1С
+const mk = (code, name, osn, komm = 0, extra = {}) => ({ code, name, path: ['Товары для дома', 'ЭКО МАНГАЛ'], qty: { [OSN]: osn, [KOMM]: komm }, ...extra });
+const makeinWorld = (f = i => i + 1) => ({ items: Array.from({ length: 20 }, (_, i) => mk(`M${i}`, `Товар ${i}`, f(i), 2)) });
+const makeinCards = () => Array.from({ length: 20 }, (_, i) => card(`c${i}`, `Товар ${i}`, { stockByBase: { makein: 1, matkasym: 100 + i } }));
+
+test('Make-in: складываются два её склада, часть Matkasym цела, общий остаток — сумма', async () => {
+  // Карточка с именем папки 1С: сумма раздела не должна на неё лечь
+  const s = await stand([...makeinCards(), card('g', 'Эко мангал', { stockByBase: { makein: 0 } })], 'preview', 'makein');
+  let r = await s.exchange(makeinWorld());
+  assert.equal(r.status, 'preview', r.text);
+  await s.applyByHand();
+  const c = s.card('c5');
+  assert.equal(c.stockByBase.makein, 8, '6 на основном + 2 на коммерческом');
+  assert.equal(c.stockByBase.matkasym, 105);
+  assert.equal(c.stock, 113);
+  assert.equal(c.codeByBase.makein, 'M5'); assert.equal(c.codeByBase.matkasym, '');
+  assert.equal(s.card('g').stock, 0, 'папка не стала товаром');
+
+  await s.feed.setMode('makein', 'auto');
+  const w = makeinWorld(i => i + 3); w.items[5].name = 'Переименован';
+  r = await s.exchange(w);
+  assert.equal(r.status, 'applied', r.text);
+  assert.equal(s.card('c5').stockByBase.makein, 10, 'нашёлся по коду');
+  assert.equal(s.card('c5').stockByBase.matkasym, 105);
+});
+
+test('Make-in: посылка даёт тот же итог, что её файл Excel', async () => {
+  const xlsx = require('xlsx');
+  const names = ['Плечики (4шт)', 'Стол, раскладной', 'Коврик «Эва» 50*80', 'Полка 3 шт', 'Сетка, м2'];
+  const w = { items: names.map((n, i) => mk(`M${i}`, n, i * 700 + 0.9, i === 2 ? -4 : i)) };
+  const db = () => names.map((n, i) => card(`c${i}`, n, { stockByBase: { makein: 9, matkasym: i } }));
+  const s = await stand(db(), 'preview', 'makein');
+  await s.exchange(w); await s.applyByHand();
+
+  const byFile = makeStand(db(), undefined, { withFeed: true });
+  const wb = xlsx.utils.book_new();
+  xlsx.utils.book_append_sheet(wb, xlsx.utils.aoa_to_sheet([
+    ['Товар', 'Код', OSN, KOMM, 'Итого'], ['', '', 'Остаток', 'Остаток', 'Остаток'],
+    ...w.items.map(i => [`${i.name}, шт`, i.code, i.qty[OSN], i.qty[KOMM], 0])]), 'A');
+  await byFile.quiet(() => byFile.sync.applyStockUpload(xlsx.write(wb, { type: 'buffer', bookType: 'xlsx' }), 'makein', null, {}));
+  const total = x => x.state.db.map(p => [p.fullName, p.stock, p.stockByBase, p.codeByBase.makein]);
+  assert.deepEqual(total(s), total(byFile));
+  assert.deepEqual(s.state.db.map(p => p.stockByBase.makein), [0, 701, 1400, 2103, 2804]);
+});
+
+test('Make-in: нет склада или лишний — остатки целы', async () => {
+  const s = await stand(makeinCards(), 'preview', 'makein');
+  const before = JSON.stringify(s.state.db);
+  let r = await s.exchange({ items: [mk('M1', 'Товар 1', 5)].map(i => ({ ...i, qty: { [OSN]: 5 } })) });
+  assert.equal(r.status, 'failed'); assert.match(r.text, /Не хватает нужного склада/);
+  r = await s.exchange({ items: [...makeinWorld().items, { ...mk('M9', 'Сырьё', 0), qty: { '2 Основной склад сырья': 9 } }] });
+  assert.equal(r.status, 'failed'); assert.match(r.text, /ровно два склада/);
+  assert.equal(JSON.stringify(s.state.db), before);
+});
+
+test('две базы: ключ, режим и тишина у каждой свои', async () => {
+  const s = await stand(cards());
+  const other = await s.feed.newKey('makein');
+  assert.ok(await s.feed.checkKey('makein', other));
+  assert.equal(await s.feed.checkKey('makein', s.key), null);
+  assert.equal(await s.feed.checkKey('matkasym', other), null);
+  await s.exchange(world()); await s.applyByHand();
+  await s.feed.setMode('matkasym', 'auto');
+  await assert.rejects(s.feed.setMode('makein', 'auto'), /вручную/, 'посылка Matkasym доверия к Make-in не даёт');
+  assert.deepEqual((await s.feed.overview()).map(f => [f.label, f.mode]), [['Matkasym', 'auto'], ['Make-in', 'preview'], ['Matkasym Трубы', 'preview']]);
+
+  for (const f of s.state.feeds) Object.assign(f, { everyHours: 24, runAt: ['09:00'], heardAt: bishkek(24, 9, 5), awaitBy: bishkek(25, 9), silentAt: null });
+  s.state.feeds.find(f => f.base === 'matkasym').awaitBy = bishkek(26, 9);
+  assert.equal(await s.quiet(() => s.feed.checkSilence(bishkek(25, 11))), 1);
+  assert.match(s.state.sent.at(-1), /остатки «Make-in»/);
+});
+
+test('ежедневное напоминание: Matkasym пришла сама, а забытый Make-in всё равно назван', async () => {
+  const { remindText } = require('../lib/stockBot');
+  const s = await stand(cards());
+  const day = new Date(Date.now() - 3600e3);
+  const stale = () => s.quiet(() => s.feed.staleToday(day));
+  await s.exchange(world()); await s.applyByHand();
+  assert.equal(await stale(), null, 'сама ничего не пишет — напоминаем по-старому');
+  await s.feed.setMode('matkasym', 'auto');
+  assert.deepEqual(await stale(), [{ label: 'Make-in', auto: false }]);
+  assert.match(remindText(await stale()), /Make-in: пришлите выгрузку/);
+  assert.ok(!/Matkasym/.test(remindText(await stale())));
+
+  // Файл Make-in загрузили, а числа не изменились: в журнале остатков пусто, но загрузка была
+  s.state.backups.push({ base: 'makein', createdAt: new Date() });
+  assert.deepEqual(await stale(), []);
+
+  s.state.backups.length = 0; s.state.runs.length = 0;
+  assert.deepEqual(await stale(), [{ label: 'Matkasym', auto: true }, { label: 'Make-in', auto: false }]);
+  s.state.feeds[0].silentAt = new Date();
+  assert.deepEqual((await stale()).map(b => b.label), ['Make-in'], 'о тишине уже написали отдельно');
+  assert.match(remindText(null), /Пришлите выгрузку из 1С/);
+});
+
+test('скрипт: у каждой базы своё задание Планировщика', () => {
+  const plan = settings => runScript({ input: ['4', 'S\\o'], settings });
+  assert.match(plan({}).out, /\/TN "Ostatki na sait" \/XML/);
+  const r = plan({ ...MAKEIN, 'Время запуска': '09:15' });
+  assert.match(r.out, /\/TN "Ostatki na sait makein" \/XML/);
+  assert.match(r.files[DIR + 'raspisanie.xml'], /база makein\./);
+  assert.match(r.files[DIR + 'raspisanie.xml'], /T09:15:00/);
+  assert.equal(plan({ 'База на сайте': 'make-in" /X' }).code, 1);
+});
+
+test('скрипт: сайт занят соседней базой — без человека повторяет, человеку говорит сразу', () => {
+  const go = (mode, busy) => { let n = 0; return runScript({ mode, world: world(), site: () => ({ status: 200, headers: { 'X-Feed-Status': n++ < busy ? 'busy' : 'applied' }, body: 'ответ' }) }); };
+  const r = go('auto', 2);
+  assert.equal(r.requests.length, 3); assert.equal(r.code, 0);
+  const stuck = go('auto', 99);
+  assert.equal(stuck.requests.length, 5); assert.equal(stuck.code, 1);
+  assert.equal(go('send', 1).requests.length, 1);
+});
+
+// ── Трубы: склад 10 той же базы, свой счёт, своя посылка, ключ общий ────────
+
+const TEN = '10.Склад трубопроката для продажи';
+const tube = (code, name, m, extra = {}) => ({ code, name, unit: 'м', path: ['Полуфабрикаты/1622', 'Трубы собственного производства'], qty: { [TEN]: m }, ...extra });
+const TUBES = [tube('0001', 'ПФ Труба Ф25*0,9мм', 26113.55), tube('0002', 'ПФ Труба Ф16*0,5мм', 100.4), tube('уу03', 'ПФ Труба Ф16*0,5мм пробный', 20.7),
+  tube('0004', 'ПФ Профиль 31x15*0,9мм (полуовальный)', 60), tube('0005', 'ПФ Труба Ф12*1мм', 12), tube('00', 'ПФ Труба Ф8*1мм', 0)];
+// На том же счёте числится и чужое: полуфабрикаты других складов в посылку попасть не должны
+const HALF = { code: 'п1', name: 'ПФ Урна', path: ['Полуфабрикаты/1622'], qty: { [GP]: 40, [RAW]: 9 } };
+const tubeWorld = (tubes = TUBES) => ({ ...world(), tubes: tubes.concat(HALF) });
+const tubeCard = (id, name, m, extra = {}) => card(id, name, { set: 'dayar-tutuk', brand: 'matkasym-kyzmat', stockByBase: { tubes: m }, ...extra });
+const tubeCards = () => [tubeCard('t25', 'ПФ Труба Ф25*0,9мм', 1), tubeCard('t16', 'Труба круглая 16×0,5', 500), tubeCard('o31', 'Труба овальная 31x15x0,9', 7),
+  tubeCard('t19', 'Труба круглая 19×0,7', 90), tubeCard('u', 'Лазерная резка', 0)];
+
+/** Скрипт шлёт две посылки — сайт принимает обе, каждую по своему адресу */
+async function tubeStand(db = [...cards(), ...tubeCards()]) {
+  const s = await stand(db);
+  s.both = async (w, how = 'send') => {
+    const got = [];
+    const script = runScript({ mode: how, world: w, settings: { 'Ключ сайта': s.key, 'Склад труб': undefined }, site: q => { got.push(q); return { status: 200, headers: { 'X-Feed-Status': 'applied' }, body: '' }; } });
+    const out = { script };
+    for (const q of got) {
+      const base = /stock-feed\/(\w+)/.exec(q.url)[1];
+      const feed = await s.feed.checkKey(base, q.headers['x-feed-key']);
+      out[base] = { ...await s.quiet(() => s.feed.receive(feed, Buffer.from(q.body), { dryRun: how === 'try' })), body: JSON.parse(q.body) };
+    }
+    return out;
+  };
+  s.applyTubes = async () => {
+    const run = await s.feed.pendingRun(s.state.runs.filter(r => r.base === 'tubes').at(-1)._id);
+    const r = await s.quiet(() => s.sync.applyStockUpload(run.file, 'tubes', { name: 'Владелец' }, {}));
+    await s.feed.markApplied(run, { name: 'Владелец' }, r);
+  };
+  return s;
+}
+const meters = s => Object.fromEntries(['t25', 't16', 'o31', 't19'].map(id => [id, s.card(id).stockByBase.tubes]));
+
+test('трубы: метры по размеру, одинаковые размеры сложены, кончившаяся в ноль, чужое не попало', async () => {
+  const s = await tubeStand();
+  const r = await s.both(tubeWorld());
+  assert.deepEqual(r.tubes.body.warehouses, [TEN]);
+  assert.deepEqual(r.tubes.body.items.map(i => i[1]), TUBES.slice(0, 5).map(t => t.name), 'только склад 10 и только с остатком');
+  assert.ok(!('prices' in r.tubes.body), 'цены труб не идут');
+  assert.equal(r.tubes.status, 'preview');
+  assert.match(r.tubes.text, /трубопроката для продажи»: 26306\.65 м/);
+  assert.match(r.tubes.text, /одного размера: 1/);
+  assert.match(r.tubes.text, /Нет карточки на сайте: 1/, 'труба 12×1');
+  await s.applyTubes();
+  assert.deepEqual(meters(s), { t25: 26113, t16: 121, o31: 60, t19: 0 });
+  assert.equal(s.card('t25').stock, 26113);
+  assert.equal(s.card('t16').codeByBase.tubes, '0002', 'код той позиции, где метров больше');
+  assert.equal(s.card('t16').codeByBase.matkasym, '');
+  assert.equal(s.state.priceLogs.length, 0);
+
+  // Теперь больше метров у второй позиции, но код карточки прежний и остаток тот же
+  await s.feed.setMode('tubes', 'auto');
+  const swapped = TUBES.map(t => ({ ...t, qty: { [TEN]: { '0002': 5, 'уу03': 200 }[t.code] ?? t.qty[TEN] } }));
+  const next = await s.both(tubeWorld(swapped));
+  assert.equal(next.tubes.status, 'applied', next.tubes.text);
+  assert.equal(s.card('t16').stockByBase.tubes, 205);
+  assert.equal(s.card('t16').codeByBase.tubes, '0002');
+});
+
+test('трубы не меняют посылку Matkasym: ни складов 8, 9 и 11, ни цен, ни карточек', async () => {
+  const w = tubeWorld();
+  w.items.push(it('900', 'Сушилка', 0, { qty: { '9,Склад ГП': 7.49, [GP]: 2 }, price: { Розничная: 900 } }));
+  w.prices = { types: { Розничная: 'KGS' } };
+  const body = settings => {
+    const r = runScript({ mode: 'send', world: w, settings, site: () => ({ status: 200, headers: { 'X-Feed-Status': 'applied' }, body: '' }) });
+    return { n: r.requests.length, first: { ...JSON.parse(r.requests[0].body), readAt: 0 } };
+  };
+  const off = body({ 'Склад труб': 'нет' }), on = body({ 'Склад труб': undefined });
+  assert.deepEqual([off.n, on.n], [1, 2]);
+  assert.deepEqual(on.first, off.first);
+  assert.deepEqual(on.first.check.totals.length, 3);
+
+  const s = await tubeStand(), before = tubeCards().map(c => c._id);
+  await s.both(tubeWorld()); await s.applyTubes();
+  assert.ok(s.state.db.filter(p => !before.includes(p._id)).every(p => p.stockByBase.tubes === 0 && p.stock === (p._id === 'k' ? 3 : 1)), 'посылка труб чужих карточек не касается');
+});
+
+test('трубы: ноль — это ноль, похожая по размеру новая труба прежний остаток не держит', async () => {
+  const s = await tubeStand();
+  // 25×0,9 кончилась, зато пришла 25×1,1, которой на сайте нет. Кода у карточки ещё нет, похоже только название
+  s.state.feeds.push({ base: 'tubes', mode: 'auto', baseline: { at: new Date(), stocked: 5, warehouses: [TEN] } });
+  const list = TUBES.map((t, i) => (i ? t : tube('уу06', 'ПФ Труба Ф25*1,1мм', 60)));
+  s.card('t16').stockByBase.tubes = 120;
+  const r = await s.both(tubeWorld(list));
+  assert.equal(r.tubes.status, 'applied', r.tubes.text);
+  assert.equal(s.card('t25').stockByBase.tubes, 0);
+  assert.deepEqual(r.tubes.run.disputes, []);
+});
+
+test('трубы: одна позиция не в метрах — остальные проходят, её карточка прежняя, руками тоже', async () => {
+  const s = await tubeStand();
+  await s.both(tubeWorld()); await s.applyTubes();
+  await s.feed.setMode('tubes', 'auto');
+  const odd = TUBES.map((t, i) => (i === 3 ? { ...t, unit: 'шт', qty: { [TEN]: 11 } } : i === 0 ? { ...t, qty: { [TEN]: 26000 } } : t))
+    .concat(tube('пр', 'Профтруба 40*40*0,9, L=530 мм (левая труба)', 40, { unit: 'шт' }));
+  let r = await s.both(tubeWorld(odd));
+  assert.equal(r.tubes.status, 'applied', r.tubes.text);
+  assert.deepEqual(meters(s), { t25: 26000, t16: 121, o31: 60, t19: 0 }, 'овальная в штуках не стала ни 11, ни нулём');
+  assert.match(r.tubes.text, /Не в метрах, не взяты, остаток на сайте прежний: 2\n {4}ПФ Профиль 31x15\*0,9мм \(полуовальный\): 11 шт/);
+  assert.match(r.tubes.text, /Товаров с остатком в 1С: 4\n/);
+  assert.match(r.script.out, /Не в метрах: ПФ Профиль 31x15\*0,9мм \(полуовальный\), 11 шт; Профтруба/);
+  await s.feed.setMode('tubes', 'preview');
+  s.card('o31').stockByBase.tubes = 55;
+  await s.both(tubeWorld(odd)); await s.applyTubes();
+  assert.equal(s.card('o31').stockByBase.tubes, 55, 'и при «Применить» прежний');
+  // Тот же размер есть и в метрах: берём метры, штуки к ним не прибавляем
+  await s.both(tubeWorld([...odd, tube('0009', 'ПФ Профиль 31x15*0,9мм полуовальный', 70)])); await s.applyTubes();
+  assert.equal(s.card('o31').stockByBase.tubes, 70);
+});
+
+test('трубы: остаток без товара назван в проверке и в посылку не входит', () => {
+  const w = tubeWorld([...TUBES, { code: null, name: null, path: [], qty: { [TEN]: 5070 } }]);
+  const r = runScript({ mode: 'check', world: w, settings: { 'Склад труб': undefined } });
+  assert.match(r.out, /продажи»: 26306\.65\n/);
+  assert.match(r.out, /Не идёт, без товара на «10\.Склад трубопроката для продажи»: 5070/);
+});
+
+test('трубы: два склада или нет склада — остаются прежние, остальное проходит', async () => {
+  const s = await tubeStand();
+  await s.both(tubeWorld()); await s.applyTubes();
+  await s.feed.setMode('tubes', 'auto');
+  const kept = meters(s);
+  let r;
+  r = await s.both(tubeWorld([...TUBES, { ...TUBES[1], qty: { '12.Склад трубопроката брак': 5 } }]));
+  assert.equal(r.tubes.status, 'failed'); assert.match(r.tubes.text, /ровно один склад.*«Склад труб»/);
+  for (const w of [world(), { ...world(), tubes: 'Нарушение прав доступа' }, tubeWorld([])]) {
+    r = await s.both(w);
+    assert.equal(r.tubes, undefined);
+    assert.equal(r.matkasym.status, 'preview');
+    assert.match(r.script.out, /Трубы не прочитаны, остальным остаткам это не мешает/);
+  }
+  assert.deepEqual(meters(s), kept);
+});
+
+test('трубы: проверка показывает склад и кладёт отдельный файл, подсказка про счёт 1622 уходит', () => {
+  const r = runScript({ mode: 'check', world: { ...tubeWorld(), elsewhere: [[TEN, '1622', 26306.65, 5], ['Цех', '1750', 3052, 1]] }, settings: { 'Склад труб': undefined } });
+  assert.equal(r.code, 0, r.out);
+  assert.match(r.out, /Трубы, отдельной посылкой: счёт 1622\n {2}Склад «10\.Склад трубопроката для продажи»: 26306\.65\n {2}Позиций с остатком: 5, из них в метрах: 5/);
+  assert.ok(!/«10[^»]*» пуст/.test(r.out)); assert.match(r.out, /«Цех» пуст/);
+  assert.equal(JSON.parse(r.files[DIR + 'truby-iz-1c.json']).base, 'tubes');
+  assert.ok(!JSON.parse(r.files[DIR + 'ostatki-iz-1c.json']).warehouses.includes(TEN));
+  assert.equal(r.requests.length, 0);
+  const makein = runScript({ mode: 'check', world: makeinWorld(), settings: { ...MAKEIN, 'Склад труб': undefined } });
+  assert.ok(!/Трубы/.test(makein.out), 'у Make-in труб нет');
+});
+
+test('трубы: ключ общий, прежний сайт отвечает отказом — это не ошибка', async () => {
+  const s = await tubeStand();
+  assert.equal((await s.feed.checkKey('tubes', s.key)).base, 'tubes');
+  assert.equal(await s.feed.checkKey('tubes', 'не тот'), null);
+  await assert.rejects(s.feed.newKey('tubes'), /ключ «Matkasym»/);
+  const o = (await s.feed.overview()).find(f => f.base === 'tubes');
+  assert.deepEqual([o.hasKey, o.keyOf, o.hasPrices], [true, 'Matkasym', false]);
+
+  const site = tubes => q => ({ status: 200, headers: { 'X-Feed-Status': /tubes/.test(q.url) ? tubes : 'applied' }, body: 'ответ' });
+  const go = tubes => runScript({ mode: 'send', world: tubeWorld(), settings: { 'Склад труб': undefined }, site: site(tubes) });
+  assert.equal(go('denied').code, 0); assert.match(go('denied').out, /Трубы сайт пока не принимает/);
+  assert.equal(go('failed').code, 1);
+});
+
+test('трубы: сервер замолчал — одно сообщение; молчат только трубы — о них; каждый день файл не просим', async () => {
+  const s = await tubeStand();
+  await s.both(tubeWorld());
+  const all = () => s.state.feeds.forEach(f => Object.assign(f, { everyHours: 24, runAt: ['09:00'], heardAt: bishkek(24, 9, 5), awaitBy: bishkek(25, 9), silentAt: null }));
+  all();
+  assert.equal(await s.quiet(() => s.feed.checkSilence(bishkek(25, 11))), 1);
+  assert.match(s.state.sent.at(-1), /остатки «Matkasym»/);
+  all();
+  Object.assign(s.state.feeds.find(f => f.base === 'matkasym'), { heardAt: bishkek(25, 9, 5), awaitBy: bishkek(26, 9) });
+  assert.equal(await s.quiet(() => s.feed.checkSilence(bishkek(25, 11))), 1);
+  assert.match(s.state.sent.at(-1), /остатки «Matkasym Трубы»/);
+
+  s.state.feeds.forEach(f => { f.silentAt = null; f.mode = f.base === 'matkasym' ? 'auto' : 'preview'; });
+  s.state.runs.length = 0;
+  const labels = async () => (await s.quiet(() => s.feed.staleToday(new Date(Date.now() - 3600e3)))).map(b => b.label);
+  assert.deepEqual(await labels(), ['Matkasym', 'Make-in']);
+  s.state.feeds.find(f => f.base === 'tubes').mode = 'auto';
+  assert.deepEqual(await labels(), ['Matkasym', 'Make-in', 'Matkasym Трубы']);
+});
+
+test('похожих строк несколько: спор не меняется от порядка строк в 1С, остаток прежний, пишем один раз', async () => {
+  const s = await stand([...cards(), card('щ', 'Электрощит этажный', { stockByBase: { matkasym: 1 }, inBase: { matkasym: true } })]);
+  const sizes = ['950х820х150 (4)', '900х900х150 (4)', '800х870х150 (4)'].map((n, i) => it(`Щ${i}`, `Электрощит этажный ${n}`, 0));
+  const w = list => { const x = world(); return { ...x, items: [...x.items, ...list] }; };
+  await s.exchange(w(sizes));
+  await s.applyByHand();
+  s.card('щ').stockByBase.matkasym = 1; s.card('щ').inBase.matkasym = true;
+  await s.feed.setMode('matkasym', 'auto', { name: 'Владелец' });
+  const a = await s.exchange(w(sizes)), b = await s.exchange(w([...sizes].reverse()));
+  assert.equal(stock(s, 'щ'), 1);
+  assert.deepEqual(b.run.disputes, a.run.disputes);
+  assert.match(b.run.disputes[0], /похожих строк в 1С несколько/);
 });

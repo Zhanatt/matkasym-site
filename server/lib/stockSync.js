@@ -198,7 +198,10 @@ function guessRenames(missing, freeRows, baseKey) {
     const tokens = nameTokens(p.fullName || p.name || '');
     const candidates = new Set();
     for (const t of tokens) for (const i of byToken.get(t) || []) candidates.add(i);
+    // Размер трубы стоит в названии: другой размер — другая труба, а не новое имя прежней
+    const tube = BASES[baseKey].matchBy === 'tube' && keyOfName(p.fullName || p.name || '');
     for (const i of candidates) {
+      if (tube && keyOfName(freeRows[i].name || freeRows[i].raw || '')) continue;
       const score = scoreTokens(tokens, rowTokens[i]);
       if (score) pairs.push({ score, p, i });
     }
@@ -206,7 +209,12 @@ function guessRenames(missing, freeRows, baseKey) {
 
   // Лучшие пары первыми, и каждый товар и каждая строка участвуют один раз:
   // иначе одна новая строка «переименовалась» бы сразу из трёх карточек.
-  pairs.sort((a, b) => b.score - a.score);
+  // При равном счёте — по названиям: порядок строк в посылках 1С каждый раз другой,
+  // и карточка без размера («Электрощит этажный») получала бы каждый раз новую пару.
+  const rowName = i => String(freeRows[i].name || freeRows[i].raw || '').trim();
+  const cmp = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
+  pairs.sort((a, b) => b.score - a.score || cmp(String(a.p._id), String(b.p._id))
+    || cmp(rowName(a.i), rowName(b.i)) || cmp(String(freeRows[a.i].code || ''), String(freeRows[b.i].code || '')));
   const usedP = new Set(), usedI = new Set();
   const out = [];
   for (const { score, p, i } of pairs) {
@@ -214,6 +222,8 @@ function guessRenames(missing, freeRows, baseKey) {
     if (usedP.has(pid) || usedI.has(i)) continue;
     usedP.add(pid); usedI.add(i);
     const row = freeRows[i];
+    // Сколько разных названий 1С похожи на карточку одинаково: больше одного — это не догадка, а жребий
+    const alike = new Set(pairs.filter(x => x.p === p && x.score === score && (x.i === i || !usedI.has(x.i))).map(x => normName(rowName(x.i)))).size;
     out.push({
       id:    pid,
       card:  p.fullName || p.name || '',
@@ -224,6 +234,7 @@ function guessRenames(missing, freeRows, baseKey) {
       code:  row.code || '',
       line:  row.line,       // строка файла — по ней пару связывают прямо в предпросмотре
       score: Math.round(score * 100),
+      alike,
     });
   }
   return out;
@@ -303,8 +314,9 @@ async function runUpload(buffer, baseKey, user, opts) {
   // Трубы связываются по геометрии («Круглая|25|0.9»), а не по имени: в 1С они
   // называются «ПФ Труба Ф25*0,9мм», в каталоге — «Труба круглая 25×0,9».
   const tubeMap = new Map();
+  let skipped = [];      // строки ведомости не в метрах
   if (BASES[baseKey].report === 'turnover') {
-    ({ stockMap, allRows, hasCode } = parseTurnoverRows(rows, normName, getText));
+    ({ stockMap, allRows, skipped, hasCode } = parseTurnoverRows(rows, normName, getText));
     warehouses = ['Склад трубопроката'];
     for (const row of stockMap.values()) {
       const key = keyOfName(row.name);
@@ -357,6 +369,10 @@ async function runUpload(buffer, baseKey, user, opts) {
     file: { stockMap, looseMap, skuMap, tubeMap, allRows, hasSku, hasCode },
   });
   const keepIds = new Set((opts.keepIds || []).map(String));
+  const skipKeys = new Set(skipped.map(r => keyOfName(r.name)).filter(Boolean)), skipCodes = new Set(skipped.map(r => r.code).filter(Boolean));
+  if (skipped.length) for (const p of products) {
+    if (skipKeys.has(keyOfName(p.fullName || p.name || '')) || skipCodes.has(codeOf(p, baseKey))) keepIds.add(String(p._id));
+  }
   let skuLearned = 0, codeLearned = 0, kept = 0;
   let matched = 0, zeroed = 0, buffersUpdated = 0, pricesUpdated = 0;
   // Номенклатуру в 1С переименовывают на ходу. Связь по артикулу это переживает,

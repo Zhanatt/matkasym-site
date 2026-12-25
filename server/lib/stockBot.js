@@ -270,6 +270,14 @@ let remindedOn = '';                 // «2026-08-14», чтобы не повт
 
 const bishkekNow = () => new Date(Date.now() + BISHKEK_OFFSET_H * 3600 * 1000);
 
+/** stale — из staleToday; null — автообмена нет */
+function remindText(stale) {
+  if (!stale) return '⏰ Остатки сегодня ещё не обновлялись.\n\nПришлите выгрузку из 1С сюда файлом — обновлю сам.';
+  return ['⏰ Остатки сегодня ещё не обновлялись:', ...stale.map(b => (b.auto
+    ? `• ${b.label}: 1С должна была прислать их сама. Проверьте журнал обмена в админке и сервер 1С. Пока можно прислать выгрузку сюда файлом.`
+    : `• ${b.label}: пришлите выгрузку сюда файлом — обновлю сам.`))].join('\n');
+}
+
 async function remindIfNoStockToday() {
   const now  = bishkekNow();
   const hour = now.getUTCHours();
@@ -280,20 +288,17 @@ async function remindIfNoStockToday() {
 
   // Начало суток по Бишкеку в UTC
   const dayStart = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()) - BISHKEK_OFFSET_H * 3600 * 1000);
-  // Автообмен с 1С в день без движений в журнал остатков ничего не пишет — спрашиваем его самого
-  const feed = await require('./stockFeed').feedToday(dayStart);
-  const uploaded = feed === 'ok' || await StockLog.exists({ source: 'excel', createdAt: { $gte: dayStart } });
+  // Включён автообмен — каждая база отвечает за себя (staleToday). Нет — хватает любой загрузки за день
+  const stale = await require('./stockFeed').staleToday(dayStart);
+  const uploaded = stale ? !stale.length : await StockLog.exists({ source: 'excel', createdAt: { $gte: dayStart } });
   if (uploaded) { remindedOn = day; return null; }
 
   const owners = await User.find({ role: 'owner', telegramChatId: { $nin: [null, ''] } }, 'telegramChatId').lean();
   for (const o of owners) {
-    await sendTelegramMessage(o.telegramChatId,
-      '⏰ Остатки сегодня ещё не обновлялись.\n\n' + (feed === 'silent'
-        ? '1С должна была прислать их сама. Проверьте журнал обмена в админке и сервер 1С. Пока можно прислать выгрузку сюда файлом.'
-        : 'Пришлите выгрузку из 1С сюда файлом — обновлю сам.'));
+    await sendTelegramMessage(o.telegramChatId, remindText(stale));
   }
   remindedOn = day;
   return owners.length;
 }
 
-module.exports = { handleStockDocument, handleStockCallback, remindIfNoStockToday, formatReport, baseFromCaption };
+module.exports = { handleStockDocument, handleStockCallback, remindIfNoStockToday, remindText, formatReport, baseFromCaption };

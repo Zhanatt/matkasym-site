@@ -8,6 +8,7 @@
  * цена товара — items[].price: { название типа: число | [разные] }
  *
  * elsewhere: [[склад, счёт, остаток, строк]] — остатки на счетах, которых нет в настройках; 'нет прав' — запрос не проходит
+ * tubes: [как items] — что лежит на счёте 1622; 'текст' — запрос по нему не проходит. В самих items труб нет, как и в 1С
  * units: { fields: { реквизит: имя справочника | '' (строка) }, denied } — чем в карточке товара задана единица
  * items: [{ code, name, path: [папки сверху вниз], qty: { склад: число }, unit?, deleted? }]
  */
@@ -31,12 +32,14 @@ const CURRENCY = metaObj('Справочник.Валюты');
 const ITEMS = metaObj('Справочник.Номенклатура');
 const unitFields = w => w.units?.fields || { ЕдиницаИзмерения: 'Справочник.КлассификаторЕдиницИзмерения' };
 const itemsMeta = w => metaObj('Справочник.Номенклатура', Object.entries(unitFields(w)).map(([n, c]) => field(n, ...(c ? [metaObj(c)] : []))));
+// Справочник один: трубы лежат в нём вместе со всеми, отдельный у них только счёт
+const catalog = w => w.items.concat(Array.isArray(w.tubes) ? w.tubes.filter(t => !w.items.some(i => i.code === t.code && i.name === t.name)) : []);
 function answerUnits(world, text) {
   const m = /^ВЫБРАТЬ Тов\.Код, Тов\.Наименование, Тов\.([А-Яа-я]+)(\.Наименование)? ИЗ Справочник\.Номенклатура КАК Тов ГДЕ НЕ Тов\.ЭтоГруппа$/.exec(text);
   if (!m || m[1] === 'Родитель') return null;
   if (!(m[1] in unitFields(world)) || !!unitFields(world)[m[1]] !== !!m[2]) throw new Error('Поле не найдено ' + m[1]);
   if (world.units?.denied) throw new Error('Нарушение прав доступа');
-  return world.items.map(it => [it.code, it.name, it.unit ?? null]);
+  return catalog(world).map(it => [it.code, it.name, it.unit ?? null]);
 }
 function priceMeta(world) {
   const plain = { 'Имя': 'КурсыВалют', 'Измерения': metaList([field('Валюта', CURRENCY)]), 'Ресурсы': metaList([field('Курс')]), 'Реквизиты': metaList([]) };
@@ -72,7 +75,9 @@ function answer(world, text, params) {
   if (units) return units;
   const prices = answerPrices(world, text, params);
   if (prices) return prices;
-  const { items, accounts = ['1611', '1620', '1640'] } = world;
+  const byTubes = /Сч\.Код В \("1622"\)/.test(text);
+  if (byTubes && typeof world.tubes === 'string') throw new Error(world.tubes);
+  const items = byTubes ? world.tubes || [] : world.items, { accounts = ['1611', '1620', '1640', ...(world.tubes ? ['1622'] : [])] } = world;
   const up = it => Array.from({ length: 8 }, (_, i) => [...it.path].reverse()[i] ?? null);
   const table = 'ИЗ РегистрБухгалтерии.Хозрасчетный.Остатки(';
   if (/^ВЫБРАТЬ Сч\.Код ИЗ ПланСчетов\.Хозрасчетный КАК Сч ГДЕ/.test(text)) return accounts.filter(a => text.includes(`"${a}"`)).map(a => [a]);
@@ -93,7 +98,7 @@ function answer(world, text, params) {
     return items.flatMap(it => Object.entries(it.qty).filter(([, q]) => q).map(([w, q]) => [it.code, it.name, w, q, ...up(it)]));
   }
   if (/^ВЫБРАТЬ Тов\.Код, Тов\.Наименование.* ИЗ Справочник\.Номенклатура КАК Тов ГДЕ НЕ Тов\.ЭтоГруппа И НЕ Тов\.ПометкаУдаления$/.test(text)) {
-    return items.filter(it => !it.deleted).map(it => [it.code, it.name, ...up(it)]);
+    return catalog(world).filter(it => !it.deleted).map(it => [it.code, it.name, ...up(it)]);
   }
   throw new Error('1С не поняла запрос: ' + text);
 }
@@ -104,7 +109,8 @@ function runScript({ mode, last = false, retry = false, pc = {}, input = '', wor
   const store = { ...files }, made = new Set(readOnly === DIR + 'log\\ostatki.log' ? [DIR + 'log'] : []);
   if (settings) {
     const all = { 'Сервер 1С': 's', 'База 1С': 'b', 'Пользователь 1С': 'u', 'Пароль 1С': 'p"1', 'Счета': '1611; 1620; 1640',
-      'Склады': 'склад гп; склад сырья', 'Адрес сайта': 'https://site.test/', 'База на сайте': 'matkasym', 'Ключ сайта': 'k', ...settings };
+      'Склады': 'склад гп; склад сырья', 'Адрес сайта': 'https://site.test/', 'База на сайте': 'matkasym', 'Ключ сайта': 'k', 'Склад труб': 'нет', ...settings };
+    for (const k in all) if (all[k] === undefined) delete all[k];      // строки нет в файле, как у настроек прежней версии
     store[SETTINGS_FILE] = 'Подсказка\r\n' + Object.entries(all).map(([k, v]) => `${k} = ${v}`).join('\r\n');
   }
   const deny = f => { if (readOnly && f.startsWith(readOnly)) throw new Error('Permission denied'); return f; };
