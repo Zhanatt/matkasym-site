@@ -82,9 +82,11 @@ export default function StockFeedPanel({ onOpen, reload }) {
             onClick={() => (f.mode !== m || f.paused) && act(f.base, () => adminStockFeedMode(f.base, m))}
             style={{ ...btn(f.mode === m && !f.paused), opacity: m === 'auto' && !f.canAuto ? .45 : 1 }}>{label}</button>
         ))}
-        <button type="button" disabled={busy} onClick={() => makeKey(f)} style={btn(false)}>{f.hasKey ? 'Сменить ключ' : 'Создать ключ'}</button>
+        {f.keyOf
+          ? <span style={{ fontSize: 12.5, color: '#64748b' }}>Ключ общий: {f.keyOf}</span>
+          : <button type="button" disabled={busy} onClick={() => makeKey(f)} style={btn(false)}>{f.hasKey ? 'Сменить ключ' : 'Создать ключ'}</button>}
       </div>
-      {f.hasKey && (
+      {f.hasKey && f.hasPrices && (
         <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap', marginTop: 8 }}>
           <b style={{ flex: 1, minWidth: 200, fontSize: 14 }}>Цены: розничные, оптовые, дилерские</b>
           {PRICE_MODES.map(([m, label, hint]) => {

@@ -198,7 +198,10 @@ function guessRenames(missing, freeRows, baseKey) {
     const tokens = nameTokens(p.fullName || p.name || '');
     const candidates = new Set();
     for (const t of tokens) for (const i of byToken.get(t) || []) candidates.add(i);
+    // Размер трубы стоит в названии: другой размер — другая труба, а не новое имя прежней
+    const tube = BASES[baseKey].matchBy === 'tube' && keyOfName(p.fullName || p.name || '');
     for (const i of candidates) {
+      if (tube && keyOfName(freeRows[i].name || freeRows[i].raw || '')) continue;
       const score = scoreTokens(tokens, rowTokens[i]);
       if (score) pairs.push({ score, p, i });
     }

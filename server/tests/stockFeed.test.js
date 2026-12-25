@@ -570,7 +570,7 @@ test('две базы: ключ, режим и тишина у каждой св
   await s.exchange(world()); await s.applyByHand();
   await s.feed.setMode('matkasym', 'auto');
   await assert.rejects(s.feed.setMode('makein', 'auto'), /вручную/, 'посылка Matkasym доверия к Make-in не даёт');
-  assert.deepEqual((await s.feed.overview()).map(f => [f.label, f.mode]), [['Matkasym', 'auto'], ['Make-in', 'preview']]);
+  assert.deepEqual((await s.feed.overview()).map(f => [f.label, f.mode]), [['Matkasym', 'auto'], ['Make-in', 'preview'], ['Matkasym Трубы', 'preview']]);
 
   for (const f of s.state.feeds) Object.assign(f, { everyHours: 24, runAt: ['09:00'], heardAt: bishkek(24, 9, 5), awaitBy: bishkek(25, 9), silentAt: null });
   s.state.feeds.find(f => f.base === 'matkasym').awaitBy = bishkek(26, 9);
@@ -618,4 +618,160 @@ test('скрипт: сайт занят соседней базой — без �
   const stuck = go('auto', 99);
   assert.equal(stuck.requests.length, 5); assert.equal(stuck.code, 1);
   assert.equal(go('send', 1).requests.length, 1);
+});
+
+// ── Трубы: склад 10 той же базы, свой счёт, своя посылка, ключ общий ────────
+
+const TEN = '10.Склад трубопроката для продажи';
+const tube = (code, name, m, extra = {}) => ({ code, name, unit: 'м', path: ['Полуфабрикаты/1622', 'Трубы собственного производства'], qty: { [TEN]: m }, ...extra });
+const TUBES = [tube('0001', 'ПФ Труба Ф25*0,9мм', 26113.55), tube('0002', 'ПФ Труба Ф16*0,5мм', 100.4), tube('уу03', 'ПФ Труба Ф16*0,5мм пробный', 20.7),
+  tube('0004', 'ПФ Профиль 31x15*0,9мм (полуовальный)', 60), tube('0005', 'ПФ Труба Ф12*1мм', 12), tube('00', 'ПФ Труба Ф8*1мм', 0)];
+// На том же счёте числится и чужое: полуфабрикаты других складов в посылку попасть не должны
+const HALF = { code: 'п1', name: 'ПФ Урна', path: ['Полуфабрикаты/1622'], qty: { [GP]: 40, [RAW]: 9 } };
+const tubeWorld = (tubes = TUBES) => ({ ...world(), tubes: tubes.concat(HALF) });
+const tubeCard = (id, name, m, extra = {}) => card(id, name, { set: 'dayar-tutuk', brand: 'matkasym-kyzmat', stockByBase: { tubes: m }, ...extra });
+const tubeCards = () => [tubeCard('t25', 'ПФ Труба Ф25*0,9мм', 1), tubeCard('t16', 'Труба круглая 16×0,5', 500), tubeCard('o31', 'Труба овальная 31x15x0,9', 7),
+  tubeCard('t19', 'Труба круглая 19×0,7', 90), tubeCard('u', 'Лазерная резка', 0)];
+
+/** Скрипт шлёт две посылки — сайт принимает обе, каждую по своему адресу */
+async function tubeStand(db = [...cards(), ...tubeCards()]) {
+  const s = await stand(db);
+  s.both = async (w, how = 'send') => {
+    const got = [];
+    const script = runScript({ mode: how, world: w, settings: { 'Ключ сайта': s.key, 'Склад труб': undefined }, site: q => { got.push(q); return { status: 200, headers: { 'X-Feed-Status': 'applied' }, body: '' }; } });
+    const out = { script };
+    for (const q of got) {
+      const base = /stock-feed\/(\w+)/.exec(q.url)[1];
+      const feed = await s.feed.checkKey(base, q.headers['x-feed-key']);
+      out[base] = { ...await s.quiet(() => s.feed.receive(feed, Buffer.from(q.body), { dryRun: how === 'try' })), body: JSON.parse(q.body) };
+    }
+    return out;
+  };
+  s.applyTubes = async () => {
+    const run = await s.feed.pendingRun(s.state.runs.filter(r => r.base === 'tubes').at(-1)._id);
+    const r = await s.quiet(() => s.sync.applyStockUpload(run.file, 'tubes', { name: 'Владелец' }, {}));
+    await s.feed.markApplied(run, { name: 'Владелец' }, r);
+  };
+  return s;
+}
+const meters = s => Object.fromEntries(['t25', 't16', 'o31', 't19'].map(id => [id, s.card(id).stockByBase.tubes]));
+
+test('трубы: метры по размеру, одинаковые размеры сложены, кончившаяся в ноль, чужое не попало', async () => {
+  const s = await tubeStand();
+  const r = await s.both(tubeWorld());
+  assert.deepEqual(r.tubes.body.warehouses, [TEN]);
+  assert.deepEqual(r.tubes.body.items.map(i => i[1]), TUBES.slice(0, 5).map(t => t.name), 'только склад 10 и только с остатком');
+  assert.ok(!('prices' in r.tubes.body), 'цены труб не идут');
+  assert.equal(r.tubes.status, 'preview');
+  assert.match(r.tubes.text, /трубопроката для продажи»: 26306\.65 м/);
+  assert.match(r.tubes.text, /одного размера: 1/);
+  assert.match(r.tubes.text, /Нет карточки на сайте: 1/, 'труба 12×1');
+  await s.applyTubes();
+  assert.deepEqual(meters(s), { t25: 26113, t16: 121, o31: 60, t19: 0 });
+  assert.equal(s.card('t25').stock, 26113);
+  assert.equal(s.card('t16').codeByBase.tubes, '0002', 'код той позиции, где метров больше');
+  assert.equal(s.card('t16').codeByBase.matkasym, '');
+  assert.equal(s.state.priceLogs.length, 0);
+
+  // Теперь больше метров у второй позиции, но код карточки прежний и остаток тот же
+  await s.feed.setMode('tubes', 'auto');
+  const swapped = TUBES.map(t => ({ ...t, qty: { [TEN]: { '0002': 5, 'уу03': 200 }[t.code] ?? t.qty[TEN] } }));
+  const next = await s.both(tubeWorld(swapped));
+  assert.equal(next.tubes.status, 'applied', next.tubes.text);
+  assert.equal(s.card('t16').stockByBase.tubes, 205);
+  assert.equal(s.card('t16').codeByBase.tubes, '0002');
+});
+
+test('трубы не меняют посылку Matkasym: ни складов 8, 9 и 11, ни цен, ни карточек', async () => {
+  const w = tubeWorld();
+  w.items.push(it('900', 'Сушилка', 0, { qty: { '9,Склад ГП': 7.49, [GP]: 2 }, price: { Розничная: 900 } }));
+  w.prices = { types: { Розничная: 'KGS' } };
+  const body = settings => {
+    const r = runScript({ mode: 'send', world: w, settings, site: () => ({ status: 200, headers: { 'X-Feed-Status': 'applied' }, body: '' }) });
+    return { n: r.requests.length, first: { ...JSON.parse(r.requests[0].body), readAt: 0 } };
+  };
+  const off = body({ 'Склад труб': 'нет' }), on = body({ 'Склад труб': undefined });
+  assert.deepEqual([off.n, on.n], [1, 2]);
+  assert.deepEqual(on.first, off.first);
+  assert.deepEqual(on.first.check.totals.length, 3);
+
+  const s = await tubeStand(), before = tubeCards().map(c => c._id);
+  await s.both(tubeWorld()); await s.applyTubes();
+  assert.ok(s.state.db.filter(p => !before.includes(p._id)).every(p => p.stockByBase.tubes === 0 && p.stock === (p._id === 'k' ? 3 : 1)), 'посылка труб чужих карточек не касается');
+});
+
+test('трубы: ноль — это ноль, похожая по размеру новая труба прежний остаток не держит', async () => {
+  const s = await tubeStand();
+  // 25×0,9 кончилась, зато пришла 25×1,1, которой на сайте нет. Кода у карточки ещё нет, похоже только название
+  s.state.feeds.push({ base: 'tubes', mode: 'auto', baseline: { at: new Date(), stocked: 5, warehouses: [TEN] } });
+  const list = TUBES.map((t, i) => (i ? t : tube('уу06', 'ПФ Труба Ф25*1,1мм', 60)));
+  s.card('t16').stockByBase.tubes = 120;
+  const r = await s.both(tubeWorld(list));
+  assert.equal(r.tubes.status, 'applied', r.tubes.text);
+  assert.equal(s.card('t25').stockByBase.tubes, 0);
+  assert.deepEqual(r.tubes.run.disputes, []);
+});
+
+test('трубы: не в метрах, два склада, нет склада — остаются прежние, остальное проходит', async () => {
+  const s = await tubeStand();
+  await s.both(tubeWorld()); await s.applyTubes();
+  await s.feed.setMode('tubes', 'auto');
+  const kept = meters(s);
+  let r = await s.both(tubeWorld([{ ...TUBES[0], unit: 'шт' }, ...TUBES.slice(1)]));
+  assert.equal(r.tubes.status, 'blocked'); assert.match(r.tubes.text, /Не в метрах: ПФ Труба Ф25\*0,9мм \(шт\)/);
+  r = await s.both(tubeWorld([...TUBES, { ...TUBES[1], qty: { '12.Склад трубопроката брак': 5 } }]));
+  assert.equal(r.tubes.status, 'failed'); assert.match(r.tubes.text, /ровно один склад.*«Склад труб»/);
+  for (const w of [world(), { ...world(), tubes: 'Нарушение прав доступа' }, tubeWorld([])]) {
+    r = await s.both(w);
+    assert.equal(r.tubes, undefined);
+    assert.equal(r.matkasym.status, 'preview');
+    assert.match(r.script.out, /Трубы не прочитаны, остальным остаткам это не мешает/);
+  }
+  assert.deepEqual(meters(s), kept);
+});
+
+test('трубы: проверка показывает склад и кладёт отдельный файл, подсказка про счёт 1622 уходит', () => {
+  const r = runScript({ mode: 'check', world: { ...tubeWorld(), elsewhere: [[TEN, '1622', 26306.65, 5], ['Цех', '1750', 3052, 1]] }, settings: { 'Склад труб': undefined } });
+  assert.equal(r.code, 0, r.out);
+  assert.match(r.out, /Трубы, отдельной посылкой: счёт 1622\n {2}Склад «10\.Склад трубопроката для продажи»: 26306\.65\n {2}Позиций с остатком: 5, из них в метрах: 5/);
+  assert.ok(!/«10[^»]*» пуст/.test(r.out)); assert.match(r.out, /«Цех» пуст/);
+  assert.equal(JSON.parse(r.files[DIR + 'truby-iz-1c.json']).base, 'tubes');
+  assert.ok(!JSON.parse(r.files[DIR + 'ostatki-iz-1c.json']).warehouses.includes(TEN));
+  assert.equal(r.requests.length, 0);
+  const makein = runScript({ mode: 'check', world: makeinWorld(), settings: { ...MAKEIN, 'Склад труб': undefined } });
+  assert.ok(!/Трубы/.test(makein.out), 'у Make-in труб нет');
+});
+
+test('трубы: ключ общий, прежний сайт отвечает отказом — это не ошибка', async () => {
+  const s = await tubeStand();
+  assert.equal((await s.feed.checkKey('tubes', s.key)).base, 'tubes');
+  assert.equal(await s.feed.checkKey('tubes', 'не тот'), null);
+  await assert.rejects(s.feed.newKey('tubes'), /ключ «Matkasym»/);
+  const o = (await s.feed.overview()).find(f => f.base === 'tubes');
+  assert.deepEqual([o.hasKey, o.keyOf, o.hasPrices], [true, 'Matkasym', false]);
+
+  const site = tubes => q => ({ status: 200, headers: { 'X-Feed-Status': /tubes/.test(q.url) ? tubes : 'applied' }, body: 'ответ' });
+  const go = tubes => runScript({ mode: 'send', world: tubeWorld(), settings: { 'Склад труб': undefined }, site: site(tubes) });
+  assert.equal(go('denied').code, 0); assert.match(go('denied').out, /Трубы сайт пока не принимает/);
+  assert.equal(go('failed').code, 1);
+});
+
+test('трубы: сервер замолчал — одно сообщение; молчат только трубы — о них; каждый день файл не просим', async () => {
+  const s = await tubeStand();
+  await s.both(tubeWorld());
+  const all = () => s.state.feeds.forEach(f => Object.assign(f, { everyHours: 24, runAt: ['09:00'], heardAt: bishkek(24, 9, 5), awaitBy: bishkek(25, 9), silentAt: null }));
+  all();
+  assert.equal(await s.quiet(() => s.feed.checkSilence(bishkek(25, 11))), 1);
+  assert.match(s.state.sent.at(-1), /остатки «Matkasym»/);
+  all();
+  Object.assign(s.state.feeds.find(f => f.base === 'matkasym'), { heardAt: bishkek(25, 9, 5), awaitBy: bishkek(26, 9) });
+  assert.equal(await s.quiet(() => s.feed.checkSilence(bishkek(25, 11))), 1);
+  assert.match(s.state.sent.at(-1), /остатки «Matkasym Трубы»/);
+
+  s.state.feeds.forEach(f => { f.silentAt = null; f.mode = f.base === 'matkasym' ? 'auto' : 'preview'; });
+  s.state.runs.length = 0;
+  const labels = async () => (await s.quiet(() => s.feed.staleToday(new Date(Date.now() - 3600e3)))).map(b => b.label);
+  assert.deepEqual(await labels(), ['Matkasym', 'Make-in']);
+  s.state.feeds.find(f => f.base === 'tubes').mode = 'auto';
+  assert.deepEqual(await labels(), ['Matkasym', 'Make-in', 'Matkasym Трубы']);
 });

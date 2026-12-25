@@ -15,6 +15,7 @@ const xlsx   = require('xlsx');
 const { BASES, normNameLoose } = require('./stockBases');
 const { applyStockUpload } = require('./stockSync');
 const { withStockLock } = require('./stockLock');
+const { keyOfName } = require('./tubes');
 const { parsePrices, handlePrices, describePrices, dropOldUndo } = require('./feedPrices');
 const { StockFeed, StockFeedRun } = require('../models/StockFeed');
 const Product     = require('../models/Product');
@@ -22,8 +23,8 @@ const StockBackup = require('../models/StockBackup');
 
 const SITE_URL = process.env.SITE_URL || 'https://matkasym-site.onrender.com';
 
-// Трубы и Q-top ведут отчёты иначе, их запрос к 1С не проверен
-const FEED_BASES = ['matkasym', 'makein'];
+// Q-top — отдельная база в Казахстане, туда скрипт не ставили
+const FEED_BASES = ['matkasym', 'makein', 'tubes'];
 
 const LIMITS = {
   zeroCards:  100,    // столько же, сколько красное предупреждение в предпросмотре
@@ -38,6 +39,8 @@ const KEEP_RUNS = 200;
 
 const sha     = s => crypto.createHash('sha256').update(String(s)).digest('hex');
 const isFeedBase = b => FEED_BASES.includes(b);
+// Трубы приходят из базы Matkasym тем же скриптом, поэтому и ключ у них её
+const keyBase = b => BASES[b].feedKey || b;
 const BOT     = { name: 'Автообмен с 1С', email: '' };
 
 // ── Посылка ─────────────────────────────────────────────────────────────────
@@ -45,7 +48,7 @@ const BOT     = { name: 'Автообмен с 1С', email: '' };
 /**
  * Разбор и проверка целостности. Формат:
  *   { v: 1, base, readAt, warehouses: [имя], folders: [[папка, подпапка…]],
- *     items: [[код, название, номер папки | -1, [остаток по складам], единица]],   — единицу сайт не читает, она для посредника
+ *     items: [[код, название, номер папки | -1, [остаток по складам], единица]],   — единицу сайт сверяет только у труб, остальным она для посредника
  *     check: { items, totals: [сумма по складам] },
  *     every?, at?, awaitBy?: из запуска по расписанию — раз в сколько часов ждать посылку, в какое время её шлют и к какому сроку ждать следующую,
  *     prices?: { types: [{ key, name, currency }], rows: [[номер товара, розн., опт., дилер.]], counts } | { error } }
@@ -69,9 +72,9 @@ function parseBatch(raw, base) {
   if (need.some(re => !b.warehouses.some(w => re.test(w)))) {
     throw new Error(`Не хватает нужного склада. Пришли: ${b.warehouses.join(', ') || 'ни одного'}.`);
   }
-  // Парсер Make-in берёт первый подходящий склад, остальные молча пропускает
+  // Парсер Make-in берёт первый подходящий склад, остальные молча пропускает; у труб склад один
   if (feedWarehouses && (b.warehouses.length !== need.length || need.some(re => b.warehouses.filter(w => re.test(w)).length !== 1))) {
-    throw new Error(`Нужны ровно два склада, основной и коммерческий. Пришли: ${b.warehouses.join(', ')}. Уточните строку «Склады» в настройках скрипта.`);
+    throw new Error(`${need.length === 1 ? 'Нужен ровно один склад, трубопроката' : 'Нужны ровно два склада, основной и коммерческий'}. Пришли: ${b.warehouses.join(', ')}. Уточните строку «${need.length === 1 ? 'Склад труб' : 'Склады'}» в настройках скрипта.`);
   }
 
   const totals = b.warehouses.map((_, w) => b.items.reduce((n, i) => n + i[3][w], 0));
@@ -100,8 +103,37 @@ function pickItems(items, ownedCodes) {
   return items.filter(i => has(i) || ownedCodes.has(i[0].trim()) || !names.has(normNameLoose(i[1])));
 }
 
+/**
+ * Трубы: в 1С один размер бывает заведён несколько раз («ПФ Труба Ф16*0,5мм» и она же «пробный»),
+ * а карточка на сайте одна и берёт одну строку. Складываем метры одинаковых размеров.
+ * Код и название оставляем той позиции, чей код уже записан у карточки, иначе той, где метров больше.
+ */
+function mergeTubes(items, ownedCodes) {
+  const out = [], byKey = new Map();
+  for (const it of items) {
+    const key = keyOfName(it[1]);
+    if (!key) { out.push(it); continue; }
+    if (!byKey.has(key)) { byKey.set(key, []); out.push(key); }
+    byKey.get(key).push(it);
+  }
+  return out.map(x => {
+    if (typeof x !== 'string') return x;
+    const same = byKey.get(x);
+    const main = same.find(i => ownedCodes.has(i[0].trim())) || same.reduce((a, b) => (b[3][0] > a[3][0] ? b : a));
+    // Метры дробные: 0,1 + 0,2 не должно стать 0,30000000000000004
+    return [main[0], main[1], main[2], main[3].map((_, w) => Math.round(same.reduce((n, i) => n + i[3][w], 0) * 1000) / 1000), main[4]];
+  });
+}
+
+const isMeters = u => /^(м|метр\S*|м\.?\s*п|пог\S*\s*м\S*)\.?$/i.test(String(u).trim());
+
 /** Посылка → Excel в виде отчёта 1С. */
 function buildWorkbook(batch, items) {
+  // Трубы сайт читает из оборотной ведомости: остаток — дебет сальдо на конец периода
+  if (BASES[batch.base].report === 'turnover') {
+    return toFile(xlsx.utils.aoa_to_sheet([['Наименование', 'Код', 'Сальдо на конец периода'], ['', '', 'Дебет'], ['', '', 'Количество'],
+      ...items.map(i => [i[1].trim(), i[0].trim(), i[3][0]])]));
+  }
   // Make-in разбирается построчно: папка с суммой раздела стала бы там товаром, поэтому их не выводим
   const flat = !!BASES[batch.base].legacyParser;
   const root = { kids: new Map(), items: [] };
@@ -127,6 +159,9 @@ function buildWorkbook(batch, items) {
 
   const ws = xlsx.utils.aoa_to_sheet(rows);
   ws['!rows'] = levels.map(level => (level ? { level } : {}));
+  return toFile(ws);
+}
+function toFile(ws) {
   const wb = xlsx.utils.book_new();
   xlsx.utils.book_append_sheet(wb, ws, 'Остатки 1С');
   return xlsx.write(wb, { type: 'buffer', bookType: 'xlsx', compression: true });
@@ -147,6 +182,10 @@ function judge({ batch, result, before, after, baseline }) {
 
   if (batch.items.some(i => !i[0].trim() && i[3].some(q => q > 0))) out.push('У части товаров с остатком нет кода.');
   if (!result.matched) out.push('Ни один товар не совпал с карточками сайта.');
+  if (BASES[batch.base].unit) {
+    const odd = batch.items.filter(i => i[4] && !isMeters(i[4]) && i[3].some(q => q > 0));
+    if (odd.length) out.push(`Не в метрах: ${odd.slice(0, 3).map(i => `${i[1].trim()} (${i[4]})`).join(', ')}${odd.length > 3 ? ` и ещё ${odd.length - 3}` : ''}.`);
+  }
 
   const had   = [...before].filter(([, n]) => n > 0);
   const zeros = had.filter(([id]) => !(after.get(id) > 0)).length;
@@ -163,9 +202,10 @@ function judge({ batch, result, before, after, baseline }) {
 // ── Приём ───────────────────────────────────────────────────────────────────
 
 async function checkKey(base, key) {
-  const feed = isFeedBase(base) && key ? await StockFeed.findOne({ base }) : null;
-  if (!feed?.keyHash) return null;
-  return crypto.timingSafeEqual(Buffer.from(sha(key)), Buffer.from(feed.keyHash)) ? feed : null;
+  const feed = isFeedBase(base) && key ? await StockFeed.findOne({ base: keyBase(base) }) : null;
+  if (!feed?.keyHash || !crypto.timingSafeEqual(Buffer.from(sha(key)), Buffer.from(feed.keyHash))) return null;
+  // Режим, журнал и сравнение с прошлой посылкой у труб свои
+  return feed.base === base ? feed : StockFeed.findOneAndUpdate({ base }, { $set: { base } }, { new: true, upsert: true });
 }
 
 /** Загрузку откатили после включения — сама 1С её повторить не должна. */
@@ -202,7 +242,9 @@ async function handle(feed, raw, dryRun) {
 
   const cards = await Product.find({ isKit: { $ne: true } }, '_id stockByBase codeByBase').lean();
   const owned = new Set(cards.map(p => String(p.codeByBase?.[base] || '').trim()).filter(Boolean));
-  const file  = buildWorkbook(batch, pickItems(batch.items, owned));
+  const tubes = BASES[base].matchBy === 'tube';
+  const items = tubes ? mergeTubes(batch.items, owned) : pickItems(batch.items, owned);
+  const file  = buildWorkbook(batch, items);
   const fileName = `1С сама ${stamp(batch.readAt || new Date())}.xlsx`;
 
   // Два расчёта: первый находит переименования, второй — уже с прежним остатком у них.
@@ -245,7 +287,7 @@ async function handle(feed, raw, dryRun) {
     warehouses: batch.warehouses.map((name, w) => ({ name, total: Math.round(batch.totals[w] * 100) / 100 })),
     summary: {
       matched: result.matched, byCode: result.matchedBy.code, codeIssues: result.codeIssues.length,
-      codeLearned: result.codeLearned, ...result.preview,
+      codeLearned: result.codeLearned, ...result.preview, ...(tubes ? { mergedRows: batch.items.length - items.length } : {}),
     },
   }, status === 'preview' || status === 'blocked' ? file : null);
   if (status === 'blocked' && !stopped(prev)) await alertOwners(feed, run);
@@ -309,6 +351,7 @@ async function setMode(base, mode, user) {
 /** Новый ключ базы. Показывается один раз, прежний сразу перестаёт работать. */
 async function newKey(base) {
   if (!isFeedBase(base)) throw new Error('Для этой базы автообмен ещё не сделан');
+  if (keyBase(base) !== base) throw new Error(`Отдельный ключ не нужен: работает ключ «${BASES[keyBase(base)].label}».`);
   const key = crypto.randomBytes(24).toString('hex');
   await StockFeed.updateOne({ base }, { $set: { keyHash: sha(key), keyAt: new Date() } }, { upsert: true });
   return key;
@@ -318,9 +361,11 @@ async function overview() {
   return Promise.all(FEED_BASES.map(async base => {
     const feed = (await StockFeed.findOne({ base }).lean()) || { base, mode: 'preview' };
     const runs = await StockFeedRun.find({ base }).sort({ createdAt: -1 }).limit(10).lean();
+    const owner = keyBase(base) === base ? feed : await StockFeed.findOne({ base: keyBase(base) }).lean();
     return {
       base, label: BASES[base].label, mode: feed.mode, modeAt: feed.modeAt || null,
-      hasKey: !!feed.keyHash, keyAt: feed.keyAt || null, canAuto: !!feed.baseline,
+      hasKey: !!owner?.keyHash, keyAt: owner?.keyAt || null, keyOf: keyBase(base) === base ? '' : BASES[keyBase(base)].label, canAuto: !!feed.baseline,
+      hasPrices: BASES[base].priceTypes.length > 0,
       priceMode: feed.priceMode || 'ask', canAutoPrices: !!feed.priceBaseline,
       rhythm: rhythm(feed), heardAt: feed.heardAt || null, silent: isSilent(feed),
       paused: feed.mode === 'auto' && !!(await rolledBack(feed)), runs,
@@ -355,6 +400,9 @@ async function checkSilence(now = new Date()) {
   let told = 0;
   for (const feed of await StockFeed.find({ silentAt: null, everyHours: { $gt: 0 } }).lean()) {
     if (!isSilent(feed, now)) continue;
+    // Трубы шлёт тот же скрипт. Замолчал он весь — хватит одного сообщения, о Matkasym
+    const owner = keyBase(feed.base) === feed.base ? null : await StockFeed.findOne({ base: keyBase(feed.base) }).lean();
+    if (owner && isSilent(owner, now)) continue;
     // Отметку ставим условно: тиков два, внутренний и внешний, а сообщение нужно одно
     const claim = await StockFeed.updateOne({ base: feed.base, silentAt: null }, { $set: { silentAt: now } });
     if (!claim.modifiedCount) continue;
@@ -381,6 +429,8 @@ async function staleToday(dayStart) {
   for (const base of FEED_BASES) {
     const feed = feeds.find(f => f.base === base);
     if (feed?.silentAt) continue;
+    // Файл труб каждый день и раньше не просили
+    if (!feed && keyBase(base) !== base) continue;
     // Снимок делает любая записанная загрузка, даже если ни одно число не сдвинулось
     const done = await StockBackup.exists({ base, ...today })
       || await StockFeedRun.exists({ base, status: { $in: ['applied', 'unchanged'] }, ...today });
@@ -403,7 +453,9 @@ const HEAD = {
 function describe(run) {
   const s = run.summary || {};
   const lines = [HEAD[run.status] || ''];
-  for (const w of run.warehouses) lines.push(`  Склад «${w.name}»: ${w.total}`);
+  const unit = BASES[run.base]?.unit;
+  for (const w of run.warehouses) lines.push(`  Склад «${w.name}»: ${w.total}${unit ? ` ${unit}` : ''}`);
+  if (s.mergedRows) lines.push(`  Сложено позиций одного размера: ${s.mergedRows}`);
   lines.push(
     `  Товаров с остатком в 1С: ${run.stocked}`,
     `  Карточек нашлось: ${s.matched || 0}, из них по коду: ${s.byCode || 0}`,
@@ -440,6 +492,6 @@ async function tellOwners(text) {
 }
 
 module.exports = {
-  FEED_BASES, LIMITS, isFeedBase, parseBatch, pickItems, buildWorkbook, judge, describe,
+  FEED_BASES, LIMITS, isFeedBase, parseBatch, pickItems, mergeTubes, buildWorkbook, judge, describe,
   checkKey, receive, pendingRun, markApplied, setMode, newKey, overview, staleToday, checkSilence,
 };
