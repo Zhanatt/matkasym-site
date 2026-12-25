@@ -802,3 +802,17 @@ test('трубы: сервер замолчал — одно сообщение;
   s.state.feeds.find(f => f.base === 'tubes').mode = 'auto';
   assert.deepEqual(await labels(), ['Matkasym', 'Make-in', 'Matkasym Трубы']);
 });
+
+test('похожих строк несколько: спор не меняется от порядка строк в 1С, остаток прежний, пишем один раз', async () => {
+  const s = await stand([...cards(), card('щ', 'Электрощит этажный', { stockByBase: { matkasym: 1 }, inBase: { matkasym: true } })]);
+  const sizes = ['950х820х150 (4)', '900х900х150 (4)', '800х870х150 (4)'].map((n, i) => it(`Щ${i}`, `Электрощит этажный ${n}`, 0));
+  const w = list => { const x = world(); return { ...x, items: [...x.items, ...list] }; };
+  await s.exchange(w(sizes));
+  await s.applyByHand();
+  s.card('щ').stockByBase.matkasym = 1; s.card('щ').inBase.matkasym = true;
+  await s.feed.setMode('matkasym', 'auto', { name: 'Владелец' });
+  const a = await s.exchange(w(sizes)), b = await s.exchange(w([...sizes].reverse()));
+  assert.equal(stock(s, 'щ'), 1);
+  assert.deepEqual(b.run.disputes, a.run.disputes);
+  assert.match(b.run.disputes[0], /похожих строк в 1С несколько/);
+});

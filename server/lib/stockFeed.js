@@ -266,7 +266,7 @@ async function handle(feed, raw, dryRun) {
     status = reasons.length ? 'blocked' : same ? 'unchanged' : 'applied';
   }
   const prev = await lastRun(base);
-  const disputes = result.renameSuspects.filter(r => r.kept).map(r => `${r.card} → ${r.now}`);
+  const disputes = result.renameSuspects.filter(r => r.kept).map(r => (r.alike > 1 ? `${r.card}: похожих строк в 1С несколько, выберите сами` : `${r.card} → ${r.now}`));
 
   if (status === 'applied') {
     const fresh = result.renamed.length || disputes.join() !== (prev?.disputes || []).join();

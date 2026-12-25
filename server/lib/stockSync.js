@@ -209,7 +209,12 @@ function guessRenames(missing, freeRows, baseKey) {
 
   // Лучшие пары первыми, и каждый товар и каждая строка участвуют один раз:
   // иначе одна новая строка «переименовалась» бы сразу из трёх карточек.
-  pairs.sort((a, b) => b.score - a.score);
+  // При равном счёте — по названиям: порядок строк в посылках 1С каждый раз другой,
+  // и карточка без размера («Электрощит этажный») получала бы каждый раз новую пару.
+  const rowName = i => String(freeRows[i].name || freeRows[i].raw || '').trim();
+  const cmp = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
+  pairs.sort((a, b) => b.score - a.score || cmp(String(a.p._id), String(b.p._id))
+    || cmp(rowName(a.i), rowName(b.i)) || cmp(String(freeRows[a.i].code || ''), String(freeRows[b.i].code || '')));
   const usedP = new Set(), usedI = new Set();
   const out = [];
   for (const { score, p, i } of pairs) {
@@ -217,6 +222,8 @@ function guessRenames(missing, freeRows, baseKey) {
     if (usedP.has(pid) || usedI.has(i)) continue;
     usedP.add(pid); usedI.add(i);
     const row = freeRows[i];
+    // Сколько разных названий 1С похожи на карточку одинаково: больше одного — это не догадка, а жребий
+    const alike = new Set(pairs.filter(x => x.p === p && x.score === score && (x.i === i || !usedI.has(x.i))).map(x => normName(rowName(x.i)))).size;
     out.push({
       id:    pid,
       card:  p.fullName || p.name || '',
@@ -227,6 +234,7 @@ function guessRenames(missing, freeRows, baseKey) {
       code:  row.code || '',
       line:  row.line,       // строка файла — по ней пару связывают прямо в предпросмотре
       score: Math.round(score * 100),
+      alike,
     });
   }
   return out;

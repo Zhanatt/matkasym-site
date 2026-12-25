@@ -75,7 +75,7 @@ export default function StockPreviewDecisions({ data, value, onChange }) {
           </div>
           {suspects.map(s => (
             <Row key={'s' + s.id} id={s.id} title={s.card} was={s.was}
-              note={<>В файле есть: <b>{s.now}</b> · {s.stock} шт.{s.code ? ` · код ${s.code}` : ''} · похоже на {s.score}%</>}>
+              note={<>В файле есть: <b>{s.now}</b> · {s.stock} шт.{s.code ? ` · код ${s.code}` : ''} · похоже на {s.score}%{s.alike > 1 && <b> · так же похожи ещё {s.alike - 1}, проверьте размер</b>}</>}>
               <button type="button" style={btn(isLink(s.id, s.line))} onClick={() => link(s.id, s.line, s.now)}>
                 Это он, поставить {s.stock} шт.
               </button>
