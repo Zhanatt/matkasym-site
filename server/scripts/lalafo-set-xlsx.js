@@ -248,7 +248,7 @@ async function kyrgyzText(p) {
 
   const file = path.join(os.homedir(), 'Desktop', `Лалафо_${NUM}_${LABEL.replace(/\s+/g, '_')}.xlsx`);
   // bookSST — таблица общих строк: без неё текст пишется прямо в ячейки, и
-  // чужие импортёры такой файл читают как пустой (см. routes/social.js).
+  // чужие импортёры такой файл читают как пустой (см. routes/lalafo.js).
   xlsx.writeFile(wb, file, { bookSST: true });
 
   console.log(`Сет ${SET}: подходящих товаров ${products.length}, строк в файле ${rows.length}`);
