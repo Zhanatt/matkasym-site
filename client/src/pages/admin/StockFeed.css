@@ -18,6 +18,7 @@
 .feed-btn--red  { background: #c0392b; border-color: #c0392b; color: #fff; }
 .feed-btn--undo { border-color: #e74c3c; color: #c0392b; }
 .feed-link { background: none; border: none; padding: 4px 0; font: inherit; font-size: 13px; font-weight: 700; color: #1d4ed8; cursor: pointer; text-align: left; }
+.feed-item-end .feed-link { white-space: nowrap; }
 .feed-x { background: none; border: none; font-size: 20px; line-height: 1; padding: 4px 8px; opacity: .5; cursor: pointer; }
 .feed-fold { display: flex; gap: 10px; align-items: center; width: 100%; background: none; border: none; padding: 0; font: inherit; color: inherit; text-align: left; cursor: pointer; }
 .feed-fold .feed-note { display: block; }
@@ -64,6 +65,7 @@
 /* Телефон: кнопки под палец, строки товара в столбик */
 @media (max-width: 640px) {
   .feed-card { padding: 14px; }
+  .feed-run .feed-grow { flex: 1 1 100%; }
   .feed-btn { min-height: 42px; }
   .feed-wait > .feed-row > .feed-btn, .feed-settings .feed-btn { flex: 1 1 100%; }
   .feed-settings .feed-grow { flex: 1 1 100%; }
