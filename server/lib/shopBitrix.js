@@ -103,7 +103,7 @@ function dealComments({ product, request, tgUser }) {
     `Товар: ${request.snapshot.name}`,
     request.snapshot.sku ? `Артикул: ${request.snapshot.sku}` : '',
     `Количество: ${request.qty}`,
-    `Цена в приложении: ${request.snapshot.price} сом`,
+    `Цена в приложении: ${request.snapshot.price > 0 ? `${request.snapshot.price} сом` : 'по запросу'}`,
     `Остаток на момент заявки: ${request.snapshot.stock} шт.`,
     '',
     `Клиент: ${request.customer.name || tgUser?.name || '—'}`,

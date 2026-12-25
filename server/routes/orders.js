@@ -15,6 +15,7 @@ router.post('/', protect, async (req, res) => {
     for (const item of items) {
       const product = await Product.findById(item.product);
       if (!product) return res.status(404).json({ message: `Товар ${item.product} не найден` });
+      if (!(product.price > 0)) return res.status(400).json({ message: `У товара «${product.fullName || product.name}» сейчас нет цены, уточните её у менеджера` });
       orderItems.push({ product: product._id, name: product.fullName, price: product.price, qty: item.qty });
       total += product.price * item.qty;
     }

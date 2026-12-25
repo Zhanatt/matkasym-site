@@ -91,7 +91,7 @@ function Page({ owner }) {
       last?.state === 'expired' && <Row key={last._id} title={`${f.label}: остатки устарели`} text="Отправьте из 1С ещё раз." />,
       open && <Row key={open._id} bad={open.state === 'blocked'} title={`Остатки ${f.label}`} n={open.summary?.changed} text={open.state === 'blocked' ? 'нужно проверить' : ''}
         button="Посмотреть" main busy={busy} onClick={() => openRun(f, open)} />,
-      prices && <Row key={prices._id + 'c'} title={`Цены ${f.label}`} n={prices.prices.changed} button="Посмотреть" main busy={busy} onClick={() => { setResult(null); setPriceRun(prices._id); }} />,
+      prices && <Row key={prices._id + 'c'} title={`Цены ${f.label}`} n={prices.prices.changed} text={priceNote(prices.prices)} button="Посмотреть" main busy={busy} onClick={() => { setResult(null); setPriceRun(prices._id); }} />,
     ].filter(Boolean);
   });
 
@@ -132,11 +132,18 @@ function Page({ owner }) {
       <StockPreviewModal {...stock} />
       {owner && priceRun && (
         <FeedPriceList runId={priceRun} onClose={() => { setPriceRun(null); load(); }}
-          onDone={r => { setPriceRun(null); load(); show({ ok: true, msg: `✅ Записано цен: ${r.written}${r.skipped ? `. Пропущено, цену успели поменять: ${r.skipped}` : ''}` }); }} />
+          onDone={r => { setPriceRun(null); load(); show({ ok: true, msg: `✅ Записано цен: ${r.written}${r.cleared ? `, стало пусто: ${r.cleared}` : ''}${r.kept ? `, осталась цена сайта: ${r.kept}` : ''}${r.skipped ? `. Пропущено, цену успели поменять: ${r.skipped}` : ''}` }); }} />
       )}
     </div>
   );
 }
+
+// Сколько цен исчезнет, видно до открытия списка; причины остановки — в самом списке
+const priceNote = p => {
+  const gone = (p.clear || 0) + (p.lost || 0);
+  if (gone) return `станет пусто: ${gone}`;
+  return p.changed ? '' : p.reasons?.length ? 'нужно проверить' : 'подтвердите';
+};
 
 // Одна строка — одно дело: название, число, кнопка
 function Row({ title, n, text, bad, main, button, to, busy, onClick, children }) {

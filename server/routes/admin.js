@@ -47,7 +47,7 @@ const stockFeed    = require('../lib/stockFeed');
 const stockReview  = require('../lib/stockReview');
 const productDrafts = require('../lib/productDrafts');
 const { openDrafts } = require('../lib/drafts');
-const { findPrice, priceUpdate } = require('../lib/prices');
+const { excelClears, findPrice, priceUpdate } = require('../lib/prices');
 const { setMatch, viewForSet, SET_VIEW_FIELDS } = require('../lib/setView');
 const { attachUrnVolume } = require('../lib/urnVolume');
 const { BRIEF_FIELDS, attachKitPrices } = require('../lib/productBrief');
@@ -2315,8 +2315,8 @@ router.post('/confirm-nomenclature', editor, openDrafts, async (req, res) => {
 // У каждой базы свой прайс: пишем в pricesByBase[base][type]. Цена «своей» базы товара
 // дополнительно дублируется в price/priceWholesale/... — на них завязан остальной сайт:
 // карточки, каталог, PDF, посты и буферный запас читают старое поле, а не pricesByBase.
-// Своя база — по бренду: SHAAR продаётся по прайсам Matkasym, HOME — по прайсам Make-in
-// (writesShowcasePrice в lib/stockBases.js). Прайс Q-top старое поле не трогает
+// Своя база — по бренду и типу цены: у SHAAR всё из Matkasym, у HOME розничная и оптовая
+// из Make-in, дилерская из Matkasym (writesShowcasePrice в lib/stockBases.js). Прайс Q-top старое поле не трогает
 // никогда: он в тенге, а витрина читает его как сомы.
 router.post('/upload-prices', editor, upload.single('file'), openDrafts, async (req, res) => {
   if (!req.file) return res.status(400).json({ error: 'Файл не загружен' });
@@ -2357,15 +2357,20 @@ router.post('/upload-prices', editor, upload.single('file'), openDrafts, async (
       ({ priceMap, priceByCode } = parsePriceRows(rows, type, normName, getText));
     }
 
-    const products = await Product.find({}, `_id fullName name sku brand pricesByBase inBase nameByBase codeByBase priceUndefined ${field || ''}`);
+    const products = await Product.find({}, `_id fullName name sku brand pricesByBase inBase nameByBase codeByBase priceUndefined isKit ${field || ''}`);
     const cardNames = new Set(products.map(p => normName(p.fullName || p.name || '')));
     let matched = 0, skipped = 0;
     const ops = [];
     const priceLogDocs = [];
+    const found = new Map(products.map(p => [String(p._id), findPrice(p, baseKey, { priceMap, priceByCode, cardNames })]).filter(([, v]) => v !== undefined));
+    // Нет цены в прайсе своей базы — на карточке пусто
+    const { clear, why: clearNote } = excelClears(products, baseKey, type, found);
+    clear.forEach(p => found.set(String(p._id), 0));
     for (const p of products) {
-      const newPrice = findPrice(p, baseKey, { priceMap, priceByCode, cardNames });
+      const newPrice = found.get(String(p._id));
       if (newPrice === undefined) { skipped++; continue; }
-      const oldPrice = Number(p.pricesByBase?.[baseKey]?.[type]) || 0;
+      // У пропавшей цены прежняя — та, что стояла на карточке: прайс базы мог быть и пустым
+      const oldPrice = Number(newPrice === 0 ? p[field] : p.pricesByBase?.[baseKey]?.[type]) || 0;
       const set      = priceUpdate(p, baseKey, type, newPrice);
       ops.push({ updateOne: { filter: { _id: p._id }, update: { $set: set } } });
       if (newPrice !== oldPrice) {
@@ -2382,7 +2387,7 @@ router.post('/upload-prices', editor, upload.single('file'), openDrafts, async (
           changedBy:   req.user ? { id: req.user._id, name: req.user.name, email: req.user.email } : {},
         });
       }
-      matched++;
+      if (newPrice > 0) matched++;
     }
     if (ops.length) await Product.bulkWrite(ops, { ordered: false });
 
@@ -2399,7 +2404,7 @@ router.post('/upload-prices', editor, upload.single('file'), openDrafts, async (
     res.json({
       success: true, base: baseKey, baseLabel: BASES[baseKey].label,
       type, typeLabel: PRICE_TYPES[type].label, currency: currencyOf(baseKey, type),
-      matched, skipped,
+      matched, skipped, cleared: clear.length, clearNote,
     });
   } catch (e) {
     res.status(500).json({ error: 'Ошибка обработки файла: ' + e.message });

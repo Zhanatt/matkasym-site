@@ -150,7 +150,7 @@ export default function AdminDashboard() {
     try {
       const r = await adminUploadPrices(file, type, stockBase, pct => setProgress(type, pct));
       const d = r.data;
-      setSyncResult({ ok: true, msg: `✅ ${d.typeLabel} базы «${d.baseLabel}» обновлены (${currencyOf(stockBase, type)}) — совпало: ${d.matched}, пропущено: ${d.skipped}` });
+      setSyncResult({ ok: true, msg: `✅ ${d.typeLabel} базы «${d.baseLabel}» обновлены (${currencyOf(stockBase, type)}) — совпало: ${d.matched}, пропущено: ${d.skipped}${d.cleared ? `, в прайсе цены нет, на карточке теперь пусто: ${d.cleared}` : ''}${d.clearNote ? `. Внимание: ${d.clearNote}` : ''}` });
     } catch (err) {
       setSyncResult({ ok: false, error: err?.response?.data?.error || 'Ошибка загрузки' });
     } finally {
