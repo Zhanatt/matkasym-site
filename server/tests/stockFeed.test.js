@@ -712,13 +712,40 @@ test('трубы: ноль — это ноль, похожая по размер
   assert.deepEqual(r.tubes.run.disputes, []);
 });
 
-test('трубы: не в метрах, два склада, нет склада — остаются прежние, остальное проходит', async () => {
+test('трубы: одна позиция не в метрах — остальные проходят, её карточка прежняя, руками тоже', async () => {
+  const s = await tubeStand();
+  await s.both(tubeWorld()); await s.applyTubes();
+  await s.feed.setMode('tubes', 'auto');
+  const odd = TUBES.map((t, i) => (i === 3 ? { ...t, unit: 'шт', qty: { [TEN]: 11 } } : i === 0 ? { ...t, qty: { [TEN]: 26000 } } : t))
+    .concat(tube('пр', 'Профтруба 40*40*0,9, L=530 мм (левая труба)', 40, { unit: 'шт' }));
+  let r = await s.both(tubeWorld(odd));
+  assert.equal(r.tubes.status, 'applied', r.tubes.text);
+  assert.deepEqual(meters(s), { t25: 26000, t16: 121, o31: 60, t19: 0 }, 'овальная в штуках не стала ни 11, ни нулём');
+  assert.match(r.tubes.text, /Не в метрах, не взяты, остаток на сайте прежний: 2\n {4}ПФ Профиль 31x15\*0,9мм \(полуовальный\): 11 шт/);
+  assert.match(r.tubes.text, /Товаров с остатком в 1С: 4\n/);
+  assert.match(r.script.out, /Не в метрах: ПФ Профиль 31x15\*0,9мм \(полуовальный\), 11 шт; Профтруба/);
+  await s.feed.setMode('tubes', 'preview');
+  s.card('o31').stockByBase.tubes = 55;
+  await s.both(tubeWorld(odd)); await s.applyTubes();
+  assert.equal(s.card('o31').stockByBase.tubes, 55, 'и при «Применить» прежний');
+  // Тот же размер есть и в метрах: берём метры, штуки к ним не прибавляем
+  await s.both(tubeWorld([...odd, tube('0009', 'ПФ Профиль 31x15*0,9мм полуовальный', 70)])); await s.applyTubes();
+  assert.equal(s.card('o31').stockByBase.tubes, 70);
+});
+
+test('трубы: остаток без товара назван в проверке и в посылку не входит', () => {
+  const w = tubeWorld([...TUBES, { code: null, name: null, path: [], qty: { [TEN]: 5070 } }]);
+  const r = runScript({ mode: 'check', world: w, settings: { 'Склад труб': undefined } });
+  assert.match(r.out, /продажи»: 26306\.65\n/);
+  assert.match(r.out, /Не идёт, без товара на «10\.Склад трубопроката для продажи»: 5070/);
+});
+
+test('трубы: два склада или нет склада — остаются прежние, остальное проходит', async () => {
   const s = await tubeStand();
   await s.both(tubeWorld()); await s.applyTubes();
   await s.feed.setMode('tubes', 'auto');
   const kept = meters(s);
-  let r = await s.both(tubeWorld([{ ...TUBES[0], unit: 'шт' }, ...TUBES.slice(1)]));
-  assert.equal(r.tubes.status, 'blocked'); assert.match(r.tubes.text, /Не в метрах: ПФ Труба Ф25\*0,9мм \(шт\)/);
+  let r;
   r = await s.both(tubeWorld([...TUBES, { ...TUBES[1], qty: { '12.Склад трубопроката брак': 5 } }]));
   assert.equal(r.tubes.status, 'failed'); assert.match(r.tubes.text, /ровно один склад.*«Склад труб»/);
   for (const w of [world(), { ...world(), tubes: 'Нарушение прав доступа' }, tubeWorld([])]) {

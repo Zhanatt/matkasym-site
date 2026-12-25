@@ -306,8 +306,9 @@ async function runUpload(buffer, baseKey, user, opts) {
   // Трубы связываются по геометрии («Круглая|25|0.9»), а не по имени: в 1С они
   // называются «ПФ Труба Ф25*0,9мм», в каталоге — «Труба круглая 25×0,9».
   const tubeMap = new Map();
+  let skipped = [];      // строки ведомости не в метрах
   if (BASES[baseKey].report === 'turnover') {
-    ({ stockMap, allRows, hasCode } = parseTurnoverRows(rows, normName, getText));
+    ({ stockMap, allRows, skipped, hasCode } = parseTurnoverRows(rows, normName, getText));
     warehouses = ['Склад трубопроката'];
     for (const row of stockMap.values()) {
       const key = keyOfName(row.name);
@@ -360,6 +361,10 @@ async function runUpload(buffer, baseKey, user, opts) {
     file: { stockMap, looseMap, skuMap, tubeMap, allRows, hasSku, hasCode },
   });
   const keepIds = new Set((opts.keepIds || []).map(String));
+  const skipKeys = new Set(skipped.map(r => keyOfName(r.name)).filter(Boolean)), skipCodes = new Set(skipped.map(r => r.code).filter(Boolean));
+  if (skipped.length) for (const p of products) {
+    if (skipKeys.has(keyOfName(p.fullName || p.name || '')) || skipCodes.has(codeOf(p, baseKey))) keepIds.add(String(p._id));
+  }
   let skuLearned = 0, codeLearned = 0, kept = 0;
   let matched = 0, zeroed = 0, buffersUpdated = 0, pricesUpdated = 0;
   // Номенклатуру в 1С переименовывают на ходу. Связь по артикулу это переживает,

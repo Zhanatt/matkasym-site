@@ -469,16 +469,18 @@ function readTubes(ib, s, got, now) {
   try {
     var own = { 'Счета': s[TUBE_ACC] || TUBE_ACC_DEF, 'Склады': store };
     own[BASE] = 'tubes';
-    var t = readStock(ib, own, now, true), b = t.batch, meters = 0;
+    var t = readStock(ib, own, now, true), b = t.batch, meters = 0, odd = [];
     if (!b.warehouses.length) throw fail('на счёте ' + own['Счета'] + ' нет остатков склада «' + store + '»');
     each(b.items, function (it) {
       var i = got.indexOf(it[0], it[1]);
       if (i !== undefined) it[4] = got.batch.items[i][4];      // единицы уже прочитаны вместе со справочником
-      if (it[4] === 'м') meters++;
+      if (it[4] === 'м') meters++; else odd.push(it[1] + ', ' + round2(it[3][0]) + ' ' + (it[4] || 'без единицы'));
     });
     var lines = ['Трубы, отдельной посылкой: счёт ' + own['Счета']];
     each(b.warehouses, function (w, i) { lines.push('  Склад «' + w + '»: ' + round2(b.check.totals[i])); });
     lines.push('  Позиций с остатком: ' + b.items.length + ', из них в метрах: ' + meters);
+    if (odd.length) lines.push('  Не в метрах: ' + odd.slice(0, 5).join('; ') + (odd.length > 5 ? ' и ещё ' + (odd.length - 5) : ''));
+    each(t.other, function (x) { if (/^без товара/.test(x)) lines.push('  Не идёт, ' + x); });
     return { lines: lines, batch: b, stores: b.warehouses };
   } catch (e) {
     return { lines: ['Трубы не прочитаны, остальным остаткам это не мешает: ' + errText(e)], stores: [] };

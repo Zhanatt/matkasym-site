@@ -122,6 +122,7 @@ export default function StockFeedPanel({ onOpen, reload }) {
               {r.summary && <>изменится {r.summary.changed}, в ноль {r.summary.toZero}, с остатком в 1С {r.stocked}</>}
               {r.appliedBy && <> · записал(а) {r.appliedBy}</>}
               {r.disputes?.length > 0 && <div style={{ color: '#b45309' }}>Похоже на переименование, остаток прежний: {r.disputes.join('; ')}</div>}
+              {r.skipped?.length > 0 && <div style={{ color: '#b45309' }}>Не в метрах, не взяты, остаток прежний: {r.skipped.join('; ')}</div>}
               {r.reasons?.map(x => <div key={x} style={{ color: '#c0392b' }}>{x}</div>)}
               <PriceLine p={r.prices} />
             </span>

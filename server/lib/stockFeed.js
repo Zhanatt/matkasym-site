@@ -112,7 +112,7 @@ function mergeTubes(items, ownedCodes) {
   const out = [], byKey = new Map();
   for (const it of items) {
     const key = keyOfName(it[1]);
-    if (!key) { out.push(it); continue; }
+    if (!key || notMeters(it)) { out.push(it); continue; }
     if (!byKey.has(key)) { byKey.set(key, []); out.push(key); }
     byKey.get(key).push(it);
   }
@@ -125,14 +125,16 @@ function mergeTubes(items, ownedCodes) {
   });
 }
 
-const isMeters = u => /^(м|метр\S*|м\.?\s*п|пог\S*\s*м\S*)\.?$/i.test(String(u).trim());
+// Без единицы считаем метрами, как и раньше: остаток труб ведут в них
+const isMeters  = u => /^(м|метр\S*|м\.?\s*п|пог\S*\s*м\S*)\.?$/i.test(String(u).trim());
+const notMeters = it => !!String(it[4] || '').trim() && !isMeters(it[4]);
 
 /** Посылка → Excel в виде отчёта 1С. */
 function buildWorkbook(batch, items) {
   // Трубы сайт читает из оборотной ведомости: остаток — дебет сальдо на конец периода
   if (BASES[batch.base].report === 'turnover') {
-    return toFile(xlsx.utils.aoa_to_sheet([['Наименование', 'Код', 'Сальдо на конец периода'], ['', '', 'Дебет'], ['', '', 'Количество'],
-      ...items.map(i => [i[1].trim(), i[0].trim(), i[3][0]])]));
+    return toFile(xlsx.utils.aoa_to_sheet([['Наименование', 'Код', 'Не в метрах', 'Сальдо на конец периода'], ['', '', '', 'Дебет'], ['', '', '', 'Количество'],
+      ...items.map(i => [i[1].trim(), i[0].trim(), notMeters(i) ? i[4] : '', i[3][0]])]));
   }
   // Make-in разбирается построчно: папка с суммой раздела стала бы там товаром, поэтому их не выводим
   const flat = !!BASES[batch.base].legacyParser;
@@ -182,10 +184,6 @@ function judge({ batch, result, before, after, baseline }) {
 
   if (batch.items.some(i => !i[0].trim() && i[3].some(q => q > 0))) out.push('У части товаров с остатком нет кода.');
   if (!result.matched) out.push('Ни один товар не совпал с карточками сайта.');
-  if (BASES[batch.base].unit) {
-    const odd = batch.items.filter(i => i[4] && !isMeters(i[4]) && i[3].some(q => q > 0));
-    if (odd.length) out.push(`Не в метрах: ${odd.slice(0, 3).map(i => `${i[1].trim()} (${i[4]})`).join(', ')}${odd.length > 3 ? ` и ещё ${odd.length - 3}` : ''}.`);
-  }
 
   const had   = [...before].filter(([, n]) => n > 0);
   const zeros = had.filter(([id]) => !(after.get(id) > 0)).length;
@@ -244,6 +242,9 @@ async function handle(feed, raw, dryRun) {
   const owned = new Set(cards.map(p => String(p.codeByBase?.[base] || '').trim()).filter(Boolean));
   const tubes = BASES[base].matchBy === 'tube';
   const items = tubes ? mergeTubes(batch.items, owned) : pickItems(batch.items, owned);
+  // Одна позиция в штуках не повод держать все трубы: её строку пропускаем, остаток карточки прежний
+  const odd = tubes ? items.filter(notMeters) : [];
+  batch.stocked -= odd.filter(i => i[3].some(q => q > 0)).length;
   const file  = buildWorkbook(batch, items);
   const fileName = `1С сама ${stamp(batch.readAt || new Date())}.xlsx`;
 
@@ -284,6 +285,7 @@ async function handle(feed, raw, dryRun) {
 
   const run = await saveRun(feed, {
     ...prices, status, reasons, readAt: batch.readAt, stocked: batch.stocked, disputes, backupId,
+    skipped: odd.map(i => `${i[1].trim()}: ${i[3][0]} ${i[4]}`),
     warehouses: batch.warehouses.map((name, w) => ({ name, total: Math.round(batch.totals[w] * 100) / 100 })),
     summary: {
       matched: result.matched, byCode: result.matchedBy.code, codeIssues: result.codeIssues.length,
@@ -466,6 +468,10 @@ function describe(run) {
   if (run.disputes.length) {
     lines.push(`  Похоже на переименование, остаток оставлен прежним: ${run.disputes.length}`);
     for (const d of run.disputes.slice(0, 10)) lines.push(`    ${d}`);
+  }
+  if (run.skipped?.length) {
+    lines.push(`  Не в метрах, не взяты, остаток на сайте прежний: ${run.skipped.length}`);
+    for (const x of run.skipped.slice(0, 10)) lines.push(`    ${x}`);
   }
   for (const r of run.reasons) lines.push(`  ! ${r}`);
   lines.push(...describePrices(run.prices));

@@ -38,6 +38,7 @@ const stockFeedRunSchema = new Schema({
   stocked:   { type: Number, default: 0 },
   warehouses: [{ _id: false, name: String, total: Number }],
   summary:   { type: Schema.Types.Mixed, default: null },
+  skipped:   [String],                 // трубы не в метрах: строку не взяли, остаток карточки прежний
   disputes:  [String],                 // «название карточки → строка 1С»: остаток оставлен прежним
   file:      { type: Buffer, select: false },   // тот же лист, что грузят руками; только у последней посылки
   hasFile:   { type: Boolean, default: false },
