@@ -32,6 +32,7 @@ import AdminSupplyLayout from './pages/admin/AdminSupplyLayout';
 import AdminRequestsLayout from './pages/admin/AdminRequestsLayout';
 import AdminReceiveAlerts from './pages/admin/AdminReceiveAlerts';
 import AdminPendingReceive from './pages/admin/AdminPendingReceive';
+import AdminStockFeed     from './pages/admin/AdminStockFeed';
 import AdminShopRequests  from './pages/admin/AdminShopRequests';
 import AdminLinks         from './pages/admin/AdminLinks';
 
@@ -74,6 +75,7 @@ export default function AdminRoutes() {
         <Route path="drawings" element={<AdminDrawings />} />
         <Route path="site-changes" element={<AdminSiteChanges />} />
         <Route path="links" element={<AdminLinks />} />
+        <Route path="stock-feed" element={<AdminStockFeed />} />
         <Route element={<AdminSalesLayout />}>
           <Route path="sales-chart"          element={<AdminSalesChart />} />
           <Route path="sales-chart/:setSlug" element={<AdminSetSalesChart />} />

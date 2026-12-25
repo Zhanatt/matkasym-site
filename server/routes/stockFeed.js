@@ -1,12 +1,13 @@
 /**
  * Автообмен остатками с 1С. Правила — lib/stockFeed.js, скрипт для сервера 1С — server/1c/ostatki.js.
  *   hook  — POST /api/stock-feed/:base[?dryRun=1], сюда шлёт скрипт (заголовок x-feed-key)
- *   admin — /api/admin/stock-feed, настройка и журнал; только владелец
+ *   admin — /api/admin/stock-feed: журнал и разбор — владелец и дизайнер; ключи, режимы и цены — только владелец
  */
 const express = require('express');
-const { protect, admin } = require('../middleware/auth');
+const { protect, admin, stockFeed } = require('../middleware/auth');
 const feed = require('../lib/stockFeed');
 const prices = require('../lib/feedPrices');
+const review = require('../lib/stockReview');
 
 const hook = express.Router();
 
@@ -31,22 +32,32 @@ hook.post('/:base', async (req, res, next) => {
 });
 
 const router = express.Router();
-router.use(protect, admin);
+router.use(protect, stockFeed);
+const isOwner = req => req.user.role === 'owner';
 const run = fn => async (req, res) => {
   try { res.json(await fn(req)); } catch (e) { res.status(400).json({ error: e.message }); }
 };
 
-router.get('/', run(() => feed.overview()));
-router.post('/:base/mode', run(async req => { await feed.setMode(req.params.base, req.body?.mode, req.user); return { ok: true }; }));
-router.post('/:base/key',  run(async req => ({ key: await feed.newKey(req.params.base) })));
-// Цены: в списке оптовые и дилерские, поэтому, как и весь раздел, только владелец
-router.post('/:base/price-mode', run(async req => { await prices.setPriceMode(req.params.base, req.body?.mode); return { ok: true }; }));
-router.get('/runs/:id/prices', run(req => prices.priceList(req.params.id)));
-router.post('/runs/:id/prices', run(req => {
+router.get('/', run(req => feed.overview({ full: isOwner(req) })));
+router.get('/waiting', run(async req => ({ count: await feed.waitingCount({ full: isOwner(req) }) })));
+
+// Разбор после записи остатков. Сами решения по товарам — в routes/admin.js (nomenclature-name,
+// link-stock-item, confirm-stock-items), они же убирают строку отсюда
+router.get('/review', run(() => review.overview()));
+router.post('/review/:base/hide',    run(async req => { await review.hide(req.params.base, req.body); return { ok: true }; }));
+router.post('/review/:base/unhide',  run(async req => { await review.unhide(req.params.base, req.body); return { ok: true }; }));
+router.post('/review/:base/not-same', run(async req => { await review.suspectDone(req.params.base, req.body?.id); return { ok: true }; }));
+
+router.post('/:base/mode', admin, run(async req => { await feed.setMode(req.params.base, req.body?.mode, req.user); return { ok: true }; }));
+router.post('/:base/key',  admin, run(async req => ({ key: await feed.newKey(req.params.base) })));
+// Цены: в списке оптовые и дилерские, пишет их только владелец
+router.post('/:base/price-mode', admin, run(async req => { await prices.setPriceMode(req.params.base, req.body?.mode); return { ok: true }; }));
+router.get('/runs/:id/prices', admin, run(req => prices.priceList(req.params.id)));
+router.post('/runs/:id/prices', admin, run(req => {
   if (!Array.isArray(req.body?.accept)) throw new Error('Нет списка цен');
   return prices.applyPrices(req.params.id, req.body.accept.map(String), req.user);
 }));
-router.post('/runs/:id/prices/undo', run(req => prices.undoPrices(req.params.id, req.user)));
+router.post('/runs/:id/prices/undo', admin, run(req => prices.undoPrices(req.params.id, req.user)));
 // Лист посылки — дальше он идёт обычной загрузкой Excel с предпросмотром и решениями
 router.get('/runs/:id/file', async (req, res) => {
   try {

@@ -774,7 +774,7 @@ test('трубы: ключ общий, прежний сайт отвечает 
   assert.equal((await s.feed.checkKey('tubes', s.key)).base, 'tubes');
   assert.equal(await s.feed.checkKey('tubes', 'не тот'), null);
   await assert.rejects(s.feed.newKey('tubes'), /ключ «Matkasym»/);
-  const o = (await s.feed.overview()).find(f => f.base === 'tubes');
+  const o = (await s.feed.overview({ full: true })).find(f => f.base === 'tubes');
   assert.deepEqual([o.hasKey, o.keyOf, o.hasPrices], [true, 'Matkasym', false]);
 
   const site = tubes => q => ({ status: 200, headers: { 'X-Feed-Status': /tubes/.test(q.url) ? tubes : 'applied' }, body: 'ответ' });

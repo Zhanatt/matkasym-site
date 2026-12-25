@@ -2,14 +2,16 @@ import { useState, useEffect, useRef } from 'react';
 import { NavLink, Outlet, useNavigate, useLocation, Navigate } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
 import { FrontmenProvider } from '../../context/FrontmenContext';
-import { adminStats, adminGetNewsUnread, adminGetTelegramLink, adminUnlinkTelegram, adminGetReceiveAlertsCount, adminGetPendingReceiveCount, adminGetTechRequestCount } from '../../api';
-import { canEnterAdmin, KONSTRUKTOR, DRAWING_ROLES, konstruktorCanOpen } from '../../constants/roles';
+import { adminStats, adminGetNewsUnread, adminGetTelegramLink, adminUnlinkTelegram, adminGetReceiveAlertsCount, adminGetPendingReceiveCount, adminGetTechRequestCount, adminStockFeedWaiting } from '../../api';
+import { canEnterAdmin, KONSTRUKTOR, DRAWING_ROLES, STOCK_FEED_ROLES, canOpenStockFeed, konstruktorCanOpen } from '../../constants/roles';
 import './Admin.css';
 
 const NAV_ALL = [
   { to: '/admin',          label: 'Дашборд',             icon: '◻', end: true, roles: ['owner','editor','viewer','navigator','warehouse','designer'] },
   { to: '/admin/sets',     label: 'Каталог',             icon: '🗂', roles: ['owner','editor','viewer','navigator','designer','konstruktor'] },
   { to: '/admin/pending-receive', label: 'Склад', icon: '📦', roles: ['owner','editor','warehouse','viewer','navigator','purchaser','designer'], badge: 'pending_receive' },
+  // Посылки 1С и их разбор: владелец и дизайнер
+  { to: '/admin/stock-feed', label: 'Обмен с 1С', icon: '🔄', roles: STOCK_FEED_ROLES, badge: 'stock_feed' },
   // Короткие ссылки для био Instagram со счётчиком переходов
   { to: '/admin/links',    label: 'Ссылки',              icon: '🔗', roles: ['owner','editor','designer'] },
   { to: '/admin/shop-requests', label: 'Заявки', icon: '🛍', roles: ['owner','editor','viewer','navigator','designer'], badge: 'tech_requests' },
@@ -33,6 +35,7 @@ export default function AdminLayout() {
   const [alertsCount,  setAlertsCount]  = useState(0);
   const [pendingReceiveCount, setPendingReceiveCount] = useState(0);
   const [techRequestCount, setTechRequestCount] = useState(0);
+  const [feedCount,    setFeedCount]    = useState(0);
   const [tgLink,       setTgLink]       = useState('');
   const [tgConnected,  setTgConnected]  = useState(false);
   const [tgBannerDismissed, setTgBannerDismissed] = useState(
@@ -53,11 +56,15 @@ export default function AdminLayout() {
       adminGetReceiveAlertsCount().then(r => setAlertsCount(r.data.count || 0)).catch(() => {});
       adminGetPendingReceiveCount().then(r => setPendingReceiveCount(r.data.count || 0)).catch(() => {});
       adminGetTechRequestCount().then(r => setTechRequestCount(r.data.newCount || 0)).catch(() => {});
+      if (canOpenStockFeed(user.role)) adminStockFeedWaiting().then(r => setFeedCount(r.data.count || 0)).catch(() => {});
     };
     load();
     adminGetTelegramLink().then(r => { setTgLink(r.data.link); setTgConnected(r.data.connected); }).catch(() => {});
     const id = setInterval(load, 60_000);
-    return () => clearInterval(id);
+    // Разобрали посылку на странице обмена — счётчик в меню меняется сразу
+    const onFeed = e => setFeedCount(e.detail);
+    window.addEventListener('stock-feed-waiting', onFeed);
+    return () => { clearInterval(id); window.removeEventListener('stock-feed-waiting', onFeed); };
   }, [!!user]);
 
   const startTgPolling = () => {
@@ -147,7 +154,7 @@ export default function AdminLayout() {
             if (n.to === '/admin/users' && user.canViewUsers) return true;
             return n.roles.includes(user.role);
           }).map(n => {
-            const badgeCount = n.badge === 'pending' ? pendingCount : n.badge === 'news' ? newsUnread : n.badge === 'alerts' ? alertsCount : n.badge === 'pending_receive' ? pendingReceiveCount : n.badge === 'tech_requests' ? techRequestCount : 0;
+            const badgeCount = n.badge === 'pending' ? pendingCount : n.badge === 'news' ? newsUnread : n.badge === 'alerts' ? alertsCount : n.badge === 'pending_receive' ? pendingReceiveCount : n.badge === 'tech_requests' ? techRequestCount : n.badge === 'stock_feed' ? feedCount : 0;
             return (
               <NavLink
                 key={n.to}

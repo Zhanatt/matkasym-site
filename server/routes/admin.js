@@ -44,6 +44,7 @@ const {
 const { applyStockUpload, restoreBackup, lastBackups } = require('../lib/stockSync');
 const StockBackup = require('../models/StockBackup');
 const stockFeed    = require('../lib/stockFeed');
+const stockReview  = require('../lib/stockReview');
 const { findPrice, priceUpdate } = require('../lib/prices');
 const { setMatch, viewForSet, SET_VIEW_FIELDS } = require('../lib/setView');
 const { attachUrnVolume } = require('../lib/urnVolume');
@@ -59,7 +60,7 @@ const MISC_CATEGORIES = ['other', 'Прочее', 'Другое', ''];
 const NO_SET_FILTER = { set: { $in: ['', null] } };
 const NO_CAT_FILTER = { category: { $in: [...MISC_CATEGORIES, null] } };
 const UNSORTED_FILTER = { $or: [NO_SET_FILTER, NO_CAT_FILTER] };
-const { protect, admin, editor, viewer, warehouse, canReceiveStock, canViewBufferStock, ADMIN_ROLES } = require('../middleware/auth');
+const { protect, admin, editor, viewer, warehouse, canReceiveStock, canViewBufferStock, ADMIN_ROLES, STOCK_FEED_ROLES } = require('../middleware/auth');
 
 // Себестоимость — цифра только для владельца: её не показывают в карточке товара,
 // не отдают в журнале цен и не дают править никому другому.
@@ -619,6 +620,9 @@ router.patch('/products/:id/buffer-stock', async (req, res) => {
   } catch (e) { res.status(500).json({ error: mongoErr(e) }); }
 });
 
+// Решение уже записано на карточку; не вычеркнули строку из разбора — вычеркнет следующая загрузка
+const reviewed = p => p.catch(e => console.error('[stockReview]', e.message));
+
 // POST /admin/nomenclature-name — решение по расхождению имени из отчёта загрузки остатков.
 //
 // Отчёт только показывал расхождения, а руками их правили через карточку — и не правили.
@@ -649,6 +653,7 @@ router.post('/nomenclature-name', editor, async (req, res) => {
       ack[base] = clean;
       p.nameAckByBase = ack;
       await p.save();
+      await reviewed(stockReview.nameDone(base, id));
       return res.json({ ok: true, action, product: p });
     }
 
@@ -703,6 +708,7 @@ router.post('/nomenclature-name', editor, async (req, res) => {
       changedBy:   { id: req.user._id, name: req.user.name, email: req.user.email },
       changes,
     });
+    await reviewed(stockReview.nameDone(base, id, Number.isFinite(qty) ? { name: clean, code } : null));
 
     res.json({ ok: true, action, product: p });
   } catch (e) { res.status(500).json({ error: mongoErr(e) }); }
@@ -2082,6 +2088,9 @@ router.post('/upload-stock', editor, upload.single('file'), async (req, res) => 
     try { decisions = JSON.parse(req.body.decisions) || {}; }
     catch { return res.status(400).json({ error: 'Не разобрал решения из предпросмотра — загрузите файл заново' }); }
   }
+  if (decisions.feedRun && !STOCK_FEED_ROLES.includes(req.user.role)) {
+    return res.status(403).json({ error: 'Посылки из 1С применяют только владелец и дизайнер' });
+  }
   try {
     // Лист прислала сама 1С (lib/stockFeed.js), а применяет человек: пока он смотрел,
     // могла прийти посылка новее — тогда эту не пишем
@@ -2182,6 +2191,8 @@ router.post('/link-stock-item', editor, async (req, res) => {
         ...(code ? [{ field: `Код 1С (${label})`, from: '', to: p.codeByBase[base] }] : [])],
       changedBy: { id: req.user._id, name: req.user.name, email: req.user.email },
     }).catch(() => {});
+    await reviewed(stockReview.nameDone(base, p._id));
+    await reviewed(stockReview.rowsDone(base, [{ name: clean, code }]));
     res.json({ ok: true, id: String(p._id), name: p.fullName, stock: total });
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
@@ -2207,7 +2218,7 @@ router.post('/confirm-stock-items', editor, async (req, res) => {
     const known = new Set(existing.flatMap(p => [normName(p.fullName || ''), normName(p.name || '')]));
 
     const isKG   = BASES[base].country === 'KG';
-    const created = [], logDocs = [], skipped = [];
+    const created = [], logDocs = [], skipped = [], done = [];
     for (const item of items) {
       // Единицу измерения режем только там, где она есть (Matkasym): иначе
       // «Локтевой дозатор 1,4» превратится в «Локтевой дозатор 1».
@@ -2220,7 +2231,7 @@ router.post('/confirm-stock-items', editor, async (req, res) => {
       const code  = String(item.code || '').trim();
       try {
         if (code && await Product.exists({ [`codeByBase.${base}`]: code })) {
-          skipped.push(`${name} (код ${code} уже у другой карточки)`); continue;
+          skipped.push(`${name} (код ${code} уже у другой карточки)`); done.push(item); continue;
         }
         const p = await Product.create({
           name, fullName: name,
@@ -2240,7 +2251,7 @@ router.post('/confirm-stock-items', editor, async (req, res) => {
           bufferStock:  Math.max(0, Math.floor(Number(item.buffer) || 0)),
           productStatus: 'for_sale',
         });
-        created.push({ id: p._id, name: p.fullName });
+        created.push({ id: p._id, name: p.fullName }); done.push(item);
         logDocs.push({
           action: 'added', productId: p._id, productName: p.fullName,
           sku: '', brand: p.brand, source: 'sync_1c',
@@ -2256,8 +2267,10 @@ router.post('/confirm-stock-items', editor, async (req, res) => {
         { $addToSet: { createdIds: { $each: created.map(c => c.id) } } }).catch(() => {});
     }
 
+    await reviewed(stockReview.rowsDone(base, done));
+
     console.log(`[confirm-stock-items] base=${base} added=${created.length} skipped=${skipped.length}`);
-    res.json({ added: created.length, skipped: skipped.length, created });
+    res.json({ added: created.length, skipped: skipped.length, skippedNames: skipped, created });
   } catch (e) { res.status(500).json({ error: 'Ошибка создания товаров: ' + e.message }); }
 });
 

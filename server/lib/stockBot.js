@@ -78,7 +78,7 @@ function formatReport(r) {
     lines.push('', `🆕 В 1С есть, в каталоге нет: <b>${fresh.length}</b>`);
     for (const i of fresh.slice(0, 5)) lines.push(`• ${i.name} — ${i.stock} шт.`);
     if (fresh.length > 5) lines.push(`…и ещё ${fresh.length - 5}`);
-    lines.push(`<a href="${SITE_URL}/admin">Завести их в админке →</a>`);
+    lines.push(`<a href="${SITE_URL}/admin/stock-feed">Завести их в админке →</a>`);
   }
   return lines.join('\n');
 }

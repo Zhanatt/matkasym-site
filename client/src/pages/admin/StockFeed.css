@@ -1,0 +1,76 @@
+/* «Обмен с 1С» и окна загрузки остатков (StockUploadParts.jsx) */
+.feed-h { font-size: 12px; font-weight: 800; text-transform: uppercase; letter-spacing: 1px; color: var(--slate); margin: 0 0 12px; }
+.feed-card { background: var(--admin-surface); border: 1px solid var(--admin-line); border-radius: 12px; padding: 16px; margin-bottom: 12px; font-size: 14px; }
+.feed-wait { border-left: 4px solid #f59e0b; }
+.feed-wait--bad { border-left-color: #e74c3c; }
+.feed-row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+.feed-end { justify-content: flex-end; }
+.feed-grow { flex: 1; min-width: 180px; }
+.feed-note { font-size: 13px; line-height: 1.45; color: #64748b; }
+.feed-sub { font-size: 14px; font-weight: 700; color: #111; margin-bottom: 4px; }
+.feed-error { margin-top: 12px; font-size: 13px; font-weight: 700; color: #c0392b; }
+.feed-base { border-top: 1px solid #f1f5f9; margin-top: 14px; padding-top: 14px; }
+
+.feed-btn { display: inline-flex; align-items: center; justify-content: center; padding: 8px 14px; border-radius: 8px; border: 1.5px solid #e2e8f0; background: #fff; color: #475569; font: inherit; font-size: 13px; font-weight: 700; cursor: pointer; text-decoration: none; white-space: nowrap; }
+.feed-btn:disabled { opacity: .45; cursor: default; }
+.feed-btn--on   { background: #2d7a3a; border-color: #2d7a3a; color: #fff; }
+.feed-btn--blue { background: #1d4ed8; border-color: #1d4ed8; color: #fff; white-space: normal; }
+.feed-btn--red  { background: #c0392b; border-color: #c0392b; color: #fff; }
+.feed-btn--undo { border-color: #e74c3c; color: #c0392b; }
+.feed-link { background: none; border: none; padding: 4px 0; font: inherit; font-size: 13px; font-weight: 700; color: #1d4ed8; cursor: pointer; text-align: left; }
+.feed-x { background: none; border: none; font-size: 20px; line-height: 1; padding: 4px 8px; opacity: .5; cursor: pointer; }
+.feed-fold { display: flex; gap: 10px; align-items: center; width: 100%; background: none; border: none; padding: 0; font: inherit; color: inherit; text-align: left; cursor: pointer; }
+.feed-fold .feed-note { display: block; }
+
+.feed-result { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin-bottom: 20px; padding: 12px 16px; border-radius: 10px; background: #f0faf2; border: 1.5px solid #2d7a3a; color: #2d7a3a; font-size: 14px; font-weight: 600; }
+.feed-result--bad { background: #fff0f0; border-color: #e74c3c; color: #c0392b; }
+.feed-result small { display: block; font-size: 12.5px; font-weight: 500; margin-top: 4px; }
+
+.feed-run { display: flex; gap: 4px 10px; align-items: baseline; flex-wrap: wrap; padding: 8px 0; border-top: 1px solid #f1f5f9; margin-top: 8px; font-size: 13px; color: #475569; }
+.feed-run-date { color: #94a3b8; white-space: nowrap; }
+.feed-settings { display: flex; flex-direction: column; gap: 12px; margin-top: 10px; padding-top: 12px; border-top: 1px solid #f1f5f9; font-size: 13.5px; }
+.feed-key { padding: 10px; border-radius: 8px; background: #fffbeb; font-size: 13px; }
+.feed-key code { display: block; margin-top: 6px; user-select: all; word-break: break-all; }
+
+.feed-overlay { position: fixed; inset: 0; background: rgba(0,0,0,.5); z-index: 9999; display: flex; align-items: center; justify-content: center; padding: 16px; }
+.feed-modal { background: #fff; border-radius: 16px; width: 100%; max-height: 88vh; display: flex; flex-direction: column; padding: 22px; overflow-y: auto; }
+.feed-modal-title { font-size: 18px; font-weight: 800; color: #111; }
+.feed-stat { flex: 1 1 120px; padding: 10px 12px; border-radius: 10px; background: #fafafa; border: 1px solid #eee; }
+.feed-danger { padding: 10px 12px; border-radius: 10px; background: #fff0f0; border: 1.5px solid #e74c3c; color: #c0392b; font-size: 13px; font-weight: 700; margin-bottom: 12px; }
+.feed-scroll { flex: 1; min-height: 160px; overflow-y: auto; border: 1px solid #eee; border-radius: 10px; }
+.feed-list-title { padding: 8px 12px; font-size: 12px; font-weight: 800; color: #444; background: #fafafa; }
+.feed-change { display: flex; gap: 10px; padding: 6px 12px; border-bottom: 1px solid #f5f5f5; font-size: 13px; }
+.feed-change > span { flex: 1; min-width: 0; }
+.feed-change > b { white-space: nowrap; }
+
+.feed-set { width: 240px; }
+.feed-items { border: 1px solid #eee; border-radius: 10px; }
+.feed-item { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; padding: 10px 12px; border-bottom: 1px solid #f1f5f9; font-size: 13.5px; }
+.feed-item:last-child { border-bottom: none; }
+.feed-item--group { background: #fafafa; color: #94a3b8; }
+.feed-item-name { display: flex; gap: 10px; align-items: flex-start; flex: 1 1 260px; min-width: 0; cursor: pointer; }
+.feed-item-name input { margin-top: 3px; flex-shrink: 0; }
+.feed-item-name em { display: inline-block; font-style: normal; font-size: 11px; font-weight: 700; border-radius: 20px; padding: 1px 8px; margin-left: 6px; }
+.feed-item-stock { color: #2d7a3a; white-space: nowrap; }
+.feed-item-links { display: flex; flex-direction: column; gap: 4px; flex: 0 1 260px; }
+.feed-item-links button { padding: 6px 10px; border-radius: 7px; border: 1.5px solid #c7d2fe; background: #f5f7ff; color: #1d4ed8; font: inherit; font-size: 12px; font-weight: 700; text-align: left; cursor: pointer; }
+.feed-item-links button:disabled { opacity: .45; cursor: default; }
+.feed-item-end { display: flex; gap: 12px; align-items: center; }
+.feed-item-end select { width: 170px; padding: 7px 6px; border-radius: 7px; border: 1.5px solid #e2e8f0; background: #fff; color: #64748b; font: inherit; font-size: 12.5px; font-weight: 600; }
+.feed-item-end select.is-set { border-color: #cfe3d4; background: #f4faf5; color: #2d7a3a; }
+.feed-item-end select.is-missing { border-color: #f0a0a0; background: #fff5f5; }
+.feed-name { padding: 10px 12px; margin-bottom: 6px; border-radius: 8px; background: #fff; border: 1px solid #e2e8f0; }
+
+/* Телефон: кнопки под палец, строки товара в столбик */
+@media (max-width: 640px) {
+  .feed-card { padding: 14px; }
+  .feed-btn { min-height: 42px; }
+  .feed-wait > .feed-row > .feed-btn, .feed-settings .feed-btn { flex: 1 1 100%; }
+  .feed-settings .feed-grow { flex: 1 1 100%; }
+  .feed-set { width: 100%; }
+  .feed-item-links, .feed-item-end { flex: 1 1 100%; }
+  .feed-item-end select { flex: 1; min-height: 42px; }
+  .feed-item-name { flex: 1 1 0; }
+  .feed-modal { padding: 16px; }
+  .feed-end .feed-btn { flex: 1; }
+}

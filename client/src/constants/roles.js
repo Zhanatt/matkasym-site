@@ -31,6 +31,13 @@ export const konstruktorCanOpen = path =>
 export const DRAWING_ROLES = ['owner', KONSTRUKTOR];
 
 /**
+ * «Обмен с 1С» видят только владелец и дизайнер (server: STOCK_FEED_ROLES).
+ * Ключи, режимы и цены внутри страницы — только владелец, это проверяет сервер.
+ */
+export const STOCK_FEED_ROLES = ['owner', 'designer'];
+export const canOpenStockFeed = role => STOCK_FEED_ROLES.includes(role);
+
+/**
  * Роли, которым можно править каталог: заводить и удалять товары, менять
  * порядок категорий и карточек в сете. Совпадает с middleware `editor`
  * на сервере (server/middleware/auth.js) — сервер всё равно проверит сам,

@@ -18,6 +18,21 @@ const card = (id, fullName, extra = {}) => {
   return c;
 };
 
+/** Разбор после записи (lib/stockReview.js) в памяти: одна запись на базу. */
+function reviewModel(state) {
+  state.reviews = [];
+  const q = v => ({ lean: () => Promise.resolve(clone(v)) });
+  return {
+    findOne: f => q(state.reviews.find(r => r.base === f.base) || null),
+    find: () => q(state.reviews),
+    async updateOne(f, u, o) {
+      let r = state.reviews.find(x => x.base === f.base);
+      if (!r && o?.upsert) state.reviews.push(r = { base: f.base });
+      if (r) Object.assign(r, clone(u.$set));
+    },
+  };
+}
+
 /** Автообмен (lib/stockFeed.js) в памяти: настройка базы и журнал посылок. */
 function feedModels(state) {
   state.feeds = []; state.runs = [];
@@ -59,6 +74,7 @@ function makeStand(db, libDir = path.join(__dirname, '../lib'), { withFeed = fal
     find(f = {}) {
       let r = state.db;
       if (f.set) r = r.filter(p => p.set === f.set);
+      if (f.$or) r = r.filter(p => f.$or.some(c => Object.entries(c).every(([k, v]) => v.$in.includes(get(p, k)))));
       if (f._id?.$in) { const s = new Set(f._id.$in.map(String)); r = r.filter(p => s.has(String(p._id))); }
       const out = r.map(doc);
       return Object.assign(Promise.resolve(out), { lean: () => Promise.resolve(out) });
@@ -91,7 +107,7 @@ function makeStand(db, libDir = path.join(__dirname, '../lib'), { withFeed = fal
     },
   };
   const stubs = {
-    xlsx, '../models/Product': Product, '../models/StockLog': StockLog, '../models/StockBackup': StockBackup,
+    xlsx, '../models/Product': Product, '../models/StockLog': StockLog, '../models/StockBackup': StockBackup, '../models/StockReview': reviewModel(state),
     '../models/User': { find: () => chain([]) },
     './media': { uploadRawBuffer: async () => 'url' }, './telegram': { sendBufferStockAlerts: async a => state.sent.push(a), sendTelegramMessage: async () => {} },
     './shopNotify': { notifyRestocked: async () => {} },
@@ -110,7 +126,9 @@ function makeStand(db, libDir = path.join(__dirname, '../lib'), { withFeed = fal
   const load = Module._load;
   const wrap = fn => { Module._load = (id, parent, main) => (id in stubs ? stubs[id] : load(id, parent, main)); try { return fn(); } finally { Module._load = load; } };
   const file = path.join(libDir, 'stockSync.js');
+  const reviewFile = path.join(libDir, 'stockReview.js');
   delete require.cache[require.resolve(file)];
+  delete require.cache[require.resolve(reviewFile)];
   const sync = wrap(() => require(file));
   const feedFile = path.join(libDir, 'stockFeed.js');
   if (withFeed) delete require.cache[require.resolve(feedFile)];
@@ -118,6 +136,7 @@ function makeStand(db, libDir = path.join(__dirname, '../lib'), { withFeed = fal
   if (withFeed) delete require.cache[require.resolve(pricesFile)];
   const feed = withFeed ? wrap(() => require(feedFile)) : null;
   const prices = withFeed ? wrap(() => require(pricesFile)) : null;
+  const review = wrap(() => require(reviewFile));
   const log = console.log;
   const quiet = async fn => {
     console.log = () => {};
@@ -125,7 +144,7 @@ function makeStand(db, libDir = path.join(__dirname, '../lib'), { withFeed = fal
     try { return await fn(); } finally { console.log = log; Module._load = load; }
   };
   return {
-    state, sync, feed, prices, quiet,
+    state, sync, feed, prices, review, quiet,
     upload(file, base, opts) { state.file = file; return quiet(() => sync.applyStockUpload(Buffer.from(''), base, null, opts)); },
     restore: id => quiet(() => sync.restoreBackup(id, null)),
     card: id => state.db.find(p => p._id === id),

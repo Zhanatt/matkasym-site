@@ -161,6 +161,12 @@ export const adminStockFeed     = () => api.get('/admin/stock-feed');
 export const adminStockFeedMode = (base, mode) => api.post(`/admin/stock-feed/${base}/mode`, { mode });
 export const adminStockFeedKey  = (base) => api.post(`/admin/stock-feed/${base}/key`);
 export const adminStockFeedFile = (id) => api.get(`/admin/stock-feed/runs/${id}/file`, { responseType: 'blob' });
+export const adminStockFeedWaiting = () => api.get('/admin/stock-feed/waiting');
+// Разбор после записи остатков: товары без карточки и названия, по базам
+export const adminStockReview        = () => api.get('/admin/stock-feed/review');
+export const adminStockReviewHide    = (base, row) => api.post(`/admin/stock-feed/review/${base}/hide`, { name: row.name, code: row.code });
+export const adminStockReviewUnhide  = (base, row) => api.post(`/admin/stock-feed/review/${base}/unhide`, { name: row.name, code: row.code });
+export const adminStockReviewNotSame = (base, id) => api.post(`/admin/stock-feed/review/${base}/not-same`, { id });
 // Цены из той же посылки: список «было → стало», запись отмеченных, откат
 export const adminFeedPriceMode   = (base, mode) => api.post(`/admin/stock-feed/${base}/price-mode`, { mode });
 export const adminFeedPrices      = (id) => api.get(`/admin/stock-feed/runs/${id}/prices`);

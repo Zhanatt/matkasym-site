@@ -23,6 +23,7 @@ const {
 const { keyOfName } = require('./tubes');
 const { matchProducts, codeOf } = require('./stockMatch');
 const { withStockLock } = require('./stockLock');
+const stockReview = require('./stockReview');
 
 // ── Make-in: старый формат выгрузки ─────────────────────────────────────────
 // Шапка ищется по строке, где в колонке A стоит «Товар»:
@@ -261,7 +262,7 @@ async function notifyRenames(baseKey, renamed, suspects) {
     for (const r of suspects.slice(0, 5)) lines.push(`• ${esc(r.was)}\n   → ${esc(r.now)} (${r.stock} шт., совпадение ${r.score}%)`);
     if (suspects.length > 5) lines.push(`…и ещё ${suspects.length - 5}`);
   }
-  lines.push('', `<a href="${SITE_URL}/admin">Открыть матрицу →</a>`);
+  lines.push('', `<a href="${SITE_URL}/admin/stock-feed">Разобрать в матрице →</a>`);
 
   for (const o of owners) await sendTelegramMessage(o.telegramChatId, lines.join('\n'), { disablePreview: true });
 }
@@ -732,6 +733,11 @@ async function runUpload(buffer, baseKey, user, opts) {
     await StockBackup.updateOne({ _id: backupId }, { $set: { summary: { matched, zeroed, changed: changes.length } } })
       .catch(e => console.error('[stockSync] итог в снимок:', e.message));
   }
+  // Что осталось решить человеку — на страницу «Обмен с 1С»: разбирает не тот, кто записал, и не сразу
+  if (!dryRun) {
+    await stockReview.save(baseKey, { newItems, renamed, suspects: renameSuspects, mismatch: nameMismatch, backupId })
+      .catch(e => console.error('[stockReview]', e.message));
+  }
 
   console.log(`[upload-stock${dryRun ? ' preview' : ''}] ${new Date().toISOString()} base=${baseKey} rows=${stockMap.size} matched=${matched} (link=${counts.link} code=${counts.code} sku=${counts.sku} name=${counts.name} prev=${counts.prevName} loose=${counts.looseName} tube=${counts.tube}) renamed=${renamed.length} maybeRenamed=${renameSuspects.length} nameMismatch=${nameMismatch.length} prices=${pricesUpdated} skuLearned=${skuLearned} codeLearned=${codeLearned} codeIssues=${codeIssues.length} kept=${kept} zeroed=${zeroed} buffers=${buffersUpdated} kits=${kitsUpdated} new=${newItems.length} warehouses=${warehouses.join(' + ') || 'legacy'}`);
 
@@ -885,6 +891,7 @@ async function runRestore(backupId, user) {
   b.restoredAt = new Date();
   b.restoredBy = user ? { name: user.name, email: user.email } : {};
   await b.save();
+  await stockReview.rolledBack(b.base, b._id).catch(e => console.error('[stockReview]', e.message));
   console.log(`[stock-restore] base=${b.base} backup=${b._id} restored=${ops.length} logs=${logsRemoved} removedCards=${removed.length} keptCards=${kept.length}`);
   return {
     base: b.base, baseLabel: BASES[b.base]?.label || b.base, restored: ops.length, logsRemoved,

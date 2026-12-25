@@ -298,7 +298,7 @@ async function handle(feed, raw, dryRun) {
   if (batch.every && ['preview', 'failed'].includes(now) && prev?.prices?.status !== now) {
     await tellOwners([now === 'failed' ? `⚠️ <b>Цены «${esc(BASES[base].label)}» из 1С не приняты</b>, на сайте прежние. Остатки идут отдельно.`
       : `💰 <b>Цены «${esc(BASES[base].label)}» из 1С ждут вас</b>. Изменится: ${prices.prices.changed}. Пока на сайте прежние.`,
-    ...prices.prices.reasons.map(r => `• ${esc(r)}`), '', `<a href="${SITE_URL}/admin">Посмотреть в админке →</a>`].join('\n'));
+    ...prices.prices.reasons.map(r => `• ${esc(r)}`), '', `<a href="${SITE_URL}/admin/stock-feed">Посмотреть в админке →</a>`].join('\n'));
   }
   return { status, run, text: describe(run) };
 }
@@ -359,10 +359,50 @@ async function newKey(base) {
   return key;
 }
 
-async function overview() {
+// Посылка, которую ещё можно применить: с листом и не старше суток
+const freshFrom = () => new Date(Date.now() - LIMITS.fileHours * 3600e3);
+// status — что с посылкой решил приём, state — что с ней сейчас. Прошлая непримененная
+// остаётся в статусе preview навсегда, и без этого так и просила бы решения.
+function stateOf(run, undone) {
+  if (run.status === 'applied' && run.backupId && undone.has(run.backupId)) return 'undone';
+  if (!['preview', 'blocked'].includes(run.status)) return run.status;
+  if (!run.hasFile) return 'replaced';
+  return run.createdAt > freshFrom() ? run.status : 'expired';
+}
+
+/** Сколько решений ждут человека: посылки, а владельца ещё и цены */
+async function waitingCount({ full }) {
+  const [runs, prices] = await Promise.all([
+    StockFeedRun.countDocuments({ hasFile: true, createdAt: { $gt: freshFrom() } }),
+    full ? StockFeedRun.countDocuments({ 'prices.status': 'preview', status: { $ne: 'try' }, createdAt: { $gt: freshFrom() } }) : 0,
+  ]);
+  return runs + prices;
+}
+
+/**
+ * Базы и журнал посылок. full — владельцу. Дизайнеру перечисляем поля поимённо: ни ключа,
+ * ни цен, ни того, что допишут сюда позже, он получить не должен.
+ */
+async function overview({ full = false } = {}) {
+  const all = await feeds();
+  if (full) return all;
+  const pick = (o, keys) => Object.fromEntries(keys.map(k => [k, o[k]]));
+  return all.map(f => ({
+    ...pick(f, ['base', 'label', 'mode', 'paused', 'silent', 'heardAt', 'rhythm']),
+    runs: f.runs.map(r => pick(r, ['_id', 'createdAt', 'status', 'state', 'reasons', 'stocked', 'summary', 'disputes', 'skipped', 'hasFile', 'appliedBy'])),
+  }));
+}
+
+async function feeds() {
   return Promise.all(FEED_BASES.map(async base => {
     const feed = (await StockFeed.findOne({ base }).lean()) || { base, mode: 'preview' };
     const runs = await StockFeedRun.find({ base }).sort({ createdAt: -1 }).limit(10).lean();
+    const saved = runs.map(r => r.backupId).filter(Boolean);
+    const undone = new Set(saved.length ? (await StockBackup.find({ _id: { $in: saved }, restoredAt: { $ne: null } }, '_id').lean()).map(b => String(b._id)) : []);
+    for (const r of runs) {
+      r.state = stateOf(r, undone);
+      r.pricesOpen = r.prices?.status === 'preview' && r.status !== 'try' && r.createdAt > freshFrom();
+    }
     const owner = keyBase(base) === base ? feed : await StockFeed.findOne({ base: keyBase(base) }).lean();
     return {
       base, label: BASES[base].label, mode: feed.mode, modeAt: feed.modeAt || null,
@@ -482,7 +522,7 @@ const esc = t => String(t || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').re
 
 async function alertOwners(feed, run) {
   await tellOwners([`🛑 <b>Остатки «${esc(BASES[feed.base].label)}» из 1С остановлены</b>, на сайте ничего не изменилось.`, '',
-    ...run.reasons.map(r => `• ${esc(r)}`), '', `<a href="${SITE_URL}/admin">Посмотреть в админке →</a>`].join('\n'));
+    ...run.reasons.map(r => `• ${esc(r)}`), '', `<a href="${SITE_URL}/admin/stock-feed">Посмотреть в админке →</a>`].join('\n'));
 }
 
 /** Владельцам в Telegram. → до скольких дошло */
@@ -499,5 +539,5 @@ async function tellOwners(text) {
 
 module.exports = {
   FEED_BASES, LIMITS, isFeedBase, parseBatch, pickItems, mergeTubes, buildWorkbook, judge, describe,
-  checkKey, receive, pendingRun, markApplied, setMode, newKey, overview, staleToday, checkSilence,
+  checkKey, receive, pendingRun, markApplied, setMode, newKey, overview, waitingCount, staleToday, checkSilence,
 };

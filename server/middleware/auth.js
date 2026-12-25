@@ -70,6 +70,16 @@ exports.drawings = (req, res, next) => {
   next();
 };
 
+// «Обмен с 1С» — владелец и дизайнер: посылки, товары без карточки, названия. Ключи, режимы
+// и цены внутри раздела — только владельцу (routes/stockFeed.js).
+// Список ДОЛЖЕН совпадать с client/src/constants/roles.js → STOCK_FEED_ROLES.
+const STOCK_FEED_ROLES = ['owner', 'designer'];
+exports.STOCK_FEED_ROLES = STOCK_FEED_ROLES;
+exports.stockFeed = (req, res, next) => {
+  if (!STOCK_FEED_ROLES.includes(req.user?.role)) return res.status(403).json({ message: 'Обмен с 1С открыт только владельцу и дизайнеру' });
+  next();
+};
+
 exports.warehouse = (req, res, next) => {
   if (!ADMIN_ROLES.includes(req.user?.role)) return res.status(403).json({ message: 'Доступ запрещён' });
   next();

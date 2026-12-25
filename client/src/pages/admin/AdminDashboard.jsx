@@ -4,12 +4,11 @@ import JSZip from 'jszip';
 import { signOf } from '../../utils/price';
 import * as pdfjsLib from 'pdfjs-dist';
 import pdfWorkerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
-import { adminGetBrands, adminStats, adminGetProducts, adminUploadStock, adminUploadPrices, adminUploadPhotos, adminPreviewNomenclature, adminConfirmNomenclature, adminConfirmStockItems, adminNomenclatureName, adminStockBackups, adminRestoreStockBackup, adminLinkStockItem } from '../../api/index';
+import { adminStats, adminGetProducts, adminUploadPrices, adminUploadPhotos, adminPreviewNomenclature, adminConfirmNomenclature } from '../../api/index';
 import { useAuth } from '../../context/AuthContext';
-import { canEditCatalog } from '../../constants/roles';
-import SearchSelect from '../../components/SearchSelect';
-import StockFeedPanel from './StockFeedPanel';
-import StockPreviewDecisions, { decisionsToPayload } from './StockPreviewDecisions';
+import { canEditCatalog, canOpenStockFeed } from '../../constants/roles';
+import { useStockPreview, undoLastUpload, errorText, countNames, rowKey } from './stockUpload';
+import { StockPreviewModal, UploadResult, NewItemsPanel, NamesPanel, FeedModal } from './StockUploadParts';
 
 // PDF.js worker. Берём его из сборки, а не с CDN: на cdnjs выкладывают не
 // каждую версию pdf.js, и промах по версии молча ломает разбор PDF.
@@ -107,72 +106,6 @@ function ProductAlertList({ products, navigate }) {
   );
 }
 
-// Чем карточка сцеплена со строкой выгрузки — по этому видно, надёжна ли связь:
-// код и артикул переживают переименование, имя без пробелов — уже догадка.
-const MATCH_LABELS = {
-  link:      'указана вами',
-  code:      'по коду 1С',
-  sku:       'по артикулу',
-  name:      'по имени',
-  prevName:  'по имени из прошлой выгрузки',
-  looseName: 'по имени без пробелов',
-  tube:      'по геометрии трубы',
-};
-
-// Строка «было → стало» из отчёта о переименовании номенклатуры.
-// Имя из 1С показываем целиком и переносом: обрезанное многоточием название
-// бесполезно — именно по нему и надо понять, что изменилось.
-//
-// Кнопки здесь, а не «сходите в карточку и поправьте руками»: список, который
-// только показывает расхождения, читают один раз, а потом перестают.
-function RenameRow({ item, kind, busy, onResolve }) {
-  const mismatch = kind === 'mismatch';
-  const suspect  = kind === 'suspect';
-  const btn = (extra = {}) => ({
-    padding: '5px 11px', borderRadius: 7, fontSize: 12, fontWeight: 700,
-    cursor: busy ? 'wait' : 'pointer', opacity: busy ? .5 : 1, ...extra,
-  });
-
-  return (
-    <div style={{
-      padding: '9px 12px', marginBottom: 6, borderRadius: 8,
-      background: '#fff', border: '1px solid #e2e8f0',
-    }}>
-      <div style={{ fontSize: 12.5, color: '#64748b', textDecoration: mismatch ? 'none' : 'line-through' }}>
-        {mismatch ? 'На карточке: ' : ''}{item.was}
-      </div>
-      <div style={{ fontSize: 13.5, fontWeight: 700, color: '#111' }}>
-        {mismatch ? 'В базе: ' : '→ '}{item.now}
-      </div>
-      <div style={{ fontSize: 11.5, color: '#94a3b8', marginTop: 2 }}>
-        {mismatch ? `Связь: ${MATCH_LABELS[item.how] || item.how}` : `Карточка: ${item.card}`}
-        {item.sku ? ` · ${item.sku}` : ''}
-        {suspect ? ` · в выгрузке ${item.stock} шт. · совпадение ${item.score}%` : ''}
-      </div>
-
-      <div style={{ display: 'flex', gap: 8, alignItems: 'center', marginTop: 8, flexWrap: 'wrap' }}>
-        <button
-          disabled={busy}
-          onClick={() => onResolve(item, 'rename', kind)}
-          style={btn({ border: 'none', background: '#1d4ed8', color: '#fff' })}
-        >
-          {suspect ? `Это он — переименовать и вернуть ${item.stock} шт.` : 'Взять имя из 1С'}
-        </button>
-        <button
-          disabled={busy}
-          onClick={() => onResolve(item, suspect ? 'skip' : 'keep', kind)}
-          style={btn({ border: '1.5px solid #e2e8f0', background: '#fff', color: '#475569' })}
-        >
-          {suspect ? 'Это другой товар' : 'Так и называется'}
-        </button>
-        <Link to={`/admin/products/${item.id}`} style={{ fontSize: 12, color: '#64748b', marginLeft: 'auto' }}>
-          Открыть карточку →
-        </Link>
-      </div>
-    </div>
-  );
-}
-
 export default function AdminDashboard() {
   const { user } = useAuth();
   const navigate = useNavigate();
@@ -182,28 +115,11 @@ export default function AdminDashboard() {
   const [syncLoading,   setSyncLoading]   = useState(false);
   const [syncResult,    setSyncResult]    = useState(null);
   const [undoingStock,  setUndoingStock]  = useState(false);
-  // Предпросмотр загрузки остатков: { file, base, data, decisions } — пишем только после «Применить»
-  const [stockPreview,  setStockPreview]  = useState(null);
-  const [applyingStock, setApplyingStock] = useState(false);
-  const [linkBusy,      setLinkBusy]      = useState('');
   const [stockBase,     setStockBase]     = useState('makein');
-  // Товары из выгрузки, которых нет в каталоге — ждут подтверждения
-  const [newItems,      setNewItems]      = useState(null);   // { base, items: [{name, stock, buffer, isGroup, checked}] }
-  // Названия номенклатуры в 1С: { baseLabel, renamed: [{was, now, card, sku}], suspects, mismatch }
-  const [renames,       setRenames]       = useState(null);
-  const [showMismatch,  setShowMismatch]  = useState(false);
-  const [renameBusy,    setRenameBusy]    = useState('');
-  const [renameError,   setRenameError]   = useState('');
-  // Сет обязателен: без него карточка проваливается в «Без сета», где её никто
-  // не видит. Так за месяцы накопилось полторы сотни товаров, часть с остатком.
-  //
-  // Сет у каждого товара свой. Одна выгрузка остатков приносит вперемешку и
-  // урны, и щиты, и грунтовку — общим сетом на всё окно их не разложить, а
-  // добавлять пришлось бы по одному, заново загружая файл. Поэтому сет стоит
-  // в строке товара, а выпадашка сверху проставляет его сразу всем отмеченным.
-  const [assignTo,      setAssignTo]      = useState('');   // 'бренд::сет' для отмеченных
-  const [setGroups,     setSetGroups]     = useState([]);   // [{ brand, brandLabel, sets: [{key,label}] }]
-  const [addingItems,   setAddingItems]   = useState(false);
+  // Что осталось решить после своей загрузки. Владельцу и дизайнеру — страница «Обмен с 1С»,
+  // остальным роли туда нет, поэтому у них списки остаются здесь
+  const [newItems,      setNewItems]      = useState(null);   // { base, baseLabel, backupId, items }
+  const [renames,       setRenames]       = useState(null);   // { base, baseLabel, renamed, suspects, mismatch }
   const [priceLoading,  setPriceLoading]  = useState(null);
   const [photoLoading,       setPhotoLoading]       = useState(false);
   const [nomenclatureLoading, setNomenclatureLoading] = useState(false);
@@ -244,202 +160,49 @@ export default function AdminDashboard() {
     }
   };
 
-  // Справочник сетов — для выпадашек в окне подтверждения. Сеты сгруппированы
-  // по бренду: бренд отдельной выпадашкой не нужен, он однозначно следует из сета.
-  useEffect(() => {
-    adminGetBrands()
-      .then(r => setSetGroups((r.data || [])
-        .filter(b => (b.sets || []).length)
-        .map(b => ({
-          brand: b.key,
-          brandLabel: b.label || b.key.replace('matkasym-', '').toUpperCase(),
-          // Имя сета как есть: labelRu — перевод для витрины, а не название
-          sets: (b.sets || []).map(x => ({ key: x.key, label: x.label || x.key })),
-        }))))
-      .catch(() => setSetGroups([]));
-  }, []);
+  const refreshStats = () => adminStats().then(r => setStats(r.data)).catch(() => {});
+  const seesFeed = canOpenStockFeed(user?.role);
 
-  // Название в 1С может повторяться — различаем позиции ещё и по коду
-  const itemKey = i => `${i.code || ''}|${i.name}`;
-
-  const handleAddNewItems = async () => {
-    // Идут только те, кому сет проставлен: без сета сервер и не примет.
-    const items = newItems.items.filter(i => i.checked && i.dest);
-    if (!items.length) { setNewItems(null); return; }
-    setAddingItems(true);
-    try {
-      const r = await adminConfirmStockItems(newItems.base, items.map(i => {
-        const [brand, set] = i.dest.split('::');
-        return { name: i.name, stock: i.stock, buffer: i.buffer, code: i.code, brand, set };
-      }), newItems.backupId);
-      setSyncResult({ ok: true, msg: `✅ Добавлено товаров: ${r.data.added}${r.data.skipped ? `, пропущено: ${r.data.skipped}` : ''}` });
-      // Добавленные уходят из списка, остальные остаются: сеты проставляют
-      // партиями, и закрывать окно после первой значило бы грузить файл заново.
-      const added = new Set(items.map(itemKey));
-      const rest  = newItems.items.filter(i => !added.has(itemKey(i)));
-      setNewItems(rest.length ? { ...newItems, items: rest } : null);
-      adminStats().then(r => setStats(r.data)).catch(() => {});
-    } catch (err) {
-      setSyncResult({ ok: false, error: err?.response?.data?.error || 'Ошибка добавления' });
-    } finally { setAddingItems(false); }
-  };
-
-  // Решение по расхождению имени. Строку убираем из списка сразу после ответа сервера:
-  // отчёт собран по файлу, перезагружать его ради одной строки незачем.
-  const LIST_OF_KIND = { renamed: 'renamed', suspect: 'suspects', mismatch: 'mismatch' };
-  const resolveName = async (item, action, kind) => {
-    const listKey = LIST_OF_KIND[kind];
-    const drop = () => setRenames(r => {
-      if (!r) return r;
-      const next = { ...r, [listKey]: r[listKey].filter(x => x.id !== item.id) };
-      return (next.renamed.length || next.suspects.length || next.mismatch.length) ? next : null;
-    });
-
-    // «Это другой товар» — решение про строку выгрузки, а не про карточку:
-    // на сервер идти незачем, товар останется в списке новых позиций.
-    if (action === 'skip') return drop();
-
-    setRenameBusy(item.id + kind);
-    setRenameError('');
-    try {
-      await adminNomenclatureName({
-        id: item.id, base: renames.base, name: item.now, action,
-        // Остаток возвращаем только у догадок: там товар пропал из файла и обнулился.
-        ...(action === 'rename' && kind === 'suspect' ? { stock: item.stock, code: item.code } : {}),
-      });
-      drop();
-    } catch (err) {
-      setRenameError(err?.response?.data?.error || 'Не удалось сохранить');
-    } finally {
-      setRenameBusy('');
-    }
-  };
-
-  // Связать строку выгрузки со старой карточкой: имя 1С и остаток уходят на неё,
-  // фото, цена и описание остаются. Новую карточку не заводим.
-  const linkNewItem = async (item, target) => {
-    setLinkBusy(item.name);
-    try {
-      await adminLinkStockItem({ base: newItems.base, productId: target.id, name: item.name, stock: item.stock, buffer: item.buffer, code: item.code });
-      setSyncResult({ ok: true, msg: `🔗 «${item.name}» связана с карточкой «${target.name}» — ${item.stock} шт.` });
-      setNewItems(n => {
-        const rest = n.items.filter(x => itemKey(x) !== itemKey(item));
-        return rest.length ? { ...n, items: rest } : null;
-      });
-      adminStats().then(r => setStats(r.data)).catch(() => {});
-    } catch (err) {
-      setSyncResult({ ok: false, error: err?.response?.data?.error || 'Не удалось связать' });
-    } finally { setLinkBusy(''); }
-  };
+  const stock = useStockPreview({
+    onDone: (d) => {
+      const todo = { items: d.newItems.filter(i => !i.isGroup).length, names: d.renamed.length + d.renameSuspects.length + d.nameMismatch.length };
+      setSyncResult({ ok: true, ...d, todo: seesFeed && (todo.items || todo.names) ? todo : null });
+      refreshStats();
+      if (seesFeed) return;
+      if (d.newItems.length) setNewItems({ base: d.base, baseLabel: d.baseLabel, backupId: d.backupId, items: d.newItems });
+      const names = { base: d.base, baseLabel: d.baseLabel, renamed: d.renamed, suspects: d.renameSuspects, mismatch: d.nameMismatch };
+      if (countNames(names)) setRenames(names);
+    },
+    onLost: error => setSyncResult({ ok: false, error }),
+  });
 
   // Откат последней загрузки базы — по снимку, сделанному перед ней
-  const [feedReload, setFeedReload] = useState(0);
   const undoLastStockUpload = async (base) => {
-    const label = STOCK_BASES.find(b => b.key === base)?.label || base;
-    let last;
-    try {
-      const r = await adminStockBackups(30);
-      last = (r.data || []).find(b => b.base === base && !b.restoredAt);
-    } catch (_) { /* покажем общую ошибку ниже */ }
-    if (!last) { setSyncResult({ ok: false, error: `Для базы «${label}» нет загрузки, которую можно откатить` }); return; }
-    const when = new Date(last.createdAt).toLocaleString('ru', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
-    const sum  = last.summary?.changed != null ? `, изменила ${last.summary.changed} карточек` : '';
-    if (!confirm(`Откатить загрузку остатков «${label}» от ${when}${last.createdBy?.name ? ` (${last.createdBy.name})` : ''}${sum}?\n\nОстатки, имена и артикулы 1С вернутся как были до неё.`)) return;
     setUndoingStock(true);
     try {
-      const r = await adminRestoreStockBackup(last._id);
-      setFeedReload(n => n + 1);   // после отката автозапись встаёт на паузу
-      setSyncResult({ ok: true, msg: `↩️ Загрузка «${label}» от ${when} откачена — возвращено ${r.data.restored} карточек${r.data.removedCards?.length ? `, удалено пустых новых: ${r.data.removedCards.length}` : ''}` });
+      const msg = await undoLastUpload(base, STOCK_BASES.find(b => b.key === base)?.label || base);
+      if (!msg) return;
+      setSyncResult({ ok: true, msg });
       setNewItems(null); setRenames(null);
-      adminStats().then(r => setStats(r.data)).catch(() => {});
+      refreshStats();
     } catch (err) {
-      setSyncResult({ ok: false, error: err?.response?.data?.error || 'Ошибка отката' });
+      setSyncResult({ ok: false, error: errorText(err, 'Ошибка отката') });
     } finally { setUndoingStock(false); }
   };
 
-  // Шаг 1: файл → предпросмотр. Ничего не записывается.
+  // Файл → предпросмотр. Ничего не записывается, пока не нажмут «Применить».
   const handleStockUpload = async (e) => {
     const file = e.target.files[0];
     if (!file) return;
     setSyncLoading(true);
     setProgress('stock', 0);
     setSyncResult(null);
-    try {
-      const r = await adminUploadStock(file, stockBase, pct => setProgress('stock', pct), 'preview');
-      setStockPreview({ file, base: stockBase, data: r.data, decisions: {} });
-    } catch (err) {
-      setSyncResult({ ok: false, error: err?.response?.data?.error || 'Ошибка загрузки' });
-    } finally {
+    try { await stock.open({ file, base: stockBase }, pct => setProgress('stock', pct)); }
+    catch (err) { setSyncResult({ ok: false, error: errorText(err, 'Ошибка загрузки') }); }
+    finally {
       setSyncLoading(false);
       setProgress('stock', 0);
       e.target.value = '';
-    }
-  };
-
-  // То же для посылки, которую прислала сама 1С
-  const openFeedRun = async ({ file, base, feedRun }) => {
-    const r = await adminUploadStock(file, base, null, 'preview');
-    setStockPreview({ file, base, feedRun, data: r.data, decisions: {} });
-  };
-
-  // Шаг 2: «Применить» в предпросмотре — запись (сервер сначала делает снимок для отката)
-  const applyStockPreview = async () => {
-    const { file, base, decisions, feedRun } = stockPreview;
-    setApplyingStock(true);
-    setSyncLoading(true);
-    try {
-      const r = await adminUploadStock(file, base, pct => setProgress('stock', pct), 'confirm', { ...decisionsToPayload(decisions), feedRun });
-      setStockPreview(null);
-      setFeedReload(n => n + 1);
-      setSyncResult({ ok: true, ...r.data });
-      adminStats().then(r => setStats(r.data)).catch(() => {});
-      // Новые строки: сначала предлагаем связать с похожей старой карточкой.
-      // Галочку «завести новую» ставим только там, где похожих нет вовсе.
-      if (r.data.newItems?.length) {
-        setNewItems({
-          base: r.data.base,
-          baseLabel: r.data.baseLabel,
-          backupId: r.data.backupId,
-          items: r.data.newItems.map(i => ({
-            ...i, checked: !i.isGroup && !i.maybeRenamedFrom && !(i.similar || []).length, dest: '',
-          })),
-        });
-      }
-      if (r.data.renamed?.length || r.data.renameSuspects?.length || r.data.nameMismatch?.length) {
-        setRenames({
-          base:      r.data.base,
-          baseLabel: r.data.baseLabel,
-          renamed:   r.data.renamed || [],
-          suspects:  r.data.renameSuspects || [],
-          mismatch:  r.data.nameMismatch || [],
-        });
-        setShowMismatch(false);
-        setRenameError('');
-      }
-      if (r.data.excelBase64) {
-        const binary = atob(r.data.excelBase64);
-        const bytes = new Uint8Array(binary.length);
-        for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
-        const blob = new Blob([bytes], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
-        const url = URL.createObjectURL(blob);
-        const a = document.createElement('a');
-        a.href = url;
-        a.download = `пропущенные_${new Date().toISOString().slice(0, 10)}.xlsx`;
-        document.body.appendChild(a);
-        a.click();
-        document.body.removeChild(a);
-        URL.revokeObjectURL(url);
-      }
-    } catch (err) {
-      const error = err?.response?.data?.error;
-      // Сервер отказал — предпросмотр не закрываем: выбранные связи пришлось бы расставлять
-      // заново. Без ответа сервера неизвестно, записалось ли, повторять оттуда нельзя.
-      if (error) setStockPreview(s => (s ? { ...s, error } : s));
-      else { setStockPreview(null); setSyncResult({ ok: false, error: 'Ошибка загрузки' }); }
-    } finally {
-      setApplyingStock(false);
-      setSyncLoading(false);
-      setProgress('stock', 0);
     }
   };
 
@@ -699,24 +462,6 @@ export default function AdminDashboard() {
   const PREVIEW = 6;
   const liquidationPreview = showAllLiquidation ? liquidationItems : liquidationItems.slice(0, PREVIEW);
 
-  // Список сетов для окна подтверждения. Один и тот же в строке товара и в
-  // выпадашке сверху, поэтому собран один раз. Бренд зашит в значение: сет
-  // принадлежит своему бренду, спрашивать его отдельно незачем.
-  const setOptions = setGroups.map(g => (
-    <optgroup key={g.brand} label={g.brandLabel}>
-      {g.sets.map(x => <option key={x.key} value={`${g.brand}::${x.key}`}>{x.label}</option>)}
-    </optgroup>
-  ));
-  // Тот же список для поля с поиском: бренд идёт подсказкой второй строкой,
-  // по нему тоже ищется — у трёх брендов сетов под полсотни.
-  const setSearchOptions = setGroups.flatMap(g =>
-    g.sets.map(x => ({ value: `${g.brand}::${x.key}`, label: x.label, hint: g.brandLabel })));
-
-  const newItemsList = newItems?.items || [];
-  const checkedCount = newItemsList.filter(i => i.checked).length;
-  const readyCount   = newItemsList.filter(i => i.checked && i.dest).length;
-  const noSetCount   = checkedCount - readyCount;
-
   return (
     <div>
       <div className="admin-page-header">
@@ -814,7 +559,7 @@ export default function AdminDashboard() {
             </button>
           )}
           {canEdit && [
-            { key: 'stock',     label: `📥 Остатки ${STOCK_BASES.find(b => b.key === stockBase)?.label}`, color: '#2d7a3a', bg: '#e8f5e9', disabled: syncLoading, onChange: handleStockUpload, accept: '.xlsx' },
+            { key: 'stock',     label: `📥 Остатки ${STOCK_BASES.find(b => b.key === stockBase)?.label}`, color: '#2d7a3a', bg: '#e8f5e9', disabled: syncLoading || stock.applying, onChange: handleStockUpload, accept: '.xlsx' },
             // Кнопки цен — только те, что есть у выбранной базы
             ...(STOCK_BASES.find(b => b.key === stockBase)?.priceTypes || []).map(t => ({
               key: t, label: PRICE_BTN[t].label, color: PRICE_BTN[t].color, bg: PRICE_BTN[t].bg,
@@ -850,354 +595,34 @@ export default function AdminDashboard() {
         </div>
       </div>
 
-      {isOwner && <StockFeedPanel onOpen={openFeedRun} reload={feedReload} />}
+      <StockPreviewModal {...stock} />
 
-      {/* Предпросмотр загрузки остатков: цифры до записи. Применяется только по кнопке. */}
-      {stockPreview && (() => {
-        const d = stockPreview.data, p = d.preview || {};
-        const danger = (p.toZero || 0) > 100;
-        const Stat = ({ label, value, color }) => (
-          <div style={{ flex: '1 1 120px', padding: '10px 12px', borderRadius: 10, background: '#fafafa', border: '1px solid #eee' }}>
-            <div style={{ fontSize: 22, fontWeight: 800, color: color || '#111' }}>{value}</div>
-            <div style={{ fontSize: 12, color: '#777' }}>{label}</div>
-          </div>
-        );
-        return (
-          <div
-            style={{ position: 'fixed', top: 0, left: 0, right: 0, bottom: 0, background: 'rgba(0,0,0,.5)', zIndex: 9999, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 16 }}
-            onClick={() => !applyingStock && setStockPreview(null)}
-          >
-            <div style={{ background: '#fff', borderRadius: 16, width: '100%', maxWidth: 680, maxHeight: '85vh', display: 'flex', flexDirection: 'column', padding: 22 }} onClick={e => e.stopPropagation()}>
-              <div style={{ fontSize: 18, fontWeight: 800, color: '#111' }}>
-                Предпросмотр: остатки базы «{d.baseLabel}»
-              </div>
-              <div style={{ fontSize: 12.5, color: '#888', margin: '6px 0 14px' }}>
-                Файл «{stockPreview.file.name}». Пока ничего не записано. Перед записью сохранится снимок —
-                загрузку можно будет откатить кнопкой «Откатить последнюю загрузку».
-                {d.warehouses?.length > 0 && <> Склады: {d.warehouses.join(' + ')}.</>}
-                {d.hasCodeColumn
-                  ? <> По коду 1С нашлось: {d.matchedBy?.code || 0}, новых кодов запомним: {d.codeLearned || 0}.</>
-                  : <> В файле нет столбца «Код» — товары ищутся по артикулу и названию.</>}
-              </div>
-              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginBottom: 12 }}>
-                <Stat label="изменится карточек" value={p.changed || 0} />
-                <Stat label="обнулится" value={p.toZero || 0} color={p.toZero ? '#c0392b' : undefined} />
-                <Stat label="вырастет / уменьшится" value={`${p.increased || 0} / ${p.decreased || 0}`} />
-                <Stat label="новых строк — без карточки" value={p.newRows || 0} color={p.newRows ? '#b45309' : undefined} />
-              </div>
-              {danger && (
-                <div style={{ padding: '10px 12px', borderRadius: 10, background: '#fff0f0', border: '1.5px solid #e74c3c', color: '#c0392b', fontSize: 13, fontWeight: 700, marginBottom: 12 }}>
-                  🛑 Обнуляется очень много карточек — проверьте, та ли выбрана база и тот ли отчёт выгружен.
-                </div>
-              )}
-              <div style={{ flex: 1, overflowY: 'auto', border: '1px solid #eee', borderRadius: 10 }}>
-                <StockPreviewDecisions data={d} value={stockPreview.decisions}
-                  onChange={decisions => setStockPreview(s => (s ? { ...s, decisions, error: '' } : s))} />
-                {(p.zeroedSample || []).length > 0 && (
-                  <div style={{ padding: '8px 12px', fontSize: 12, fontWeight: 800, color: '#c0392b', background: '#fff7f7' }}>Обнулятся (самые крупные)</div>
-                )}
-                {(p.zeroedSample || []).map(c => (
-                  <div key={'z' + c.id} style={{ display: 'flex', gap: 10, padding: '6px 12px', borderBottom: '1px solid #f5f5f5', fontSize: 13 }}>
-                    <span style={{ flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{c.name}</span>
-                    <span style={{ fontWeight: 700, color: '#c0392b', whiteSpace: 'nowrap' }}>{c.from} → 0</span>
-                  </div>
-                ))}
-                <div style={{ padding: '8px 12px', fontSize: 12, fontWeight: 800, color: '#444', background: '#fafafa' }}>Крупнейшие изменения</div>
-                {(p.changesSample || []).map(c => (
-                  <div key={'c' + c.id} style={{ display: 'flex', gap: 10, padding: '6px 12px', borderBottom: '1px solid #f5f5f5', fontSize: 13 }}>
-                    <span style={{ flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{c.name}</span>
-                    <span style={{ fontWeight: 700, color: c.to > c.from ? '#2d7a3a' : '#c0392b', whiteSpace: 'nowrap' }}>{c.from} → {c.to}</span>
-                  </div>
-                ))}
-                {!(p.changesSample || []).length && <div style={{ padding: 12, fontSize: 13, color: '#888' }}>Остатки не меняются</div>}
-              </div>
-              {stockPreview.error && (
-                <div style={{ marginTop: 12, fontSize: 13, fontWeight: 700, color: '#c0392b' }}>
-                  Загрузка не прошла. {stockPreview.error}
-                </div>
-              )}
-              <div style={{ display: 'flex', gap: 10, justifyContent: 'flex-end', marginTop: 14 }}>
-                <button onClick={() => setStockPreview(null)} disabled={applyingStock}
-                  style={{ padding: '9px 16px', borderRadius: 9, border: '1.5px solid #e5e5e5', background: '#fff', color: '#555', fontSize: 13.5, fontWeight: 700, cursor: 'pointer' }}>Отмена</button>
-                <button onClick={applyStockPreview} disabled={applyingStock}
-                  style={{ padding: '9px 18px', borderRadius: 9, border: 'none', background: danger ? '#c0392b' : '#2d7a3a', color: '#fff', fontSize: 13.5, fontWeight: 700, cursor: applyingStock ? 'wait' : 'pointer', opacity: applyingStock ? .6 : 1 }}>
-                  {applyingStock ? 'Применяю…' : danger ? 'Всё равно применить' : 'Применить'}
-                </button>
-              </div>
-            </div>
-          </div>
-        );
-      })()}
-
-      {/* Товары из выгрузки, которых нет в каталоге — подтверждение перед созданием.
-          Не добавляем молча: в выгрузке кроме товаров есть строки-группы и сырьё. */}
       {newItems && (
-        <div
-          style={{ position: 'fixed', top: 0, left: 0, right: 0, bottom: 0, background: 'rgba(0,0,0,.5)', zIndex: 9999, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 16 }}
-          onClick={() => !addingItems && setNewItems(null)}
-        >
-          <div style={{ background: '#fff', borderRadius: 16, width: '100%', maxWidth: 760, maxHeight: '85vh', display: 'flex', flexDirection: 'column', padding: 22 }} onClick={e => e.stopPropagation()}>
-            <div style={{ fontSize: 18, fontWeight: 800, color: '#111' }}>
-              В остатках «{newItems.baseLabel}» есть товары, которых нет в каталоге
-            </div>
-            <div style={{ fontSize: 12.5, color: '#888', margin: '6px 0 14px' }}>
-              Отмечены только похожие на товар. Строки-группы («Итого», «01 TAZA KIYM», «Вешалки») распознаны и сняты —
-              проверьте, прежде чем добавлять. Сет у каждого товара свой: отметьте те, что идут в один сет, выберите
-              его сверху и нажмите «Проставить». Добавить можно частями — окно останется с остальными.
-            </div>
-
-            <div style={{ display: 'flex', gap: 10, alignItems: 'center', marginBottom: 12, flexWrap: 'wrap' }}>
-              <span style={{ fontSize: 13, fontWeight: 700, color: '#444' }}>Отмеченным сет:</span>
-              <SearchSelect
-                style={{ width: 240 }}
-                inputStyle={{ padding: '7px 24px 7px 10px', borderRadius: 8, border: '1.5px solid #e0e0e0', fontSize: 13, fontWeight: 600 }}
-                value={assignTo} onChange={setAssignTo}
-                emptyLabel="— выберите сет —" placeholder="— выберите сет —"
-                options={setSearchOptions}
-              />
-              <button
-                onClick={() => setNewItems(n => ({ ...n, items: n.items.map(i => i.checked ? { ...i, dest: assignTo } : i) }))}
-                disabled={!assignTo || !checkedCount}
-                style={{
-                  padding: '6px 12px', borderRadius: 8, border: 'none', background: '#2d7a3a', color: '#fff',
-                  fontSize: 12.5, fontWeight: 700, cursor: 'pointer',
-                  opacity: !assignTo || !checkedCount ? .45 : 1,
-                }}>Проставить ({checkedCount})</button>
-              <span style={{ flex: 1 }} />
-              <button onClick={() => setNewItems(n => ({ ...n, items: n.items.map(i => ({ ...i, checked: true })) }))}
-                style={{ padding: '6px 12px', borderRadius: 8, border: '1.5px solid #e5e5e5', background: '#fff', fontSize: 12.5, fontWeight: 600, cursor: 'pointer' }}>Отметить все</button>
-              <button onClick={() => setNewItems(n => ({ ...n, items: n.items.map(i => ({ ...i, checked: false })) }))}
-                style={{ padding: '6px 12px', borderRadius: 8, border: '1.5px solid #e5e5e5', background: '#fff', fontSize: 12.5, fontWeight: 600, cursor: 'pointer' }}>Снять все</button>
-            </div>
-
-            <div style={{ flex: 1, overflowY: 'auto', border: '1px solid #eee', borderRadius: 10 }}>
-              {/* Галочка с названием под label, выпадашка снаружи: внутри label
-                  клик по ней снимал бы галочку заодно с выбором сета. */}
-              {newItems.items.map((it, idx) => (
-                <div key={idx} style={{
-                  display: 'flex', alignItems: 'center', gap: 10, padding: '8px 12px',
-                  borderBottom: '1px solid #f5f5f5',
-                  background: it.isGroup ? '#fafafa' : '#fff',
-                }}>
-                  <label style={{ display: 'flex', alignItems: 'center', gap: 10, flex: 1, minWidth: 0, cursor: 'pointer' }}>
-                    <input type="checkbox" checked={it.checked}
-                      onChange={e => { const v = e.target.checked; setNewItems(n => ({ ...n, items: n.items.map((x, i) => i === idx ? { ...x, checked: v } : x) })); }} />
-                    <span style={{ flex: 1, minWidth: 0, fontSize: 13, color: it.isGroup ? '#999' : '#222', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                      {it.name}
-                    </span>
-                    {it.isGroup && (
-                      <span style={{ fontSize: 10.5, fontWeight: 700, color: '#b45309', background: '#fef3c7', borderRadius: 20, padding: '2px 8px', whiteSpace: 'nowrap' }}>похоже на группу</span>
-                    )}
-                    {it.maybeRenamedFrom && (
-                      <span
-                        title={`Похоже на переименованный товар «${it.maybeRenamedFrom}» — не заводите дубль, поправьте имя на карточке`}
-                        style={{ fontSize: 10.5, fontWeight: 700, color: '#1d4ed8', background: '#e0e7ff', borderRadius: 20, padding: '2px 8px', whiteSpace: 'nowrap' }}>
-                        переименован?
-                      </span>
-                    )}
-                  </label>
-                  {/* Похожие старые карточки: связать — и дубль не появится */}
-                  {!it.isGroup && (it.similar || []).length > 0 && (
-                    <div style={{ display: 'flex', flexDirection: 'column', gap: 3, flexShrink: 0, maxWidth: 230 }}>
-                      {it.similar.slice(0, 2).map(sm => (
-                        <button key={sm.id}
-                          onClick={() => linkNewItem(it, sm)}
-                          disabled={!!linkBusy || sm.takenInFile}
-                          title={sm.takenInFile ? 'Эта карточка уже получила остаток из другой строки файла' : `Связать со старой карточкой «${sm.name}» (${sm.score}%) — фото, цена и описание останутся`}
-                          style={{
-                            padding: '3px 8px', borderRadius: 7, border: '1.5px solid #c7d2fe', background: '#f5f7ff',
-                            color: '#1d4ed8', fontSize: 11.5, fontWeight: 700, textAlign: 'left',
-                            cursor: linkBusy ? 'wait' : sm.takenInFile ? 'not-allowed' : 'pointer', opacity: sm.takenInFile ? .45 : 1,
-                            overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
-                          }}>
-                          {linkBusy === it.name ? '…' : `🔗 ${sm.name} · ${sm.score}%`}
-                        </button>
-                      ))}
-                    </div>
-                  )}
-                  {/* Сет у строки свой: щиты и урны из одной выгрузки идут в разные. */}
-                  <select
-                    value={it.dest}
-                    onChange={e => { const v = e.target.value; setNewItems(n => ({ ...n, items: n.items.map((x, i) => i === idx ? { ...x, dest: v } : x) })); }}
-                    style={{
-                      width: 168, flexShrink: 0, padding: '4px 6px', borderRadius: 7, fontSize: 12,
-                      fontWeight: 600, cursor: 'pointer',
-                      border: `1.5px solid ${it.dest ? '#cfe3d4' : it.checked ? '#f0a0a0' : '#e8e8e8'}`,
-                      background: it.dest ? '#f4faf5' : it.checked ? '#fff5f5' : '#fff',
-                      color: it.dest ? '#2d7a3a' : '#999',
-                    }}>
-                    <option value="">— сет —</option>
-                    {setOptions}
-                  </select>
-                  <span style={{ fontSize: 12.5, fontWeight: 700, color: '#2d7a3a', minWidth: 60, textAlign: 'right' }}>{it.stock} шт</span>
-                </div>
-              ))}
-            </div>
-
-            <div style={{ display: 'flex', gap: 10, justifyContent: 'flex-end', alignItems: 'center', marginTop: 14 }}>
-              <span style={{ fontSize: 12.5, color: noSetCount ? '#c0392b' : '#888', marginRight: 'auto' }}>
-                {readyCount > 0 && <>Готовы к добавлению: <b style={{ color: '#111' }}>{readyCount}</b> из {newItems.items.length}. </>}
-                {noSetCount > 0
-                  ? `${noSetCount} отмечено без сета — без него товар попадёт в «Без сета», и его никто не увидит`
-                  : readyCount === 0 && 'Отметьте товары и проставьте им сет'}
-              </span>
-              <button onClick={() => setNewItems(null)} disabled={addingItems}
-                style={{ padding: '9px 16px', borderRadius: 9, border: '1.5px solid #e5e5e5', background: '#fff', color: '#555', fontSize: 13.5, fontWeight: 700, cursor: 'pointer' }}>Не добавлять</button>
-              <button onClick={handleAddNewItems}
-                disabled={addingItems || !readyCount}
-                style={{ padding: '9px 18px', borderRadius: 9, border: 'none', background: '#2d7a3a', color: '#fff', fontSize: 13.5, fontWeight: 700, cursor: addingItems ? 'wait' : 'pointer', opacity: addingItems || !readyCount ? .5 : 1 }}>
-                {addingItems ? 'Добавляю…' : `Добавить в каталог${readyCount ? ` (${readyCount})` : ''}`}</button>
-            </div>
+        <FeedModal onClose={() => setNewItems(null)}>
+          <NewItemsPanel data={newItems}
+            onDone={(msg, gone) => {
+              setSyncResult({ ok: true, msg });
+              refreshStats();
+              setNewItems(n => { const items = n.items.filter(i => !gone.some(g => rowKey(g) === rowKey(i))); return items.length ? { ...n, items } : null; });
+            }} />
+          <div style={{ textAlign: 'right', marginTop: 12 }}>
+            <button type="button" className="feed-btn" onClick={() => setNewItems(null)}>Закрыть</button>
           </div>
-        </div>
+        </FeedModal>
       )}
 
-      {/* Неразобранные товары: без сета их нет в каталоге по сетам, а «Прочее»
-          на витрине сета уезжает общей кучей в самый низ. И то и другое прячет
-          карточку от людей, поэтому считаем вместе и показываем на дашборде —
-          а не ждём, пока кто-то поставит фильтр во «Всём каталоге». */}
-      {stats?.unsorted > 0 && (
-        <Link to="/admin/no-set" style={{ textDecoration: 'none' }}>
-          <div style={{
-            marginBottom: 20, padding: '12px 18px', borderRadius: 10,
-            background: '#fffbeb', border: '1.5px solid #fcd34d',
-            display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap',
-          }}>
-            <span style={{ fontSize: 16 }}>⚠️</span>
-            <span style={{ fontSize: 14, fontWeight: 700, color: '#92400e' }}>
-              Неразобранных товаров: {stats.unsorted}
-            </span>
-            <span style={{ fontSize: 12.5, color: '#a16207' }}>
-              без сета — {stats.noSet}, в категории «Прочее» — {stats.noCat}: их не видно ни в выгрузках, ни на витрине
-            </span>
-            <span style={{ marginLeft: 'auto', fontSize: 12.5, fontWeight: 700, color: '#92400e' }}>
-              Разобрать →
-            </span>
-          </div>
-        </Link>
-      )}
+      <UploadResult result={syncResult} undoing={undoingStock} onUndo={undoLastStockUpload} onClose={() => setSyncResult(null)} />
 
-      {/* Результат загрузки остатков */}
-      {syncResult && (
-        <div style={{
-          marginBottom: 20, padding: '12px 18px', borderRadius: 10,
-          background: syncResult.ok ? '#f0faf2' : '#fff0f0',
-          border: `1.5px solid ${syncResult.ok ? '#2d7a3a' : '#e74c3c'}`,
-          display: 'flex', alignItems: 'center', justifyContent: 'space-between',
-        }}>
-          <span style={{ fontSize: 14, fontWeight: 600, color: syncResult.ok ? '#2d7a3a' : '#c0392b' }}>
-            {syncResult.ok
-              ? (syncResult.msg || <>
-                  ✅ Остатки базы <b>{syncResult.baseLabel}</b> обновлены — совпало: {syncResult.matched}, обнулено: {syncResult.zeroed}
-                  {syncResult.buffersUpdated > 0 && `, буфер обновлён у ${syncResult.buffersUpdated}`}
-                  {syncResult.pricesUpdated > 0 && `, цена обновлена у ${syncResult.pricesUpdated}`}
-                  {syncResult.unit === 'м' && (
-                    <div style={{ fontSize: 12, fontWeight: 500, opacity: .75, marginTop: 4 }}>
-                      Остаток труб записан в метрах — на карточке рядом стоит число шестиметровых хлыстов
-                    </div>
-                  )}
-                  {syncResult.warehouses?.length > 0 && (
-                    <div style={{ fontSize: 12, fontWeight: 500, opacity: .75, marginTop: 4 }}>
-                      Склады: {syncResult.warehouses.join(' + ')}
-                    </div>
-                  )}
-                </>)
-              : `❌ ${syncResult.error}`}
-          </span>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexShrink: 0 }}>
-            {syncResult.ok && syncResult.base && syncResult.backupId && !syncResult.msg && (
-              <button
-                onClick={() => undoLastStockUpload(syncResult.base)}
-                disabled={undoingStock}
-                style={{
-                  padding: '5px 12px', borderRadius: 7, border: '1.5px solid #e74c3c',
-                  background: '#fff', color: '#e74c3c', fontSize: 12.5, fontWeight: 700,
-                  cursor: undoingStock ? 'wait' : 'pointer', opacity: undoingStock ? .5 : 1,
-                  whiteSpace: 'nowrap',
-                }}
-              >
-                {undoingStock ? 'Откатываю…' : 'Отменить'}
-              </button>
-            )}
-            <button onClick={() => setSyncResult(null)} style={{ background: 'none', border: 'none', cursor: 'pointer', fontSize: 18, opacity: .5 }}>×</button>
-          </div>
-        </div>
-      )}
-
-      {/* Переименования номенклатуры в 1С. Связь по артикулу их переживает молча,
-          и карточка остаётся со старым названием — пока об этом не скажут. */}
       {renames && (
-        <div style={{
-          marginBottom: 20, padding: '14px 18px', borderRadius: 10,
-          background: '#f5f7ff', border: '1.5px solid #c7d2fe',
-        }}>
-          <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: 12 }}>
-            <div style={{ fontSize: 14, fontWeight: 700, color: '#1e3a8a' }}>
-              ✏️ Названия номенклатуры в базе «{renames.baseLabel}»
-            </div>
-            <button onClick={() => setRenames(null)}
-              style={{ background: 'none', border: 'none', cursor: 'pointer', fontSize: 18, opacity: .5, flexShrink: 0 }}>×</button>
+        <div className="feed-card">
+          <div className="feed-row">
+            <b className="feed-grow">Названия номенклатуры в базе «{renames.baseLabel}»</b>
+            <button type="button" className="feed-x" aria-label="Закрыть" onClick={() => setRenames(null)}>×</button>
           </div>
-
-          {renames.renamed.length > 0 && (
-            <div style={{ marginTop: 10 }}>
-              <div style={{ fontSize: 12.5, color: '#475569', marginBottom: 6 }}>
-                Товар нашёлся, остаток записан верно — разошлось только название:
-                <b> {renames.renamed.length}</b>. Имя на карточке можно подтянуть из 1С одной кнопкой.
-              </div>
-              {renames.renamed.map(r => (
-                <RenameRow key={r.id} item={r} kind="renamed"
-                  busy={renameBusy === r.id + 'renamed'} onResolve={resolveName} />
-              ))}
-            </div>
-          )}
-
-          {renames.suspects.length > 0 && (
-            <div style={{ marginTop: 12 }}>
-              <div style={{ fontSize: 12.5, color: '#9a3412', marginBottom: 6 }}>
-                Похоже на переименование, но связать само не получилось — <b>{renames.suspects.every(s => s.kept) ? 'остаток пока прежний' : 'остаток обнулён'}</b>:
-                <b> {renames.suspects.length}</b>. Если это тот же товар — кнопка переименует
-                карточку и поставит остаток из этой же выгрузки, ждать следующей не нужно.
-              </div>
-              {renames.suspects.map(r => (
-                <RenameRow key={r.id} item={r} kind="suspect"
-                  busy={renameBusy === r.id + 'suspect'} onResolve={resolveName} />
-              ))}
-            </div>
-          )}
-
-          {/* Расхождение с каталогом. У каждой из трёх баз 1С своя номенклатура,
-              и своё название там — обычное дело: список справочный, не список ошибок. */}
-          {renames.mismatch.length > 0 && (
-            <div style={{ marginTop: 12 }}>
-              <div style={{ fontSize: 12.5, color: '#475569', marginBottom: 6 }}>
-                В этой базе называются иначе, чем на карточке: <b>{renames.mismatch.length}</b>.
-                Остаток записан верно. У каждой базы своя номенклатура, поэтому другое название —
-                норма: «Так и называется» уберёт строку отсюда навсегда. «Взять имя из 1С» —
-                когда это опечатка (латиница вместо кириллицы, лишний пробел).
-              </div>
-              {(showMismatch ? renames.mismatch : renames.mismatch.slice(0, 5)).map(r => (
-                <RenameRow key={r.id} item={r} kind="mismatch"
-                  busy={renameBusy === r.id + 'mismatch'} onResolve={resolveName} />
-              ))}
-              {renames.mismatch.length > 5 && (
-                <button
-                  onClick={() => setShowMismatch(v => !v)}
-                  style={{
-                    background: 'none', border: 'none', padding: 0, cursor: 'pointer',
-                    fontSize: 12.5, fontWeight: 700, color: '#1d4ed8',
-                  }}>
-                  {showMismatch ? 'Свернуть' : `Показать все (${renames.mismatch.length})`}
-                </button>
-              )}
-            </div>
-          )}
-
-          {renameError && (
-            <div style={{ marginTop: 10, fontSize: 12.5, fontWeight: 700, color: '#c0392b' }}>
-              {renameError}
-            </div>
-          )}
+          <NamesPanel data={renames} onDone={(kind, id) => setRenames(r => {
+            const next = { ...r, [kind]: r[kind].filter(x => x.id !== id) };
+            return countNames(next) ? next : null;
+          })} />
         </div>
       )}
 
