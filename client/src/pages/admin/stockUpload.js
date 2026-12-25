@@ -34,9 +34,10 @@ export function useStockPreview({ onDone, onLost }) {
   const [applying, setApplying] = useState(false);
 
   // feedRun — лист прислала сама 1С, это id её посылки
-  const open = async ({ file, base, feedRun }, onProgress) => {
+  // warnings — почему посылку стоит проверить: показываем перед «Применить»
+  const open = async ({ file, base, feedRun, warnings }, onProgress) => {
     const r = await adminUploadStock(file, base, onProgress, 'preview');
-    setPreview({ file, base, feedRun, data: r.data, decisions: {} });
+    setPreview({ file, base, feedRun, warnings, data: r.data, decisions: {} });
   };
 
   const apply = async () => {

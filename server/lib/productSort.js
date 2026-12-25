@@ -7,15 +7,23 @@ const Product     = require('../models/Product');
 const Brand       = require('../models/Brand');
 const ChangeLog   = require('../models/ChangeLog');
 const ProductMove = require('../models/ProductMove');
+const { specRules, lacks } = require('./productDrafts');
 
 const KEEP_MOVES = 50;
 const MAX_ITEMS  = 2000;
 const isPart = p => p.category === 'kit-part';     // по этой категории деталь спрятана из каталога
 
 async function list() {
-  const products = await Product.find({}, 'fullName name sku brand set category stock unit images productStatus')
-    .slice('images', 1).sort({ fullName: 1 }).lean();
-  return { products, last: await lastMove() };
+  const products = await Product.find({}, 'fullName name sku brand set category stock unit images driveImages specs productStatus')
+    .sort({ fullName: 1 }).lean();
+  const rule = specRules(products);
+  return {
+    // Готовым карточкам нехватку только показываем: с сайта их это не убирает
+    products: products.map(({ specs, driveImages, images, ...p }) => ({
+      ...p, images: (images || []).slice(0, 1), lacks: isPart(p) ? [] : lacks({ ...p, specs, driveImages, images }, rule).filter(k => k === 'photo' || k === 'specs'),
+    })),
+    last: await lastMove(),
+  };
 }
 
 async function lastMove() {

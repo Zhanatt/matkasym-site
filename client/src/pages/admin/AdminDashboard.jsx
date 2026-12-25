@@ -448,7 +448,7 @@ export default function AdminDashboard() {
         setSyncResult({ ok: true, msg: '✅ Новых товаров не найдено — все уже в базе' });
       } else {
         const r2 = await adminConfirmNomenclature(items);
-        setSyncResult({ ok: true, msg: `✅ Добавлено ${r2.data.added} товаров из 1С` });
+        setSyncResult({ ok: true, msg: `✅ Создано черновиков: ${r2.data.added}. На сайте появятся, когда владелец или дизайнер добавит фото и характеристики` });
         adminStats().then(r => setStats(r.data)).catch(() => {});
       }
     } catch (err) {

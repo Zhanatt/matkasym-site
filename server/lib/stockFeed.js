@@ -17,6 +17,7 @@ const { applyStockUpload } = require('./stockSync');
 const { withStockLock } = require('./stockLock');
 const { keyOfName } = require('./tubes');
 const { parsePrices, handlePrices, describePrices, dropOldUndo } = require('./feedPrices');
+const { withDrafts } = require('./drafts');
 const { StockFeed, StockFeedRun } = require('../models/StockFeed');
 const Product     = require('../models/Product');
 const StockBackup = require('../models/StockBackup');
@@ -217,7 +218,7 @@ async function receive(feed, raw, { dryRun = false } = {}) {
   const base = feed.base;
   if (feed.mode === 'off' && !dryRun) return { status: 'off', text: 'Приём остатков выключен на сайте.' };
   try {
-    return await withStockLock(() => handle(feed, raw, dryRun));
+    return await withStockLock(() => withDrafts(() => handle(feed, raw, dryRun)));
   } catch (e) {
     if (e.code === 'STOCK_BUSY') return { status: 'busy', text: e.message };
     console.error('[stockFeed]', e.message);

@@ -50,8 +50,9 @@ test('владельцу и дизайнеру открыто, остальны�
   const ask = (role, m, p, body) => fetch(`http://127.0.0.1:${server.address().port}/s${p}`, { method: m, body: body && JSON.stringify(body), headers: { 'Content-Type': 'application/json', ...(role ? { Authorization: `Bearer ${jwt.sign({ id: role }, 'test')}` } : {}) } }).then(r => r.status);
   try {
     const all = [['GET', '/'], ['POST', '/move', { ids: [id(1)], to: { category: 'Полки' } }], ['POST', '/undo', { id: 'm1' }]];
-    for (const r of [...ADMIN_ROLES.filter(x => !SORT_ROLES.includes(x)), 'user', 'banned']) for (const c of all) assert.equal(await ask(r, ...c), 403, r + c[1]);
-    for (const c of all) assert.equal(await ask(null, ...c), 401);
+    const closed = [...all, ['GET', '/drafts'], ['POST', '/drafts', { base: 'makein', items: [{ name: 'x' }] }], ['PATCH', `/drafts/${id(1)}`, {}], ['POST', `/drafts/${id(1)}/publish`], ['DELETE', `/drafts/${id(1)}`]];
+    for (const r of [...ADMIN_ROLES.filter(x => !SORT_ROLES.includes(x)), 'user', 'banned']) for (const c of closed) assert.equal(await ask(r, ...c), 403, r + c[1]);
+    for (const c of closed) assert.equal(await ask(null, ...c), 401);
     assert.equal(db[0].category, 'other', 'чужие ничего не изменили');
     for (const r of SORT_ROLES) for (const c of [['GET', '/'], ['POST', '/move', { ids: [id(1)], to: { category: r } }]]) assert.equal(await ask(r, ...c), 200, r + c[1]);
     assert.equal(await ask('owner', 'POST', '/move', { ids: [], to: {} }), 400);

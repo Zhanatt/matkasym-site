@@ -57,7 +57,7 @@ const db = () => mongoose.connection.db;
 
 async function fingerprintSet(meta) {
   const fields = [...CONTENT, 'price', 'priceWholesale', 'description'];
-  const rows = await db().collection('products').find({ set: { $in: meta.deps } }).project(Object.fromEntries(fields.map(f => [f, 1]))).sort({ _id: 1 }).toArray();
+  const rows = await db().collection('products').find({ set: { $in: meta.deps }, isDraft: { $ne: true } }).project(Object.fromEntries(fields.map(f => [f, 1]))).sort({ _id: 1 }).toArray();
   return sha([LAYOUT_REV, codeRev(SET_CODE(meta.script)), meta.name, rows.map(p => [String(p._id), pick(p, fields)])]);
 }
 
@@ -65,7 +65,7 @@ async function fingerprintBrand(brand, priceType) {
   // Сам остаток не считается: он меняется постоянно, а в каталоге важно только, попадает ли товар в печать
   const fields = [...CONTENT, ...(priceType === 'none' ? [] : [priceType])];
   const proj = { ...Object.fromEntries(fields.map(f => [f, 1])), inStock: 1, stock: 1, isOnOrder: 1 };
-  const rows = await db().collection('products').find({ brand, pendingReceive: { $ne: true } }).project(proj).sort({ _id: 1 }).toArray();
+  const rows = await db().collection('products').find({ brand, pendingReceive: { $ne: true }, isDraft: { $ne: true } }).project(proj).sort({ _id: 1 }).toArray();
   const brandDoc = await db().collection('brands').findOne({ key: brand }, { projection: { sets: 1 } });
   const sets = (brandDoc?.sets || []).map(s => [s.key, s.label, !!s.frozen, s.pdfOrder ?? null]);
   const layouts = await db().collection('setlayouts').find({ brand }).project({ set: 1, categories: 1, productOrder: 1 }).sort({ set: 1 }).toArray();

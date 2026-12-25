@@ -39,30 +39,25 @@ export function StockPreviewModal({ preview, setPreview, applying, apply }) {
   );
   return (
     <FeedModal width={680} onClose={() => !applying && setPreview(null)}>
-      <div className="feed-modal-title">Предпросмотр: остатки базы «{d.baseLabel}»</div>
-      <div className="feed-note" style={{ margin: '6px 0 14px' }}>
-        {preview.feedRun ? 'Прислала 1С.' : `Файл «${preview.file.name}».`} Пока ничего не записано. Перед записью сохранится
-        снимок, по нему загрузку можно откатить.
-        {d.warehouses?.length > 0 && <> Склады: {d.warehouses.join(' + ')}.</>}
-        {d.hasCodeColumn
-          ? <> По коду 1С нашлось: {d.matchedBy?.code || 0}, новых кодов запомним: {d.codeLearned || 0}.</>
-          : <> В файле нет столбца «Код» — товары ищутся по артикулу и названию.</>}
-      </div>
+      <div className="feed-modal-title" style={{ marginBottom: 12 }}>Остатки {d.baseLabel}</div>
+      {!preview.feedRun && <div className="feed-note" style={{ marginBottom: 12 }}>{preview.file.name}{!d.hasCodeColumn && ' · без столбца «Код», ищем по названию'}</div>}
       <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginBottom: 12 }}>
-        <Stat label="изменится карточек" value={p.changed || 0} />
-        <Stat label="обнулится" value={p.toZero || 0} color={p.toZero ? '#c0392b' : undefined} />
-        <Stat label="вырастет / уменьшится" value={`${p.increased || 0} / ${p.decreased || 0}`} />
-        <Stat label="новых строк — без карточки" value={p.newRows || 0} color={p.newRows ? '#b45309' : undefined} />
+        <Stat label="изменится" value={p.changed || 0} />
+        <Stat label="станет 0" value={p.toZero || 0} color={p.toZero ? '#c0392b' : undefined} />
+        <Stat label="больше / меньше" value={`${p.increased || 0} / ${p.decreased || 0}`} />
+        <Stat label="новых товаров" value={p.newRows || 0} color={p.newRows ? '#b45309' : undefined} />
       </div>
       {danger && (
-        <div className="feed-danger">🛑 Обнуляется очень много карточек — проверьте, та ли выбрана база и тот ли отчёт выгружен.</div>
+        <div className="feed-danger">🛑 Очень много товаров станет 0. Проверьте, та ли это база.</div>
       )}
+      {/* То, на чём можно ошибиться, — здесь, перед самой кнопкой, а не в списке посылок */}
+      {(preview.warnings || []).map(x => <div key={x} className="feed-error" style={{ margin: '0 0 8px' }}>{x}</div>)}
       <div className="feed-scroll">
         <StockPreviewDecisions data={d} value={preview.decisions}
           onChange={decisions => setPreview(s => (s ? { ...s, decisions, error: '' } : s))} />
-        {(p.zeroedSample || []).length > 0 && <div className="feed-list-title" style={{ color: '#c0392b', background: '#fff7f7' }}>Обнулятся (самые крупные)</div>}
+        {(p.zeroedSample || []).length > 0 && <div className="feed-list-title" style={{ color: '#c0392b', background: '#fff7f7' }}>Станет 0</div>}
         {(p.zeroedSample || []).map(c => line({ ...c, to: 0 }, 'z' + c.id, '#c0392b'))}
-        <div className="feed-list-title">Крупнейшие изменения</div>
+        <div className="feed-list-title">Самые большие изменения</div>
         {(p.changesSample || []).map(c => line(c, 'c' + c.id, c.to > c.from ? '#2d7a3a' : '#c0392b'))}
         {!(p.changesSample || []).length && <div className="feed-note" style={{ padding: 12 }}>Остатки не меняются</div>}
       </div>
@@ -84,17 +79,8 @@ export function UploadResult({ result: r, undoing, onUndo, onClose }) {
     <div className={`feed-result ${r.ok ? '' : 'feed-result--bad'}`}>
       <div className="feed-grow">
         {!r.ok ? `❌ ${r.error}` : r.msg || <>
-          ✅ Остатки базы <b>{r.baseLabel}</b> обновлены — совпало: {r.matched}, обнулено: {r.zeroed}
-          {r.buffersUpdated > 0 && `, буфер обновлён у ${r.buffersUpdated}`}
-          {r.pricesUpdated > 0 && `, цена обновлена у ${r.pricesUpdated}`}
-          {r.unit === 'м' && <small>Остаток труб записан в метрах — на карточке рядом стоит число шестиметровых хлыстов</small>}
-          {r.warehouses?.length > 0 && <small>Склады: {r.warehouses.join(' + ')}</small>}
-          {r.todo && (
-            <small>
-              Осталось разобрать: {[r.todo.items && `товаров без карточки ${r.todo.items}`, r.todo.names && `названий ${r.todo.names}`].filter(Boolean).join(', ')}.{' '}
-              <Link to="/admin/stock-feed">Открыть «Обмен с 1С» →</Link>
-            </small>
-          )}
+          ✅ Остатки {r.baseLabel} записаны
+          {r.todo && <small><Link to="/admin/stock-feed">Осталось разобрать: {r.todo.items + r.todo.names} →</Link></small>}
         </>}
       </div>
       {r.ok && r.base && r.backupId && !r.msg && (
@@ -133,9 +119,8 @@ const looksNew = i => !i.isGroup && !i.maybeRenamedFrom && !(i.similar || []).le
  *
  * data    — { base, baseLabel, unit?, backupId, items }
  * onDone(текст, строки) — эти строки решены
- * onHide(строка) — «Не товар»; нет обработчика — нет и кнопки
  */
-export function NewItemsPanel({ data, onDone, onHide }) {
+export function NewItemsPanel({ data, onDone }) {
   const { base, items } = data;
   const groups = useSets();
   const [picks, setPicks] = useState({});      // { [rowKey]: { checked, dest } } — переживает обновление списка
@@ -158,7 +143,7 @@ export function NewItemsPanel({ data, onDone, onHide }) {
       const [brand, set] = pick(i).dest.split('::');
       return { name: i.name, stock: i.stock, buffer: i.buffer, code: i.code, brand, set };
     }), data.backupId);
-    onDone(`✅ Добавлено товаров: ${r.added}${r.skipped ? `. Пропущено: ${r.skipped}, такие карточки уже есть: ${(r.skippedNames || []).slice(0, 5).join('; ')}` : ''}`, ready);
+    onDone(`✅ Создано черновиков: ${r.added}${r.skipped ? `. Пропущено: ${r.skipped}, такие карточки уже есть: ${(r.skippedNames || []).slice(0, 5).join('; ')}` : ''}`, ready);
   }, 'Не удалось добавить');
   // Имя 1С и остаток уходят на старую карточку, фото, цена и описание остаются
   const link = (i, target) => act(rowKey(i), async () => {
@@ -168,10 +153,8 @@ export function NewItemsPanel({ data, onDone, onHide }) {
 
   return (
     <div>
-      <div className="feed-sub">{data.baseLabel}: в 1С есть остаток, а карточки нет</div>
-      <div className="feed-note">
-        Похожая карточка есть — свяжите с ней, фото и цена останутся. Нет — отметьте товар, выберите сет и добавьте. Можно частями.
-      </div>
+      <div className="feed-sub">{data.baseLabel}: новые товары</div>
+      <div className="feed-note">На сайте появятся, когда владелец или дизайнер добавит фото и характеристики.</div>
       <div className="feed-row" style={{ margin: '12px 0' }}>
         <SearchSelect className="feed-set"
           inputStyle={{ padding: '9px 24px 9px 10px', borderRadius: 8, border: '1.5px solid #e0e0e0', fontSize: 13, fontWeight: 600 }}
@@ -213,7 +196,6 @@ export function NewItemsPanel({ data, onDone, onHide }) {
                   <option value="">— сет —</option>
                   {groups.map(g => <optgroup key={g.brand} label={g.label}>{g.sets.map(x => <option key={x.value} value={x.value}>{x.label}</option>)}</optgroup>)}
                 </select>
-                {onHide && <button type="button" className="feed-link" disabled={!!busy} onClick={() => act(rowKey(i), () => onHide(i), 'Не удалось скрыть')}>Не товар</button>}
               </div>
             </div>
           );
@@ -226,7 +208,7 @@ export function NewItemsPanel({ data, onDone, onHide }) {
           {noSet ? `Отмечено без сета: ${noSet}. Их не добавим, пока сет не выбран.` : ready.length ? `Готовы к добавлению: ${ready.length} из ${items.length}` : 'Отметьте товары и выберите им сет'}
         </span>
         <button type="button" className="feed-btn feed-btn--on" disabled={!!busy || !ready.length} onClick={add}>
-          {busy === 'add' ? 'Добавляю…' : `Добавить в каталог${ready.length ? ` (${ready.length})` : ''}`}
+          {busy === 'add' ? 'Создаю…' : `Создать черновики${ready.length ? ` (${ready.length})` : ''}`}
         </button>
       </div>
     </div>
@@ -235,33 +217,16 @@ export function NewItemsPanel({ data, onDone, onHide }) {
 
 // ── Названия номенклатуры ───────────────────────────────────────────────────
 
-// Чем карточка сцеплена со строкой выгрузки — по этому видно, надёжна ли связь:
-// код и артикул переживают переименование, имя без пробелов — уже догадка.
-const MATCH_LABELS = {
-  link: 'указана вами', code: 'по коду 1С', sku: 'по артикулу', name: 'по имени',
-  prevName: 'по имени из прошлой выгрузки', looseName: 'по имени без пробелов', tube: 'по геометрии трубы',
-};
-
 // Имя из 1С показываем целиком: обрезанное многоточием бесполезно, по нему и решают
 function NameRow({ item, kind, busy, onResolve }) {
-  const mismatch = kind === 'mismatch', suspect = kind === 'suspects';
+  const suspect = kind === 'suspects';
   return (
     <div className="feed-name">
-      <div style={{ fontSize: 12.5, color: '#64748b', textDecoration: mismatch ? 'none' : 'line-through' }}>{mismatch ? 'На карточке: ' : ''}{item.was}</div>
-      <div style={{ fontSize: 13.5, fontWeight: 700, color: '#111' }}>{mismatch ? 'В базе: ' : '→ '}{item.now}</div>
-      <div style={{ fontSize: 11.5, color: '#94a3b8', marginTop: 2 }}>
-        {mismatch ? `Связь: ${MATCH_LABELS[item.how] || item.how}` : `Карточка: ${item.card}`}
-        {item.sku ? ` · ${item.sku}` : ''}
-        {suspect ? ` · в 1С ${item.stock} · совпадение ${item.score}%` : ''}
-      </div>
-      <div className="feed-row" style={{ marginTop: 8 }}>
-        <button type="button" className="feed-btn feed-btn--blue" disabled={busy} onClick={() => onResolve(item, 'rename', kind)}>
-          {suspect ? `Это он: переименовать, остаток ${item.stock}` : 'Взять имя из 1С'}
-        </button>
-        <button type="button" className="feed-btn" disabled={busy} onClick={() => onResolve(item, suspect ? 'skip' : 'keep', kind)}>
-          {suspect ? 'Это другой товар' : 'Так и называется'}
-        </button>
-        <Link to={`/admin/products/${item.id}`} style={{ fontSize: 12.5, color: '#64748b', marginLeft: 'auto' }}>Открыть карточку →</Link>
+      <div className="feed-pair"><span>Сайт</span><Link to={`/admin/products/${item.id}`}>{kind === 'mismatch' ? item.was : item.card}</Link></div>
+      <div className="feed-pair"><span>1С</span><b>{item.now}{suspect && ` · ${item.stock}`}</b></div>
+      <div className="feed-row" style={{ marginTop: 10 }}>
+        <button type="button" className="feed-btn" disabled={busy} onClick={() => onResolve(item, suspect ? 'skip' : 'keep', kind)}>{suspect ? 'Нет, другой' : 'Оставить'}</button>
+        <button type="button" className="feed-btn feed-btn--blue" disabled={busy} onClick={() => onResolve(item, 'rename', kind)}>{suspect ? 'Да, это он' : 'Взять из 1С'}</button>
       </div>
     </div>
   );
@@ -294,21 +259,15 @@ export function NamesPanel({ data, onDone, shared = false }) {
     <div>
       {suspects.length > 0 && <>
         <div className="feed-note" style={{ color: '#9a3412', margin: '10px 0 6px' }}>
-          Похоже на переименование: <b>{suspects.length}</b>. {suspects.every(s => s.kept) ? 'Остаток пока прежний' : 'Остаток обнулён'}.
-          Если это тот же товар, кнопка переименует карточку и поставит остаток из 1С.
+          Это один и тот же товар? {suspects.every(s => s.kept) ? 'Остаток пока прежний.' : 'Остаток сейчас 0.'}
         </div>
         {rows(suspects, 'suspects')}
       </>}
       {renamed.length > 0 && <>
-        <div className="feed-note" style={{ margin: '10px 0 6px' }}>В 1С сменилось название: <b>{renamed.length}</b>. Остаток записан верно.</div>
         {rows(renamed, 'renamed')}
       </>}
       {/* У каждой базы 1С своя номенклатура, и своё название там — обычное дело */}
       {mismatch.length > 0 && <>
-        <div className="feed-note" style={{ margin: '10px 0 6px' }}>
-          В этой базе называются иначе, чем на карточке: <b>{mismatch.length}</b>. Остаток записан верно. «Так и называется» уберёт
-          строку навсегда, «Взять имя из 1С» нужно, когда на карточке опечатка.
-        </div>
         {rows(all ? mismatch : mismatch.slice(0, 5), 'mismatch')}
         {mismatch.length > 5 && <button type="button" className="feed-link" onClick={() => setAll(v => !v)}>{all ? 'Свернуть' : `Показать все (${mismatch.length})`}</button>}
       </>}

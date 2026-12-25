@@ -33,6 +33,12 @@ async function store(base, { newItems = [], renamed = [], suspects = [], mismatc
   } }, { upsert: true });
 }
 
+/** Строка 1С как она записана в разборе; null — её там нет */
+async function rowOf(base, row) {
+  const r = await StockReview.findOne({ base }).lean();
+  return (r?.newItems || []).find(i => sameRow(i, row)) || null;
+}
+
 const LISTS = ['newItems', 'renamed', 'suspects', 'mismatch'];
 
 /** Убрать решённое. change(список, имя) → новый список */
@@ -109,4 +115,4 @@ async function overview() {
   }));
 }
 
-module.exports = { save, nameDone, rowsDone, suspectDone, hide, unhide, rolledBack, overview };
+module.exports = { save, rowOf, nameDone, rowsDone, suspectDone, hide, unhide, rolledBack, overview };

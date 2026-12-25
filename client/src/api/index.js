@@ -171,6 +171,12 @@ export const adminStockReviewNotSame = (base, id) => api.post(`/admin/stock-feed
 export const adminSortList = () => api.get('/admin/product-sort');
 export const adminSortMove = (ids, to) => api.post('/admin/product-sort/move', { ids, to });
 export const adminSortUndo = (id) => api.post('/admin/product-sort/undo', { id });
+// Новые товары из 1С: черновик виден только здесь, пока нет фото, характеристик, сета и категории
+export const adminDrafts       = () => api.get('/admin/product-sort/drafts');
+export const adminDraftCreate  = (base, items, to, backupId) => api.post('/admin/product-sort/drafts', { base, items: items.map(({ name, code }) => ({ name, code })), to, backupId });
+export const adminDraftSave    = (id, data) => api.patch(`/admin/product-sort/drafts/${id}`, data);
+export const adminDraftPublish = (id) => api.post(`/admin/product-sort/drafts/${id}/publish`);
+export const adminDraftRemove  = (id) => api.delete(`/admin/product-sort/drafts/${id}`);
 // Цены из той же посылки: список «было → стало», запись отмеченных, откат
 export const adminFeedPriceMode   = (base, mode) => api.post(`/admin/stock-feed/${base}/price-mode`, { mode });
 export const adminFeedPrices      = (id) => api.get(`/admin/stock-feed/runs/${id}/prices`);

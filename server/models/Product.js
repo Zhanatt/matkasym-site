@@ -5,6 +5,8 @@ const productSchema = new mongoose.Schema({
   name:     { type: String, required: true },
   fullName: { type: String, required: true },
   sku:      { type: String, default: '' },
+  // Товар из 1С, которому ещё не хватает фото или характеристик: на сайте его нет (lib/drafts.js)
+  isDraft:  { type: Boolean, default: false },
   // Развёрнутое название для номенклатуры 1С — описывает конструкцию товара,
   // а не серию: «Шкаф двухстворчатый с прозрачными стеклянными дверцами W052 H1850*W850*D400».
   // На сайте не показывается, нужно только для заведения позиции в 1С.
@@ -286,5 +288,8 @@ productSchema.virtual('discount').get(function () {
 });
 
 productSchema.set('toJSON', { virtuals: true });
+
+// Черновики не видит никто, кто не попросил о них явно
+require('../lib/drafts').hideDrafts(productSchema);
 
 module.exports = mongoose.model('Product', productSchema);

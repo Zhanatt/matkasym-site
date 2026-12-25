@@ -45,6 +45,8 @@ const { applyStockUpload, restoreBackup, lastBackups } = require('../lib/stockSy
 const StockBackup = require('../models/StockBackup');
 const stockFeed    = require('../lib/stockFeed');
 const stockReview  = require('../lib/stockReview');
+const productDrafts = require('../lib/productDrafts');
+const { openDrafts } = require('../lib/drafts');
 const { findPrice, priceUpdate } = require('../lib/prices');
 const { setMatch, viewForSet, SET_VIEW_FIELDS } = require('../lib/setView');
 const { attachUrnVolume } = require('../lib/urnVolume');
@@ -634,7 +636,7 @@ const reviewed = p => p.catch(e => console.error('[stockReview]', e.message));
 // из файла под старым именем, остаток обнулился, а строка с новым именем в той же
 // выгрузке есть. Возвращаем остаток сразу — иначе до следующей загрузки товар числится
 // отсутствующим, хотя лежит на складе.
-router.post('/nomenclature-name', editor, async (req, res) => {
+router.post('/nomenclature-name', editor, openDrafts, async (req, res) => {
   try {
     const { id, base, name, action = 'rename', stock, code } = req.body || {};
     if (!isBaseKey(base)) return res.status(400).json({ error: `Неизвестная база 1С: ${base}` });
@@ -716,7 +718,7 @@ router.post('/nomenclature-name', editor, async (req, res) => {
 
 // POST /admin/stock-code — код 1С карточки руками, только владелец: неверный код
 // уводит остаток на чужую карточку. body: { id, base, code } — пустой code убирает связь.
-router.post('/stock-code', editor, async (req, res) => {
+router.post('/stock-code', editor, openDrafts, async (req, res) => {
   if (!isOwner(req.user)) return res.status(403).json({ error: 'Код 1С меняет только владелец' });
   try {
     const { id, base, code = '' } = req.body || {};
@@ -2147,7 +2149,7 @@ router.post('/undo-stock-upload', editor, async (req, res) => {
 // старая карточка под другим именем. Запоминаем имя 1С на карточке (по нему
 // следующая загрузка её найдёт) и кладём остаток. Фото, цена и описание — старые.
 // body: { base, productId, name, stock, buffer?, code? } — code запоминаем как связь
-router.post('/link-stock-item', editor, async (req, res) => {
+router.post('/link-stock-item', editor, openDrafts, async (req, res) => {
   try {
     const { base, productId, name, stock, code } = req.body || {};
     if (!isBaseKey(base)) return res.status(400).json({ error: `Неизвестная база 1С: ${base}` });
@@ -2197,86 +2199,24 @@ router.post('/link-stock-item', editor, async (req, res) => {
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
 
-// POST /api/admin/confirm-stock-items — создать товары, найденные в выгрузке остатков
-// body: { base, items: [{ name, stock, buffer, code?, brand?, set? }] }
-// Вызывается после upload-stock, когда пользователь отметил, что из newItems реально товар.
-router.post('/confirm-stock-items', editor, async (req, res) => {
-  const { base, items } = req.body;
+// POST /api/admin/confirm-stock-items — завести товары, найденные в выгрузке остатков
+// body: { base, items: [{ name, stock, buffer, code?, brand?, set? }], backupId }
+// Вызывается после upload-stock, когда отметили, что из newItems реально товар. Заводим
+// черновиками (lib/productDrafts.js): на сайт они попадут, когда появятся фото и характеристики.
+router.post('/confirm-stock-items', editor, openDrafts, async (req, res) => {
+  const { base, items, backupId } = req.body;
   if (!isBaseKey(base)) return res.status(400).json({ error: `Неизвестная база 1С: ${base}` });
   if (!Array.isArray(items) || !items.length) return res.status(400).json({ error: 'Нет товаров для добавления' });
-  // Сет обязателен. Без него карточка попадает в «Без сета» — раздел, куда никто
-  // не заходит: так за месяцы накопилось полторы сотни товаров, у половины с
-  // остатком на складе. Проверяем и здесь, а не только в форме: поля «сет» в ней
-  // раньше вовсе не было, и товары создавались пустыми.
-  if (items.some(i => !String(i.set || '').trim())) {
-    return res.status(400).json({ error: 'У товара не указан сет — без него он потеряется в каталоге' });
-  }
-
   try {
-    // Не создаём дубли: товар мог появиться между загрузкой и подтверждением
-    const existing = await Product.find({}, 'fullName name').lean();
-    const known = new Set(existing.flatMap(p => [normName(p.fullName || ''), normName(p.name || '')]));
-
-    const isKG   = BASES[base].country === 'KG';
-    const created = [], logDocs = [], skipped = [], done = [];
-    for (const item of items) {
-      // Единицу измерения режем только там, где она есть (Matkasym): иначе
-      // «Локтевой дозатор 1,4» превратится в «Локтевой дозатор 1».
-      const rawName = String(item.name || '').trim();
-      const name    = BASES[base].trimUnit ? stripUnit(rawName) : rawName;
-      if (!name) continue;
-      if (known.has(normName(name))) { skipped.push(name); continue; }
-
-      const stock = Math.max(0, Math.floor(Number(item.stock) || 0));
-      const code  = String(item.code || '').trim();
-      try {
-        if (code && await Product.exists({ [`codeByBase.${base}`]: code })) {
-          skipped.push(`${name} (код ${code} уже у другой карточки)`); done.push(item); continue;
-        }
-        const p = await Product.create({
-          name, fullName: name,
-          brand:    String(item.brand || 'matkasym-home'),
-          set:      String(item.set || ''),
-          price: 0, category: 'other',
-          // Остаток кладём в ту базу, откуда пришёл. stock — только Кыргызстан.
-          stock:        isKG ? stock : 0,
-          inStock:      isKG ? stock > 0 : false,
-          stockStatus:  isKG && stock > 0 ? 'in_stock' : 'out_of_stock',
-          stockByBase:  { [base]: stock },
-          inBase:       { [base]: true },
-          // Связь с 1С — сразу: иначе карточку, переименованную на сайте до
-          // следующей загрузки, выгрузка уже не нашла бы
-          nameByBase:   { [base]: rawName },
-          ...(code ? { codeByBase: { [base]: code } } : {}),
-          bufferStock:  Math.max(0, Math.floor(Number(item.buffer) || 0)),
-          productStatus: 'for_sale',
-        });
-        created.push({ id: p._id, name: p.fullName }); done.push(item);
-        logDocs.push({
-          action: 'added', productId: p._id, productName: p.fullName,
-          sku: '', brand: p.brand, source: 'sync_1c',
-          changedBy: req.user ? { id: req.user._id, name: req.user.name, email: req.user.email } : {},
-        });
-        known.add(normName(name));
-      } catch (e) { skipped.push(`${name} (${e.message})`); }
-    }
-    if (logDocs.length) await ProductLog.insertMany(logDocs, { ordered: false });
-    // Заведённые карточки — к снимку этой загрузки: откат удалит их, пока они пустые
-    if (req.body.backupId && created.length) {
-      await StockBackup.updateOne({ _id: req.body.backupId },
-        { $addToSet: { createdIds: { $each: created.map(c => c.id) } } }).catch(() => {});
-    }
-
-    await reviewed(stockReview.rowsDone(base, done));
-
-    console.log(`[confirm-stock-items] base=${base} added=${created.length} skipped=${skipped.length}`);
-    res.json({ added: created.length, skipped: skipped.length, skippedNames: skipped, created });
+    const r = await productDrafts.create(base, items, req.user, { backupId });
+    console.log(`[confirm-stock-items] base=${base} added=${r.added} skipped=${r.skipped}`);
+    res.json(r);
   } catch (e) { res.status(500).json({ error: 'Ошибка создания товаров: ' + e.message }); }
 });
 
 // ── PREVIEW NOMENCLATURE FROM 1С (no DB writes) ──────────────────────────────
 // POST /api/admin/preview-nomenclature  (multipart: field "file")
-router.post('/preview-nomenclature', editor, upload.single('file'), async (req, res) => {
+router.post('/preview-nomenclature', editor, upload.single('file'), openDrafts, async (req, res) => {
   if (!req.file) return res.status(400).json({ error: 'Файл не загружен' });
   try {
     const wb   = xlsx.read(req.file.buffer, { type: 'buffer', cellStyles: true });
@@ -2344,12 +2284,11 @@ router.post('/preview-nomenclature', editor, upload.single('file'), async (req, 
 
 // ── CONFIRM NOMENCLATURE (create selected items) ──────────────────────────────
 // POST /api/admin/confirm-nomenclature  body: { items: [{name, stock, brand}] }
-router.post('/confirm-nomenclature', editor, async (req, res) => {
+router.post('/confirm-nomenclature', editor, openDrafts, async (req, res) => {
   const { items } = req.body;
   if (!Array.isArray(items) || items.length === 0) return res.status(400).json({ error: 'Нет товаров для добавления' });
   try {
     const created  = [];
-    const logDocs  = [];
     for (const item of items) {
       const name    = String(item.name  || '').trim();
       const stock   = Number(item.stock || 0);
@@ -2358,21 +2297,15 @@ router.post('/confirm-nomenclature', editor, async (req, res) => {
       const inStock = stock > 0;
       try {
         const p = await Product.create({
-          name, fullName: name, brand,
+          name, fullName: name, brand, isDraft: true,   // на сайт — после фото и характеристик, lib/productDrafts.js
           price: 0, category: 'other',
           stock, inStock,
           stockStatus:   inStock ? 'in_stock' : 'out_of_stock',
           productStatus: 'for_sale',
         });
         created.push(p);
-        logDocs.push({
-          action: 'added', productId: p._id, productName: p.fullName,
-          sku: '', brand, source: 'sync_1c',
-          changedBy: req.user ? { id: req.user._id, name: req.user.name, email: req.user.email } : {},
-        });
       } catch (_) {}
     }
-    if (logDocs.length) await ProductLog.insertMany(logDocs, { ordered: false });
     res.json({ added: created.length });
   } catch (e) { res.status(500).json({ error: 'Ошибка создания товаров: ' + e.message }); }
 });
@@ -2385,7 +2318,7 @@ router.post('/confirm-nomenclature', editor, async (req, res) => {
 // Своя база — по бренду: SHAAR продаётся по прайсам Matkasym, HOME — по прайсам Make-in
 // (writesShowcasePrice в lib/stockBases.js). Прайс Q-top старое поле не трогает
 // никогда: он в тенге, а витрина читает его как сомы.
-router.post('/upload-prices', editor, upload.single('file'), async (req, res) => {
+router.post('/upload-prices', editor, upload.single('file'), openDrafts, async (req, res) => {
   if (!req.file) return res.status(400).json({ error: 'Файл не загружен' });
 
   const type    = req.query.type || 'retail';
@@ -4875,4 +4808,5 @@ router.patch('/shop-requests/:id', editor, async (req, res) => {
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
 
+router.autoPublishNews = autoPublishNews;   // рассылка «Новый товар» при публикации черновика
 module.exports = router;

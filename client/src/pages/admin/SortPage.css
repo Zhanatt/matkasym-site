@@ -1,43 +1,73 @@
-/* «Сортировка» товаров. Карточки, кнопки и плашки — из StockFeed.css */
-.sort-page { padding-bottom: 110px; }
-.sort-bar { height: 6px; border-radius: 6px; background: #eef2f4; margin-top: 10px; overflow: hidden; }
-.sort-bar span { display: block; height: 100%; background: #2d7a3a; border-radius: 6px; }
-.sort-chips { display: flex; gap: 8px; flex-wrap: wrap; }
-.sort-chip { padding: 8px 14px; border-radius: 20px; border: 1.5px solid #e2e8f0; background: #fff; color: #475569; font: inherit; font-size: 13px; font-weight: 600; cursor: pointer; }
-.sort-chip b { opacity: .7; margin-left: 2px; }
-.sort-chip.is-on { background: var(--admin-red-wash); border-color: var(--red); color: var(--red); }
-.sort-filters { display: flex; gap: 10px; margin-top: 12px; }
+/* «Сортировка»: сделана под телефон, на компьютере та же в ширину. Кнопки и плашки — из StockFeed.css */
+.sort-page { padding-bottom: 110px; max-width: 860px; }
+.sort-tabs { display: flex; gap: 4px; background: #eef2f4; border-radius: 12px; padding: 4px; margin-bottom: 14px; }
+.sort-tabs button { flex: 1; min-height: 42px; border: none; border-radius: 9px; background: none; font: inherit; font-size: 14.5px; font-weight: 700; color: #64748b; cursor: pointer; }
+.sort-tabs button[aria-selected=true] { background: #fff; color: #111; box-shadow: 0 1px 4px rgba(0,0,0,.08); }
+.sort-tabs b { font-weight: 700; opacity: .5; margin-left: 2px; }
+.sort-tabs b.is-red { opacity: 1; background: #e10523; color: #fff; border-radius: 10px; padding: 1px 7px; font-size: 12px; }
+
+/* 16px: поле мельче iPhone при касании увеличивает на весь экран */
+.sort-search, .sort-page .ss-input, .draft input, .draft textarea { font-size: 16px; }
+.sort-search { width: 100%; min-width: 0; padding: 10px 14px; border: 1.5px solid var(--gray-200); border-radius: 8px; font-family: inherit; background: #fff; outline: none; }
+.sort-find, .sort-filters { display: flex; gap: 8px; margin-bottom: 10px; }
 .sort-filters > * { flex: 1; min-width: 0; }
-.sort-search { width: 100%; padding: 10px 14px; border: 1.5px solid var(--gray-200); border-radius: 6px; font: inherit; font-size: 14px; background: #fff; outline: none; }
+.sort-chips { display: flex; gap: 8px; flex-wrap: wrap; }
+.sort-chip { padding: 9px 14px; border-radius: 20px; border: 1.5px solid #e2e8f0; background: #fff; color: #475569; font: inherit; font-size: 13.5px; font-weight: 600; cursor: pointer; }
+.sort-chip b { opacity: .6; margin-left: 2px; }
+.sort-chip.is-on { background: var(--admin-red-wash); border-color: var(--red); color: var(--red); }
+.sort-tools { margin: 8px 2px; }
+.sort-tools .feed-link { padding: 8px 0; }
 
 .sort-item { display: flex; align-items: center; gap: 8px; background: #fff; border: 1px solid var(--admin-line); border-radius: 12px; margin-bottom: 8px; padding-right: 10px; }
 .sort-item.is-on { background: #f0faf2; border-color: #8fc9a0; }
-.sort-item label { display: flex; align-items: center; gap: 12px; flex: 1; min-width: 0; padding: 10px; cursor: pointer; }
-.sort-item input { width: 20px; height: 20px; flex-shrink: 0; accent-color: #2d7a3a; }
-.sort-item img { width: 52px; height: 52px; border-radius: 8px; object-fit: contain; background: #f6f7f9; flex-shrink: 0; }
+.sort-item label, .sort-open { display: flex; align-items: center; gap: 12px; flex: 1; min-width: 0; padding: 10px; cursor: pointer; }
+.sort-open { background: none; border: none; font: inherit; text-align: left; }
+.sort-item input { width: 22px; height: 22px; flex-shrink: 0; accent-color: #2d7a3a; }
+.sort-item img, .sort-nophoto { width: 60px; height: 60px; border-radius: 8px; object-fit: contain; background: #f6f7f9; flex-shrink: 0; }
+.sort-nophoto { display: flex; align-items: center; justify-content: center; font-size: 22px; }
 .sort-text { flex: 1; min-width: 0; line-height: 1.35; }
 .sort-text > span { display: block; }
-.sort-name { font-size: 14px; font-weight: 700; color: #111; }
-.sort-where { font-size: 13px; color: #475569; margin-top: 2px; }
+.sort-name { font-size: 15px; font-weight: 700; color: #111; overflow-wrap: anywhere; }
+.sort-where { font-size: 13px; color: #64748b; margin-top: 2px; }
 .sort-where em { font-style: normal; font-weight: 700; color: #c0392b; }
-.sort-info { width: 38px; height: 38px; border-radius: 10px; flex-shrink: 0; border: 1.5px solid #e2e8f0; background: #fff; font-size: 15px; cursor: pointer; }
+.sort-lack { font-size: 13px; font-weight: 600; color: #c0392b; }
+.sort-ok { font-size: 13px; font-weight: 700; color: #2d7a3a; }
+.sort-info { width: 40px; height: 44px; flex-shrink: 0; border: none; background: none; font-size: 26px; line-height: 1; color: #94a3b8; cursor: pointer; }
+.sort-item--new { display: block; padding-right: 0; }
+.sort-actions { display: flex; gap: 8px; flex-wrap: wrap; padding: 0 10px 10px; }
+.sort-same { flex: 1 1 100%; white-space: normal; text-align: left; justify-content: flex-start; border-color: #c7d2fe; background: #f5f7ff; color: #1d4ed8; overflow-wrap: anywhere; }
 
-/* Перенос прилип к низу: список длинный, а он нужен всё время. fixed, а не sticky:
+/* Прилипло к низу: список длинный, а перенос нужен всё время. fixed, а не sticky:
    .admin-main сам себе область прокрутки, и sticky в нём не держится. 232px — меню слева */
-.sort-dock { position: fixed; left: 264px; right: 32px; bottom: 12px; z-index: 20; display: flex; gap: 10px; align-items: center; padding: 12px 14px; background: #fff; border: 1.5px solid #2d7a3a; border-radius: 12px; box-shadow: 0 8px 28px rgba(0,0,0,.14); }
+.sort-dock { position: fixed; left: 264px; right: 32px; bottom: 12px; z-index: 20; max-width: 860px; display: flex; gap: 10px; align-items: center; padding: 12px 14px; background: #fff; border: 1.5px solid #2d7a3a; border-radius: 12px; box-shadow: 0 8px 28px rgba(0,0,0,.14); }
 .sort-dock > .ss, .sort-new { flex: 1; min-width: 0; }
-.sort-dock-title { white-space: nowrap; font-size: 14px; color: #111; }
+.sort-dock-title { flex: 1; white-space: nowrap; font-size: 15px; color: #111; }
 .sort-new { display: flex; align-items: center; }
+
+/* Черновик */
+.draft { position: fixed; inset: 0; z-index: 450; display: flex; flex-direction: column; background: #fff; }
+.draft-head, .draft-foot { display: flex; align-items: center; gap: 12px; padding: 10px 14px; border-bottom: 1px solid var(--admin-line); }
+.draft-del { margin-left: auto; color: #c0392b; }
+.draft-body { flex: 1; overflow-y: auto; padding: 14px; width: 100%; max-width: 640px; margin: 0 auto; }
+.draft-field { display: block; margin-top: 16px; font-size: 13px; font-weight: 700; color: #64748b; }
+.draft-field > .ss, .draft-field > input, .draft-field > textarea { margin-top: 6px; }
+.draft input:not([type=file]), .draft textarea { width: 100%; padding: 11px 12px; border: 1.5px solid var(--gray-200); border-radius: 8px; font-family: inherit; color: #111; background: #fff; outline: none; }
+.draft-field > .ss .ss-input { padding-right: 30px; }
+.draft-spec { display: flex; gap: 6px; align-items: center; margin-top: 6px; }
+.draft-spec input { flex: 1 1 0; min-width: 0; }
+.draft-foot { border-bottom: none; border-top: 1px solid var(--admin-line); padding-bottom: calc(10px + env(safe-area-inset-bottom, 0px)); }
+.draft-foot > span { flex: 1; min-width: 0; margin: 0; }
+.draft-foot > .feed-btn { margin-left: auto; min-width: 120px; min-height: 46px; }
 
 @media (max-width: 900px) {
   .sort-dock { left: 16px; right: 16px; }
 }
 @media (max-width: 640px) {
-  .sort-filters { flex-direction: column; }
-  .sort-filters > * { flex: none; width: 100%; }
   /* Два ряда: сколько и кнопка, под ними сет и категория. Выше нельзя, закроет список */
-  .sort-dock { left: 8px; right: 8px; bottom: 8px; flex-wrap: wrap; gap: 8px; padding: 10px 12px; }
+  .sort-dock { left: 8px; right: 8px; bottom: calc(8px + env(safe-area-inset-bottom, 0px)); flex-wrap: wrap; gap: 8px; padding: 10px 12px; }
   .sort-dock-title, .sort-dock > .feed-btn { flex: 1 1 40%; }
   .sort-dock > .ss, .sort-new { flex: 1 1 40%; order: 1; }
   .sort-page { padding-bottom: 150px; }
+  .sort-actions .feed-btn { flex: 1; }
+  .sort-actions .sort-same { flex: 1 1 100%; }
 }

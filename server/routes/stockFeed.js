@@ -8,6 +8,7 @@ const { protect, admin, stockFeed } = require('../middleware/auth');
 const feed = require('../lib/stockFeed');
 const prices = require('../lib/feedPrices');
 const review = require('../lib/stockReview');
+const { openDrafts } = require('../lib/drafts');
 
 const hook = express.Router();
 
@@ -32,7 +33,7 @@ hook.post('/:base', async (req, res, next) => {
 });
 
 const router = express.Router();
-router.use(protect, stockFeed);
+router.use(protect, stockFeed, openDrafts);
 const isOwner = req => req.user.role === 'owner';
 const run = fn => async (req, res) => {
   try { res.json(await fn(req)); } catch (e) { res.status(400).json({ error: e.message }); }

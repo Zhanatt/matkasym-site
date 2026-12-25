@@ -24,6 +24,7 @@ const { keyOfName } = require('./tubes');
 const { matchProducts, codeOf } = require('./stockMatch');
 const { withStockLock } = require('./stockLock');
 const stockReview = require('./stockReview');
+const { withDrafts } = require('./drafts');
 
 // ── Make-in: старый формат выгрузки ─────────────────────────────────────────
 // Шапка ищется по строке, где в колонке A стоит «Товар»:
@@ -283,8 +284,9 @@ async function notifyRenames(baseKey, renamed, suspects) {
  * @returns отчёт: сколько совпало, обнулилось, какие позиции 1С не найдены в каталоге
  */
 async function applyStockUpload(buffer, baseKey, user, opts = {}) {
-  if (opts.dryRun || opts.locked) return runUpload(buffer, baseKey, user, opts);
-  return withStockLock(() => runUpload(buffer, baseKey, user, opts));
+  // Черновики остаток получают наравне с карточками: иначе строка 1С снова стала бы «новой»
+  if (opts.dryRun || opts.locked) return withDrafts(() => runUpload(buffer, baseKey, user, opts));
+  return withStockLock(() => withDrafts(() => runUpload(buffer, baseKey, user, opts)));
 }
 
 async function runUpload(buffer, baseKey, user, opts) {
@@ -851,7 +853,7 @@ async function saveBackup(products, baseKey, user, sourceUrl, fileName, auto = f
  * не наполнили (нет фото и цены). Комплекты возвращаются вместе со всеми: они в снимке.
  */
 async function restoreBackup(backupId, user) {
-  return withStockLock(() => runRestore(backupId, user));
+  return withStockLock(() => withDrafts(() => runRestore(backupId, user)));
 }
 
 async function runRestore(backupId, user) {
@@ -880,9 +882,10 @@ async function runRestore(backupId, user) {
   // Заведённые из этой выгрузки карточки: пустые удаляем, наполненные оставляем
   const removed = [], kept = [];
   if (b.createdIds?.length) {
-    const created = await Product.find({ _id: { $in: b.createdIds } }, '_id fullName images price description').lean();
+    const created = await Product.find({ _id: { $in: b.createdIds } }, '_id fullName images price description specs isDraft').lean();
     for (const p of created) {
-      const touched = (p.images || []).length || p.price > 0 || (p.description || '').trim();
+      // Цену черновику ставит сама 1С — это не работа человека
+      const touched = (p.images || []).length || (p.specs || []).length || (p.description || '').trim() || (!p.isDraft && p.price > 0);
       (touched ? kept : removed).push(p);
     }
     if (removed.length) await Product.deleteMany({ _id: { $in: removed.map(p => p._id) } });

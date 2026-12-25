@@ -2,13 +2,13 @@ import { useState, useEffect, useCallback } from 'react';
 import { Link, Navigate } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
 import { canOpenStockFeed } from '../../constants/roles';
-import StockFeedPanel, { numbers } from './StockFeedPanel';
+import StockFeedPanel from './StockFeedPanel';
 import FeedPriceList from './FeedPriceList';
-import { StockPreviewModal, UploadResult, NewItemsPanel, NamesPanel } from './StockUploadParts';
+import { StockPreviewModal, UploadResult, NamesPanel } from './StockUploadParts';
 import { useStockPreview, undoLastUpload, errorText, countNames, when } from './stockUpload';
 import {
   adminStockFeed, adminStockFeedMode, adminStockFeedKey, adminStockFeedFile, adminFeedPriceMode, adminUndoFeedPrices,
-  adminStockFeedWaiting, adminStockReview, adminStockReviewHide, adminStockReviewUnhide, adminStats,
+  adminStockFeedWaiting, adminStockReview, adminDrafts, adminStats,
 } from '../../api';
 
 // «Обмен с 1С»: посылки, которые 1С шлёт сама, и всё, что после них решает человек.
@@ -24,11 +24,13 @@ export default function AdminStockFeed() {
 function Page({ owner }) {
   const [feeds, setFeeds]   = useState(null);
   const [review, setReview] = useState([]);
+  const [drafts, setDrafts] = useState(0);
   const [stats, setStats]   = useState(null);
   const [result, setResult] = useState(null);     // итог последнего действия
   const [busy, setBusy]     = useState(false);
   const [key, setKey]       = useState(null);     // { base, key } — показываем один раз
   const [priceRun, setPriceRun] = useState(null); // чей список цен открыт
+  const [namesOpen, setNamesOpen] = useState(false);
 
   const load = useCallback(async () => {
     try {
@@ -36,6 +38,7 @@ function Page({ owner }) {
       setFeeds(f.data); setReview(r.data);
     } catch (err) { setFeeds(old => old || []); setResult({ ok: false, error: errorText(err, 'Не удалось загрузить обмен с 1С') }); }
     adminStats().then(r => setStats(r.data)).catch(() => {});
+    adminDrafts().then(r => setDrafts(r.data.length)).catch(() => {});
     adminStockFeedWaiting().then(r => window.dispatchEvent(new CustomEvent('stock-feed-waiting', { detail: r.data.count }))).catch(() => {});
   }, []);
   useEffect(() => { load(); }, [load]);
@@ -59,7 +62,8 @@ function Page({ owner }) {
   });
   const openRun = (f, run) => act(async () => {
     const r = await adminStockFeedFile(run._id);
-    await stock.open({ file: new File([r.data], `Посылка 1С ${when(run.createdAt)}.xlsx`), base: f.base, feedRun: run._id });
+    await stock.open({ file: new File([r.data], `Посылка 1С ${when(run.createdAt)}.xlsx`), base: f.base, feedRun: run._id,
+      warnings: [...(run.reasons || []), ...(run.skipped?.length ? [`Не в метрах, не взяты: ${run.skipped.join('; ')}`] : [])] });
   });
   const undo = (base, label) => act(async () => { const msg = await undoLastUpload(base, label); if (msg) show({ ok: true, msg }); });
   const undoPrices = (f, run) => {
@@ -76,92 +80,48 @@ function Page({ owner }) {
 
   if (!feeds) return <div className="feed-note">Загружаю…</div>;
 
-  const waiting = feeds.flatMap(f => {
+  const rows = feeds.flatMap(f => {
     const last = f.runs.find(r => r.status !== 'try');
     const open = f.runs.find(r => ['preview', 'blocked'].includes(r.state));
     const prices = owner && f.runs.find(r => r.pricesOpen);
     return [
-      f.silent && <Alert key={f.base + 's'} title={`${f.label}: 1С давно не присылала остатки`} bad>
-        Последние пришли {when(f.heardAt)}, должны приходить {f.rhythm}. Проверьте, включены ли сервер 1С и компьютер со скриптом.</Alert>,
-      f.paused && <Alert key={f.base + 'p'} title={`${f.label}: автозапись на паузе`} bad>
-        Загрузку откатили, поэтому сайт сам больше не пишет. {owner ? 'Чтобы продолжить, нажмите «Записывать самим» в настройках базы.' : 'Включает её владелец.'}</Alert>,
-      last?.state === 'failed' && <Alert key={last._id} title={`${f.label}: посылка от ${when(last.createdAt)} не прочитана`} bad>{last.reasons?.join(' ')}</Alert>,
-      last?.state === 'expired' && <Alert key={last._id} title={`${f.label}: посылка от ${when(last.createdAt)} устарела`}>
-        Ей больше суток, остатки в 1С уже другие. Нужна новая отправка из 1С.</Alert>,
-      open && (
-        <Alert key={open._id} title={`${f.label}: остатки от ${when(open.createdAt)}`} bad={open.state === 'blocked'}
-          action={<button type="button" className="feed-btn feed-btn--on" disabled={busy} onClick={() => openRun(f, open)}>Посмотреть и применить</button>}>
-          {numbers(open)}
-          {open.reasons?.map(x => <div key={x} style={{ color: '#c0392b' }}>{x}</div>)}
-          {open.disputes?.length > 0 && <div>Похоже на переименование, решите в окне: {open.disputes.length}</div>}
-          {open.skipped?.length > 0 && <div>Не в метрах, не взяты: {open.skipped.join('; ')}</div>}
-        </Alert>
-      ),
-      prices && (
-        <Alert key={prices._id + 'c'} title={`${f.label}: цены от ${when(prices.createdAt)}`}
-          action={<button type="button" className="feed-btn feed-btn--on" disabled={busy} onClick={() => { setResult(null); setPriceRun(prices._id); }}>Цены: было и станет</button>}>
-          {prices.prices.changed ? `изменится ${prices.prices.changed}${prices.prices.hand ? `, на сайте другая не из 1С: ${prices.prices.hand}` : ''}` : 'Цены совпали с сайтом, подтвердите это в списке'}
-          {prices.prices.written > 0 && `. Уже записано: ${prices.prices.written}`}
-          <div>Дизайнер этого не видит, цены записываете только вы.</div>
-        </Alert>
-      ),
+      f.silent && <Row key={f.base + 's'} bad title={`${f.label}: 1С молчит`} text={`с ${when(f.heardAt)}. Проверьте сервер 1С.`} />,
+      f.paused && <Row key={f.base + 'p'} bad title={`${f.label}: запись на паузе`} text={owner ? 'после отката. Включите в настройках.' : 'после отката. Включает владелец.'} />,
+      last?.state === 'failed'  && <Row key={last._id} bad title={`${f.label}: ошибка`} text={last.reasons?.join(' ')} />,
+      last?.state === 'expired' && <Row key={last._id} title={`${f.label}: остатки устарели`} text="Отправьте из 1С ещё раз." />,
+      open && <Row key={open._id} bad={open.state === 'blocked'} title={`Остатки ${f.label}`} n={open.summary?.changed} text={open.state === 'blocked' ? 'нужно проверить' : ''}
+        button="Посмотреть" main busy={busy} onClick={() => openRun(f, open)} />,
+      prices && <Row key={prices._id + 'c'} title={`Цены ${f.label}`} n={prices.prices.changed} button="Посмотреть" main busy={busy} onClick={() => { setResult(null); setPriceRun(prices._id); }} />,
     ].filter(Boolean);
   });
 
-  const items = review.filter(r => r.newItems.length || r.hidden.length);
+  const fresh = review.reduce((n, r) => n + r.newItems.filter(i => !i.isGroup).length, 0) + drafts;
   const names = review.filter(countNames);
-  const itemCount = r => r.newItems.filter(i => !i.isGroup).length;
-  const total = (list, fn) => list.reduce((n, r) => n + fn(r), 0);
-  const byBase = (list, fn) => list.filter(fn).map(r => `${r.baseLabel} ${fn(r)}`).join(', ');
-  const nothing = !waiting.length && !total(items, itemCount) && !names.length && !stats?.unsorted;
+  const nameCount = names.reduce((n, r) => n + countNames(r), 0);
 
   return (
     <div className="feed-page">
-      <div className="admin-page-header">
-        <div>
-          <h1 className="admin-page-title">Обмен с 1С</h1>
-          <p className="feed-note" style={{ margin: '2px 0 0' }}>Видят только владелец и дизайнер</p>
-        </div>
-      </div>
+      <div className="admin-page-header"><h1 className="admin-page-title">Обмен с 1С</h1></div>
 
       <UploadResult result={result} undoing={busy} onClose={() => setResult(null)}
         onUndo={base => undo(base, feeds.find(f => f.base === base)?.label || base)} />
 
-      <h2 className="feed-h">Ждёт решения</h2>
-      {nothing && <div className="feed-card feed-note">Решать нечего: всё записано и разобрано.</div>}
-      {waiting}
-
-      {items.length > 0 && (
-        <Fold title="Товары без карточки" count={total(items, itemCount)} hint={byBase(items, itemCount)}>
-          {items.map(r => (
-            <div key={r.base} className="feed-base">
-              {r.newItems.length > 0 && (
-                <NewItemsPanel data={{ ...r, items: r.newItems }}
-                  onHide={async i => { await adminStockReviewHide(r.base, i); await load(); }}
-                  onDone={msg => { setResult({ ok: true, msg }); load(); }} />
-              )}
-              {r.hidden.length > 0 && <Hidden rows={r.hidden} label={r.baseLabel} onShow={i => act(() => adminStockReviewUnhide(r.base, i))} />}
-            </div>
-          ))}
-        </Fold>
-      )}
-      {names.length > 0 && (
-        <Fold title="Названия номенклатуры" count={total(names, countNames)} hint={byBase(names, countNames)}>
-          {names.map(r => (
+      {!rows.length && !fresh && !nameCount && !stats?.unsorted && <div className="feed-card">✅ Всё разобрано</div>}
+      {rows}
+      {fresh > 0 && <Row title="Новые товары" n={fresh} button="Разобрать" to="/admin/sort?tab=new" />}
+      {nameCount > 0 && (
+        <Row title="Разные названия" n={nameCount} button={namesOpen ? 'Свернуть' : 'Разобрать'} onClick={() => setNamesOpen(v => !v)}>
+          {namesOpen && names.map(r => (
             <div key={r.base} className="feed-base">
               <div className="feed-sub">{r.baseLabel}</div>
               <NamesPanel shared data={r} onDone={load} />
             </div>
           ))}
-        </Fold>
+        </Row>
       )}
-      {stats?.unsorted > 0 && (
-        <Alert title={`Неразобранные товары: ${stats.unsorted}`} action={<Link to="/admin/sort" className="feed-btn">Разобрать →</Link>}>
-          без сета {stats.noSet}, в категории «Прочее» {stats.noCat}: их не видно ни в выгрузках, ни на витрине
-        </Alert>
-      )}
+      {stats?.unsorted > 0 && <Row title="Без сета и категории" n={stats.unsorted} button="Разложить" to="/admin/sort" />}
 
-      <h2 className="feed-h" style={{ marginTop: 28 }}>Базы 1С</h2>
+      <h2 className="feed-h" style={{ marginTop: 24 }}>Базы</h2>
       {feeds.map(f => (
         <StockFeedPanel key={f.base} feed={f} owner={owner} busy={busy} newKey={key?.base === f.base ? key.key : ''}
           onMode={(x, m) => act(() => adminStockFeedMode(x.base, m))}
@@ -172,53 +132,23 @@ function Page({ owner }) {
       <StockPreviewModal {...stock} />
       {owner && priceRun && (
         <FeedPriceList runId={priceRun} onClose={() => { setPriceRun(null); load(); }}
-          onDone={r => {
-            setPriceRun(null); load();
-            show({ ok: true, msg: `Записано цен: ${r.written}. Осталась цена сайта: ${r.kept}.${r.skipped ? ` Пропущено, цену успели поменять: ${r.skipped}.` : ''}` });
-          }} />
+          onDone={r => { setPriceRun(null); load(); show({ ok: true, msg: `✅ Записано цен: ${r.written}${r.skipped ? `. Пропущено, цену успели поменять: ${r.skipped}` : ''}` }); }} />
       )}
     </div>
   );
 }
 
-function Alert({ title, bad, action, children }) {
+// Одна строка — одно дело: название, число, кнопка
+function Row({ title, n, text, bad, main, button, to, busy, onClick, children }) {
+  const cls = `feed-btn ${main ? 'feed-btn--on' : ''}`;
   return (
     <div className={`feed-card feed-wait ${bad ? 'feed-wait--bad' : ''}`}>
-      <div className="feed-row">
-        <div className="feed-grow">
-          <b>{title}</b>
-          <div className="feed-note">{children}</div>
-        </div>
-        {action}
+      <div className="feed-line">
+        <span className="feed-grow"><b>{title}</b>{text && <small>{text}</small>}</span>
+        {n != null && <span className="feed-n">{n}</span>}
+        {button && (to ? <Link to={to} className={cls}>{button}</Link> : <button type="button" className={cls} disabled={busy} onClick={onClick}>{button}</button>)}
       </div>
-    </div>
-  );
-}
-
-function Fold({ title, count, hint, children }) {
-  const [open, setOpen] = useState(false);
-  return (
-    <div className={`feed-card ${count ? 'feed-wait' : ''}`}>
-      <button type="button" className="feed-fold" aria-expanded={open} onClick={() => setOpen(v => !v)}>
-        <span className="feed-grow"><b>{title}: {count}</b>{hint && <span className="feed-note">{hint}</span>}</span>
-        <span className="feed-btn">{open ? 'Свернуть' : 'Разобрать'}</span>
-      </button>
-      {open && children}
-    </div>
-  );
-}
-
-function Hidden({ rows, label, onShow }) {
-  const [open, setOpen] = useState(false);
-  return (
-    <div style={{ marginTop: 10 }}>
-      <button type="button" className="feed-link" aria-expanded={open} onClick={() => setOpen(v => !v)}>{label}, отмечены «Не товар»: {rows.length}</button>
-      {open && rows.map(i => (
-        <div key={`${i.code}|${i.name}`} className="feed-change">
-          <span>{i.name}</span>
-          <button type="button" className="feed-link" onClick={() => onShow(i)}>Вернуть</button>
-        </div>
-      ))}
+      {children}
     </div>
   );
 }
