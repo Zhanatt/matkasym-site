@@ -37,6 +37,13 @@
 .ads-tile.is-bitrix { border-color: #93c5fd; }
 .is-bitrix > span, .is-bitrix > small, .is-bitrix > b, .is-bitrix td b { color: #1e40af !important; }
 
+.ads-sales > p { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 12px; margin: 0; }
+.ads-sales > p span { color: #64748b; }
+.ads-sales > p b { font-size: 25px; font-weight: 800; line-height: 1.3; color: #15803d; }
+.ads-sales > p small { color: #64748b; font-size: 13px; }
+.ads-sales > .ads-fold > summary { margin-bottom: -10px; }
+.ads-sales > .ads-fold[open] > summary { margin-bottom: 0; }
+
 .ads-days { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 10px 20px; }
 .ads-days p { margin: 0; }
 .ads-days small { color: #64748b; font-size: 13px; }

@@ -3,6 +3,11 @@ const parts = s => s.split('-').map(Number);
 
 export const usd = v => (v == null ? '—' : `$${v.toFixed(2)}`);
 export const int = v => (v == null ? '—' : String(v).replace(/\B(?=(\d{3})+$)/g, '\u00a0'));
+/** Сумма продаж. Пустая сумма в сделке — не ноль, об этом пишем словами. */
+export const som = s => {
+  if (s.sold && s.noSum >= s.sold) return 'сумма не заполнена';
+  return `${int(Math.round(s.som))}\u00a0сом${s.noSum ? `, ещё у ${s.noSum} сумма не заполнена` : ''}`;
+};
 export const dm  = s => { const [, m, d] = parts(s); return `${d}.${String(m).padStart(2, '0')}`; };
 export const day = s => { const [, m, d] = parts(s); return `${d}\u00a0${MONTHS[m - 1]}`; };
 /** Время данных — по Бишкеку, откуда бы ни смотрели. */

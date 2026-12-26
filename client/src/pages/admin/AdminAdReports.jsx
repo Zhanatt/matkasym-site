@@ -4,7 +4,7 @@ import { useAuth } from '../../context/AuthContext';
 import { AD_REPORT_ROLES, canSendAdReport } from '../../constants/roles';
 import { adminAdReports, adminAdReportSend } from '../../api';
 import AdReportChart, { colorOf } from './AdReportChart';
-import { usd, int, dm, day, stamp } from './adReportFormat';
+import { usd, int, som, dm, day, stamp } from './adReportFormat';
 import './AdReports.css';
 
 // «Реклама»: отчёты SHAAR, KYZMAT и HOME. Видят владелец и дизайнер, загружает только владелец: это проверяет сервер.
@@ -98,10 +98,25 @@ function Report({ label, asOf, v }) {
       <Tile label="Потратили" value={usd(t.spent)} />
       <Tile label="Написали" value={int(t.people)} />
       <Tile label="Один написавший стоил" value={usd(t.cost)} note="цель: меньше $1" />
-      {t.deals != null && <Tile blue label="Попал в Битрикс" value={int(t.deals)} note={t.sold ? `с рекламы, купили ${t.sold}` : 'с рекламы'} />}
+      {t.deals != null && <Tile blue label="Попал в Битрикс" value={int(t.deals)} note="с рекламы" />}
       {t.reach != null && <Tile label="Увидели рекламу" value={int(t.reach)} note="сумма по дням" />}
       {t.clicks != null && <Tile label="Нажали кнопку" value={int(t.clicks)} note="раз, в рекламе" />}
     </div>
+
+    {t.sales && (
+      <div className="ads-card ads-sales">
+        <p><span>Продали с рекламы</span><b>{som(t.sales)}</b><small>купили {int(t.sales.sold)}</small></p>
+        {t.sales.sold > 0 && <Fold title="По роликам">
+          <table className="ads-table">
+            <thead><tr><th /><th>Купили</th><th>Сумма</th></tr></thead>
+            <tbody>
+              {v.sales.map(s => <tr key={s.from}><td>{s.from}</td><td>{int(s.sold)}</td><td>{som(s)}</td></tr>)}
+              <tr><td><b>Всего</b></td><td><b>{int(t.sales.sold)}</b></td><td><b>{som(t.sales)}</b></td></tr>
+            </tbody>
+          </table>
+        </Fold>}
+      </div>
+    )}
 
     <div className="ads-card ads-days">
       {v.today && <DayLine d={v.today} note="день ещё идёт" />}
@@ -172,7 +187,7 @@ function Report({ label, asOf, v }) {
         {t.clicks != null && <li><b>Нажали кнопку:</b> сколько раз нажали кнопку в рекламе. Считает Meta.</li>}
         <li><b>Написали:</b> нажали кнопку и отправили нам сообщение. Считает Meta.</li>
         {t.deals != null && <li><b>Попал в Битрикс:</b> на клиента заведена сделка, и по его чату видно, что он пришёл с рекламы.</li>}
-        {t.sold != null && <li><b>Купили:</b> в сделке стоит этап «Продажа».</li>}
+        {t.sold != null && <li><b>Продали:</b> в сделке отмечена продажа, сумма взята из неё.</li>}
       </ul>
     </Fold>
   </div>;
@@ -222,9 +237,10 @@ function Ad({ a, color, bitrix }) {
         <div><b>{usd(a.cost)}</b><span>стоил один</span></div>
         {bitrix && <div className="is-bitrix"><b>{deals ? int(a.deals) : 'не видно'}</b><span>попал в Битрикс</span></div>}
       </div>
+      {bitrix && <p className="ads-sold">{a.sales ? <>Купили {int(a.sales.sold)}: <b>{som(a.sales)}</b></> : 'Продажи не видно'}</p>}
       {a.advice && <p>{a.advice}</p>}
       <Fold title="Подробнее">
-        {a.closed != null && <p>Из попавших в Битрикс: закрыты без продажи {a.closed}, в работе {a.open}{a.sold ? `, купили ${a.sold}` : ''}.</p>}
+        {a.closed != null && <p>Из попавших в Битрикс: закрыты без продажи {a.closed}, в работе {a.open}.</p>}
         {a.unseen > 0 && <p>Не видно в Битриксе: {a.unseen}{a.maybe ? `. Часть из них может быть среди ${a.maybe} сделок, где не понять, какой ролик` : ''}.</p>}
         {a.fullDays > 0 && <p>Дешевле $1 за человека: {a.cheapDays} из {a.fullDays} дней.</p>}
         {a.reach > 0 && steps.length > 2 && <div className="ads-bars">{steps.map(([t, n]) => <div key={t}><span>{t}</span><i><u style={{ width: `${Math.max(1.5, n / a.reach * 100)}%`, background: color }} /></i><b>{int(n)}</b></div>)}</div>}

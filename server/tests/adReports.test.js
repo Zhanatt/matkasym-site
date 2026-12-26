@@ -31,7 +31,7 @@ const FILE = (over = {}) => ({
   crm: 'ad,status,about,decision,advice\n№1 Лейка,active,"Идёт, весь город",Работает хорошо,"Сказали ""да"""\n№2 Ведро,off,,Выключили,\n№3 Грабли,active,,Ждём,\n',
   bitrix: 'date,stage,deals\n2020-03-01,Новое,9\n2020-03-03,Новое,2\n2020-03-03,В работе,3\n',
   bitrixads: 'date,kind,from,deals\n2020-03-01,реклама,№1 Лейка,2\n2020-03-02,реклама,№1 Лейка,1\n2020-03-03,"реклама, ролик не виден","№1 или №2, не видно какой",1\n2020-03-03,"реклама, ролик не виден","№1 или №3, не видно какой",1\n2020-03-03,другое,Звонки,7\n',
-  result: 'from,deals,closed,open,sold\n№1 Лейка,3,1,1,1\n"№1 или №2, не видно какой",1,1,0,0\n"№1 или №3, не видно какой",1,0,1,0\n',
+  result: 'from,deals,closed,open,sold,sold_som,sold_nosum\n№1 Лейка,3,1,1,1,1500,0\n"№1 или №2, не видно какой",1,1,0,0,,\n"№1 или №3, не видно какой",1,0,1,0,,\n',
   losses: 'step,n,reason,proof\nЗакрыли без продажи,2,Не ответил,записано\nЧто сделать первым,,Позвонить,\n',
   notes: [{ date: '2020-03-01', doing: 'старое', ask: '' }, { date: '2020-03-03', doing: 'раз|два', ask: 'решить| ' }],
   ads: [{ ad: '№1 Лейка', title: 'Лейка садовая', url: 'https://www.instagram.com/x/reel/Ab_1-c/', cover: 'data:image/jpeg;base64,AAAA' }],
@@ -41,7 +41,7 @@ const view = over => lib.build(lib.read(JSON.stringify(FILE(over))).data);
 
 test('итоги, дни и ролики считаются из строк', () => {
   const v = view();
-  assert.deepEqual(v.total, { spent: 7.6, people: 7, cost: 1.09, reach: 410, clicks: 18, deals: 5, sold: 1 });
+  assert.deepEqual(v.total, { spent: 7.6, people: 7, cost: 1.09, reach: 410, clicks: 18, deals: 5, sold: 1, sales: { sold: 1, som: 1500, noSum: 0 } });
   assert.deepEqual([v.lastDay, v.today], [{ date: '2020-03-02', spent: 3, people: 1, cost: 3 }, { date: '2020-03-03', spent: 1.1, people: 2, cost: 0.55 }]);
   const a = v.ads[0];
   assert.deepEqual([a.title, a.people, a.spent, a.cost, a.deals, a.unseen, a.maybe, a.closed, a.open, a.sold, a.cheapDays, a.fullDays, a.advice], ['Лейка садовая', 5, 5, 1, 3, 2, 2, 1, 1, 1, 1, 2, 'Сказали "да"']);
@@ -49,6 +49,18 @@ test('итоги, дни и ролики считаются из строк', ()
   assert.equal(v.ads[1].cost, null, 'никто не написал — цены нет, а не ноль');
   assert.deepEqual([v.ads[1].deals, v.ads[1].unseen, v.ads[1].days[0].deals], [null, null, null], 'о ролике ни одной сделки — «не видно», а не ноль');
   assert.deepEqual([v.since, v.until], ['2020-03-01', '2020-03-03']);
+});
+
+test('сумма продаж: ноль, часть без суммы и совсем без суммы — разные вещи', () => {
+  const of = (rows, head = 'from,deals,closed,open,sold,sold_som,sold_nosum') => view({ result: `${head}\n${rows}\n` });
+  const v = of('№1 Лейка,3,0,0,3,900.5,1\n№2 Ведро,2,0,0,2,,2\n№3 Грабли,1,1,0,0,0,0');
+  assert.deepEqual(v.sales.map(s => [s.from, s.sold, s.som, s.noSum]), [['№1 Лейка', 3, 900.5, 1], ['№2 Ведро', 2, 0, 2], ['№3 Грабли', 0, 0, 0]]);
+  assert.deepEqual(v.total.sales, { sold: 5, som: 900.5, noSum: 3 });
+  assert.deepEqual(v.ads.map(a => a.sales.som), [900.5, 0, 0]);
+  assert.deepEqual(of('№1 Лейка,1,0,0,1', 'from,deals,closed,open,sold').total.sales, { sold: 1, som: 0, noSum: 1 }, 'старый файл без сумм — «не заполнена»');
+  assert.equal(view({ result: undefined }).total.sales, null);
+  const w = over => lib.warnings(lib.read(JSON.stringify(FILE({ result: over }))).data).join('\n');
+  assert.match(w('from,deals,closed,open,sold,sold_som,sold_nosum\n№1 Лейка,3,1,1,1,500,1'), /сумма продаж не сходится/);
 });
 
 test('путь клиента, причины и заметки', () => {

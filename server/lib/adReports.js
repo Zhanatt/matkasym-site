@@ -38,7 +38,7 @@ const FILES = {
   crm:       { title: 'решения по рекламам',    cols: { ad: 's', status: 's', about: 's?', decision: 's?', advice: 's?' } },
   bitrix:    { title: 'этапы в Битриксе',       cols: { date: 'd', stage: 's', deals: 'n' }, optional: true },
   bitrixads: { title: 'откуда пришли сделки',   cols: { date: 'd', kind: 's', from: 's', deals: 'n' }, optional: true },
-  result:    { title: 'что стало со сделками',  cols: { from: 's', deals: 'n', closed: 'n', open: 'n', sold: 'n' }, optional: true },
+  result:    { title: 'что стало со сделками',  cols: { from: 's', deals: 'n', closed: 'n', open: 'n', sold: 'n', sold_som: 'm?', sold_nosum: 'n?' }, optional: true },
   losses:    { title: 'где теряются клиенты',   cols: { step: 's', n: 'n?', reason: 's', proof: 's?' }, optional: true },
 };
 
@@ -106,6 +106,9 @@ const nums = s => String(s).match(/№\s*\d+/g)?.map(x => x.replace(/\s/g, '')) 
 const last = rows => rows.reduce((m, r) => (r.date > m ? r.date : m), '');
 const money = rows => { const spent = cents(sum(rows, 'spent_usd')), people = sum(rows, 'people'); return { spent, people, cost: costOf(spent, people) }; };
 
+/** Продажи: сколько, на какую сумму в сомах и у скольких сумма в сделке не заполнена. */
+const salesOf = rows => ({ sold: sum(rows, 'sold'), som: cents(sum(rows, 'sold_som')), noSum: rows.reduce((s, r) => s + (r.sold_nosum ?? (r.sold_som == null ? r.sold : 0)), 0) });
+
 /** Данные → то, что показывает страница. Все суммы считаются здесь, из строк. */
 function build({ days, crm, bitrix, bitrixads, result, losses, notes, ads }) {
   const names = [...new Set([...crm.map(c => c.ad), ...days.map(d => d.ad)])];
@@ -122,7 +125,7 @@ function build({ days, crm, bitrix, bitrixads, result, losses, notes, ads }) {
     return {
       ad, title: meta.title || ad, url: meta.url || '', cover: meta.cover || '', active: active(ad), about: c.about || '', decision: c.decision || '', advice: c.advice || '', ...m,
       ...Object.fromEntries([['reach', 'reach'], ['views', 'views3s'], ['thru', 'thruplay'], ['clicks', 'wa_clicks']].map(([k, col]) => [k, has(mine, col) ? sum(mine, col) : null])),
-      deals, closed: r?.closed ?? null, open: r?.open ?? null, sold: r?.sold ?? null,
+      deals, closed: r?.closed ?? null, open: r?.open ?? null, sold: r?.sold ?? null, sales: r ? salesOf([r]) : null,
       unseen: deals == null ? null : m.people - deals,             // написали, но в Битриксе с этого ролика не видны
       maybe: sum(unsure.filter(maybe(ad)), 'deals'),
       fullDays: full.length, cheapDays: full.filter(d => d.people && d.spent_usd / d.people <= 1).length,
@@ -132,7 +135,7 @@ function build({ days, crm, bitrix, bitrixads, result, losses, notes, ads }) {
   });
 
   const byFrom = kindOk => [...bitrixads.filter(kindOk).reduce((m, d) => m.set(d.from, (m.get(d.from) || 0) + d.deals), new Map())].map(([from, deals]) => ({ from, deals }));
-  const total = { ...money(days), reach: has(days, 'reach') ? sum(days, 'reach') : null, clicks: has(days, 'wa_clicks') ? sum(days, 'wa_clicks') : null, deals: withBitrix ? sum(fromAds, 'deals') : null, sold: result.length ? sum(result, 'sold') : null };
+  const total = { ...money(days), reach: has(days, 'reach') ? sum(days, 'reach') : null, clicks: has(days, 'wa_clicks') ? sum(days, 'wa_clicks') : null, deals: withBitrix ? sum(fromAds, 'deals') : null, sold: result.length ? sum(result, 'sold') : null, sales: result.length ? salesOf(result) : null };
 
   // Активные и выключенные. Сделку без ролика относим к группе, только если все возможные ролики в одной
   const group = on => { const g = list.filter(a => a.active === on); return { ads: g.map(a => a.ad), ...money(days.filter(d => g.some(a => a.ad === d.ad))), deals: withBitrix ? sum(g, 'deals') : null }; };
@@ -158,7 +161,7 @@ function build({ days, crm, bitrix, bitrixads, result, losses, notes, ads }) {
 
   return {
     since: days.reduce((m, d) => (d.date < m ? d.date : m), days[0].date), until: last(days), dealsUntil: last(bitrixads) > stageDate ? last(bitrixads) : stageDate,
-    total, lastDay: day(done), today: day(open), split, path, losses: steps.filter(s => !isTodo(s)), todo: steps.filter(isTodo).flatMap(s => s.rows.map(r => r.reason)),
+    total, sales: result.map(r => ({ from: r.from, ...salesOf([r]) })), lastDay: day(done), today: day(open), split, path, losses: steps.filter(s => !isTodo(s)), todo: steps.filter(isTodo).flatMap(s => s.rows.map(r => r.reason)),
     ads: list, sources: { ads: byFrom(d => d.kind !== NO_AD), other: byFrom(d => d.kind === NO_AD), all: sum(bitrixads, 'deals') },
     stages: { date: stageDate, list: stages, total: sum(stages, 'deals') }, note: notes[0] || null, history: notes.slice(1),
   };
@@ -173,6 +176,7 @@ function warnings({ days, crm, bitrixads, result, losses }) {
     const n = sum(bitrixads.filter(d => d.from === r.from), 'deals');
     if (n !== r.deals) out.push(`${r.from}: сделок по дням ${n}, а в итоге ${r.deals}`);
     if (r.closed + r.open + r.sold !== r.deals) out.push(`${r.from}: закрытые, в работе и продажи не складываются в ${r.deals}`);
+    if ((r.sold_nosum || 0) > r.sold || (r.sold_som > 0 && salesOf([r]).noSum >= r.sold)) out.push(`${r.from}: сумма продаж не сходится с их числом`);
   }
   const gone = v.path.map(p => p.gone).filter(n => n != null);
   for (const s of v.losses) if (s.n && !gone.includes(s.n)) out.push(`«${s.step}»: причины складываются в ${s.n}, на пути клиента такого числа нет`);
