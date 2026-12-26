@@ -40,6 +40,7 @@ const FILES = {
   bitrixads: { title: 'откуда пришли сделки',   cols: { date: 'd', kind: 's', from: 's', deals: 'n' }, optional: true },
   result:    { title: 'что стало со сделками',  cols: { from: 's', deals: 'n', closed: 'n', open: 'n', sold: 'n', sold_som: 'm?', sold_nosum: 'n?' }, optional: true },
   sales:     { title: 'продажи по дням',        cols: { date: 'd', from: 's', sold: 'n', sold_som: 'm?', sold_nosum: 'n?' }, optional: true },
+  won:       { title: 'все продажи',            cols: { date: 'd', sold: 'n', sold_som: 'm', sold_nosum: 'n', repeat: 'n?', repeat_som: 'm?' }, optional: true },
   losses:    { title: 'где теряются клиенты',   cols: { step: 's', n: 'n?', reason: 's', proof: 's?' }, optional: true },
 };
 
@@ -92,7 +93,7 @@ function read(raw) {
   const at = new Date(f.asOf);
   if (!/T\d{2}:\d{2}.*(Z|[+-]\d{2}:\d{2})$/.test(String(f.asOf)) || Number.isNaN(+at)) bad('Не указано, на какое время данные');
   if (+at > Date.now() + 15 * 60e3) bad('Время данных в будущем');
-  const data = { notes: readNotes(f.notes), ads: readAds(f.ads) };
+  const data = { notes: readNotes(f.notes), ads: readAds(f.ads), wonNote: String(f.wonNote || '').trim().slice(0, 300) };
   for (const k of Object.keys(FILES)) data[k] = readTable(k, f[k]);
   const seen = new Set();
   for (const d of data.days) { const k = `${d.date} ${d.ad}`; if (seen.has(k)) bad(`«${FILES.days.title}»: ${k} встречается дважды`); seen.add(k); }
@@ -117,7 +118,7 @@ function salesGap(result, sales) {
 }
 
 /** Данные → то, что показывает страница. Все суммы считаются здесь, из строк. */
-function build({ days, crm, bitrix, bitrixads, result, sales = [], losses, notes, ads }) {
+function build({ days, crm, bitrix, bitrixads, result, sales = [], won = [], wonNote = '', losses, notes, ads }) {
   const names = [...new Set([...crm.map(c => c.ad), ...days.map(d => d.ad)])];
   const active = ad => crm.find(c => c.ad === ad)?.status === 'active';
   const fromAds = bitrixads.filter(d => d.kind !== NO_AD);
@@ -178,6 +179,8 @@ function build({ days, crm, bitrix, bitrixads, result, sales = [], losses, notes
   return {
     since: days.reduce((m, d) => (d.date < m ? d.date : m), days[0].date), until: last(days), dealsUntil: last(bitrixads) > stageDate ? last(bitrixads) : stageDate,
     daily, salesByDay: result.length > 0 && !salesGap(result, sales).length,
+    // Все успешные сделки направления, с рекламы и без неё; repeat — из них похожие на автоповтор. null — не загружены
+    won: won.length ? { note: wonNote, days: won.map(r => ({ date: r.date, sold: r.sold, som: r.sold_som, noSum: r.sold_nosum, repeat: r.repeat || 0, repeatSom: r.repeat_som || 0 })) } : null,
     total, sales: result.map(r => ({ from: r.from, ...salesOf([r]) })), lastDay: day(done), today: day(open), split, path, losses: steps.filter(s => !isTodo(s)), todo: steps.filter(isTodo).flatMap(s => s.rows.map(r => r.reason)),
     ads: list, sources: { ads: byFrom(d => d.kind !== NO_AD), other: byFrom(d => d.kind === NO_AD), all: sum(bitrixads, 'deals') },
     stages: { date: stageDate, list: stages, total: sum(stages, 'deals') }, note: notes[0] || null, history: notes.slice(1),
@@ -185,7 +188,7 @@ function build({ days, crm, bitrix, bitrixads, result, sales = [], losses, notes
 }
 
 /** Что в файле не сходится само с собой. Не мешает сохранить, но владелец это видит до записи. */
-function warnings({ days, crm, bitrixads, result, sales, losses }) {
+function warnings({ days, crm, bitrixads, result, sales, won = [], losses }) {
   const out = [], v = build({ days, crm, bitrix: [], bitrixads, result, losses, notes: [], ads: [] });
   for (const d of new Set(days.map(x => x.ad))) if (!crm.some(c => c.ad === d)) out.push(`${d}: нет решения, ролик считается выключенным`);
   for (const f of new Set(bitrixads.filter(d => d.kind === AD).map(d => d.from))) if (!v.ads.some(a => a.ad === f)) out.push(`${f}: есть сделки, но нет ролика с таким названием`);
@@ -196,6 +199,10 @@ function warnings({ days, crm, bitrixads, result, sales, losses }) {
     if ((r.sold_nosum || 0) > r.sold || (r.sold_som > 0 && salesOf([r]).noSum >= r.sold)) out.push(`${r.from}: сумма продаж не сходится с их числом`);
   }
   for (const f of salesGap(result, sales)) out.push(`${f}: продажи по дням не складываются в общие`);
+  if (won.length) for (const date of new Set(sales.map(r => r.date))) {
+    const ad = salesOf(sales.filter(r => r.date === date)), all = salesOf(won.filter(r => r.date === date));
+    if (ad.sold > all.sold || ad.som > all.som) out.push(`${date}: с рекламы продано больше, чем всего`);
+  }
   const gone = v.path.map(p => p.gone).filter(n => n != null);
   for (const s of v.losses) if (s.n && !gone.includes(s.n)) out.push(`«${s.step}»: причины складываются в ${s.n}, на пути клиента такого числа нет`);
   return out;

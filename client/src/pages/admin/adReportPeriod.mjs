@@ -15,7 +15,7 @@ export function readPeriod(text, today) {
 export const writePeriod = (a, b = a) => (a === b ? a : [a, b].sort().join('_'));
 
 /** Дни, за которые есть хоть одна цифра. */
-export const daysOf = v => [...new Set(v.daily.map(r => r.date))];
+export const daysOf = v => [...new Set([...v.daily, ...(v.won?.days || [])].map(r => r.date))].sort();
 
 /** Отчёт за период. all — весь отчёт. Чего в отчёте нет совсем, остаётся null, а не нулём. */
 export function countPeriod(v, { key, from, to }) {
@@ -36,4 +36,11 @@ export function countPeriod(v, { key, from, to }) {
     ads,
     days: daysOf({ daily: rows }).reverse().map(date => { const list = rows.filter(r => r.date === date); return { date, open: list.some(r => r.done === false), ...count(list), ...(v.salesByDay ? {} : { sales: null }) }; }),
   };
+}
+
+/** Все продажи направления за период; last — день, на который сняты цифры: дальше него не ноль, а «ещё не знаем» (null). */
+export function countWon(v, { key, from, to }, last) {
+  if (!v.won || (key !== 'all' && (from > last || to < v.since))) return null;
+  const days = v.won.days.filter(r => key === 'all' || (r.date >= from && r.date <= to));
+  return { note: v.won.note, days: [...days].sort((a, b) => (a.date < b.date ? 1 : -1)), ...Object.fromEntries(['sold', 'som', 'noSum', 'repeat', 'repeatSom'].map(k => [k, add(days, k)])) };
 }

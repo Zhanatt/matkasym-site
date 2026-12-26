@@ -5,7 +5,7 @@ import { AD_REPORT_ROLES, canSendAdReport } from '../../constants/roles';
 import { adminAdReports, adminAdReportSend } from '../../api';
 import AdReportChart, { colorOf } from './AdReportChart';
 import AdReportPeriod from './AdReportPeriod';
-import { readPeriod, countPeriod } from './adReportPeriod.mjs';
+import { readPeriod, countPeriod, countWon } from './adReportPeriod.mjs';
 import { usd, int, som, dm, day, stamp, bishkek } from './adReportFormat';
 import './AdReports.css';
 
@@ -96,6 +96,7 @@ function Upload({ onDone }) {
 function Report({ label, asOf, v, period, onPeriod }) {
   const now = countPeriod(v, period), t = now.total, all = period.key === 'all', whole = v.total;
   const on = now.ads.filter(x => x.a.active), off = now.ads.filter(x => !x.a.active);
+  const won = countWon(v, period, bishkek(asOf).slice(0, 10));
   const names = v.ads.map(a => a.ad).sort();
   const tag = !all && <small className="ads-tag">за всё время</small>;       // эти блоки от даты не меняются
   const card = x => <Ad key={x.a.ad} {...x} all={all} color={colorOf(names, x.a.ad)} bitrix={whole.deals != null} />;
@@ -128,8 +129,10 @@ function Report({ label, asOf, v, period, onPeriod }) {
         </div>
       )}
 
+      {won && <Won key={`won${period.from}${period.to}`} label={label} w={won} onPick={onPeriod} />}
       {now.days.length > 1 && <Days key={`${period.from}${period.to}`} days={now.days} total={t} onPick={onPeriod} />}
     </>}
+    {now.empty && won && <Won label={label} w={won} onPick={onPeriod} />}
 
     {v.note && (
       <section className="ads-card ads-ask">
@@ -195,6 +198,7 @@ function Report({ label, asOf, v, period, onPeriod }) {
         {whole.clicks != null && <li><b>Нажали кнопку:</b> сколько раз нажали кнопку в рекламе. Считает Meta.</li>}
         <li><b>Написали:</b> нажали кнопку и отправили нам сообщение. Считает Meta по дню сообщения.</li>
         {whole.deals != null && <li><b>Попал в Битрикс:</b> на клиента заведена сделка, и по его чату видно, что он пришёл с рекламы.</li>}
+        {v.won && <li><b>Все продажи:</b> все успешные сделки {label}, откуда бы ни пришёл клиент. «Продали с рекламы» входят сюда же.</li>}
         {whole.sold != null && <li><b>Продали:</b> в сделке отмечена продажа, сумма взята из неё. Считаем в тот день, когда продажу отметили.</li>}
       </ul>
     </Fold>
@@ -203,6 +207,26 @@ function Report({ label, asOf, v, period, onPeriod }) {
 }
 
 const Tile = ({ label, value, note, blue }) => <div className={`ads-tile${blue ? ' is-bitrix' : ''}`}><span>{label}</span><b>{value}</b>{note && <small>{note}</small>}</div>;
+
+/** Все успешные сделки направления, не только с рекламы: сумма за период и дни, когда продажи были. */
+function Won({ label, w, onPick }) {
+  const FIRST = 7, [open, setOpen] = useState(false);
+  return (
+    <section className="ads-card ads-sales ads-won">
+      <p><span>Все продажи {label}</span><b>{som(w)}</b><small>сделок {int(w.sold)}</small></p>
+      <p className="ads-muted">Все успешные сделки в Битриксе, с рекламы и без неё. {w.note}</p>
+      {w.repeat > 0 && <p className="ads-warn">Из них {int(w.repeatSom)}&nbsp;сом похожи на автоповтор: Битрикс каждую ночь создаёт одинаковую сделку у одного клиента (всего {int(w.repeat)}).</p>}
+      {w.days.length > 1 && <>
+        <table className="ads-table">
+          <thead><tr><th>День</th><th>Сделок</th><th>Сумма</th></tr></thead>
+          <tbody>{w.days.slice(0, open ? undefined : FIRST).map(d => <tr key={d.date}><td><button className="ads-day" aria-label={`Показать ${day(d.date)}`} onClick={() => onPick(d.date)}>{dm(d.date)}</button></td><td>{int(d.sold)}</td><td>{som(d)}</td></tr>)}</tbody>
+        </table>
+        {w.days.length > FIRST && <button className="ads-more" onClick={() => setOpen(!open)}>{open ? 'Свернуть' : `Показать все дни (${w.days.length})`}</button>}
+        <p className="ads-muted">В остальные дни продаж не отмечали.</p>
+      </>}
+    </section>
+  );
+}
 
 /** Итог и дни под ним, новые сверху. День нажимается и становится выбранной датой. */
 function Days({ days, total, onPick }) {

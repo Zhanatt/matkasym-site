@@ -91,6 +91,18 @@ test('любой период складывается из дней, всё в�
   assert.match(lib.warnings(lib.read(JSON.stringify(FILE({ sales: 'date,from,sold,sold_som\n2020-03-04,№1 Лейка,1,900\n' }))).data).join(), /№1 Лейка: продажи по дням не складываются/);
 });
 
+test('все продажи: любой период, автоповтор отдельно, после дня съёмки — не ноль', async () => {
+  const { readPeriod, countWon, daysOf } = await import('../../client/src/pages/admin/adReportPeriod.mjs');
+  const won = 'date,sold,sold_som,sold_nosum,repeat,repeat_som\n2020-03-01,2,700.5,1,1,500\n2020-03-02,1,500,0,1,500\n2020-03-04,3,2000,0,,\n';
+  const v = view({ won, wonNote: 'Пояснение' }), at = (t, vv = v) => countWon(vv, readPeriod(t, '2020-03-04'), '2020-03-04');
+  assert.deepEqual([at('all').sold, at('all').som, at('all').noSum, at('all').repeat, at('all').repeatSom, at('all').note], [6, 3200.5, 1, 2, 1000, 'Пояснение']);
+  assert.deepEqual([at('today').som, at('yesterday').sold, at('2020-03-01_2020-03-02').days.map(d => d.date)], [2000, 0, ['2020-03-02', '2020-03-01']]);
+  assert.equal(at('2020-03-05'), null); assert.equal(at('all', view()), null, 'старый файл без всех продаж');
+  assert.ok(daysOf(view({ won: 'date,sold,sold_som,sold_nosum\n2020-03-09,1,1,0\n' })).includes('2020-03-09'));
+  const w = lib.warnings(lib.read(JSON.stringify(FILE({ won: 'date,sold,sold_som,sold_nosum\n2020-03-04,1,10,0\n' }))).data).join();
+  assert.match(w, /2020-03-04: с рекламы продано больше, чем всего/);
+});
+
 test('путь клиента, причины и заметки', () => {
   const v = view();
   assert.deepEqual(v.path.map(p => [p.n, p.gone]), [[18, null], [7, 11], [5, 2], [2, 2], [1, null]]);
