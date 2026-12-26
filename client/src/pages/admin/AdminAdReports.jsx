@@ -91,7 +91,7 @@ function Upload({ onDone }) {
 function Report({ label, asOf, v }) {
   const t = v.total, on = v.ads.filter(a => a.active), off = v.ads.filter(a => !a.active);
   const names = v.ads.map(a => a.ad).sort();
-  return <>
+  return <div className="ads-report">
     <p className="ads-muted">Данные на {stamp(asOf)}. Всё с {day(v.since)}.</p>
 
     <div className={`ads-tiles${t.reach == null && t.clicks == null ? ' ads-tiles--4' : ''}`}>
@@ -175,7 +175,7 @@ function Report({ label, asOf, v }) {
         {t.sold != null && <li><b>Купили:</b> в сделке стоит этап «Продажа».</li>}
       </ul>
     </Fold>
-  </>;
+  </div>;
 }
 
 const Tile = ({ label, value, note, blue }) => <div className={`ads-tile${blue ? ' is-bitrix' : ''}`}><span>{label}</span><b>{value}</b>{note && <small>{note}</small>}</div>;
