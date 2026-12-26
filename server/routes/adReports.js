@@ -1,12 +1,12 @@
-/** /api/admin/ad-reports — отчёты по рекламе. Только владелец: расходы, продажи и потери клиентов. */
+/** /api/admin/ad-reports — отчёты по рекламе. Смотрят владелец и дизайнер, загружает только владелец. */
 const express = require('express');
-const { protect, admin } = require('../middleware/auth');
+const { protect, admin, adReports } = require('../middleware/auth');
 const AdReport = require('../models/AdReport');
 const reports = require('../lib/adReports');
 
 const KEEP = 10;   // столько прошлых загрузок храним на случай ошибки
 const router = express.Router();
-router.use(protect, admin, (req, res, next) => { res.set('Cache-Control', 'private, no-store'); next(); });
+router.use(protect, adReports, (req, res, next) => { res.set('Cache-Control', 'private, no-store'); next(); });
 
 const latest = brand => AdReport.findOne({ brand }).sort({ createdAt: -1 }).lean();
 const pack = r => ({ asOf: r.asOf, view: reports.build(r.data) });
@@ -21,7 +21,7 @@ router.get('/', async (req, res) => {
 });
 
 // Тип не JSON намеренно: общий express.json() режет тело больше 100 КБ раньше этого маршрута
-router.post('/', express.raw({ type: 'application/octet-stream', limit: '3mb' }), async (req, res) => {
+router.post('/', admin, express.raw({ type: 'application/octet-stream', limit: '3mb' }), async (req, res) => {
   try {
     const file = reports.read(req.body);
     const was = await latest(file.brand);

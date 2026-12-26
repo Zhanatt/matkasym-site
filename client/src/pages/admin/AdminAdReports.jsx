@@ -1,22 +1,22 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { Navigate, useSearchParams } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
-import { AD_REPORT_ROLES } from '../../constants/roles';
+import { AD_REPORT_ROLES, canSendAdReport } from '../../constants/roles';
 import { adminAdReports, adminAdReportSend } from '../../api';
 import AdReportChart, { colorOf } from './AdReportChart';
 import { usd, int, dm, day, stamp } from './adReportFormat';
 import './AdReports.css';
 
-// «Реклама»: отчёты SHAAR, KYZMAT и HOME. Видит только владелец, это проверяет сервер.
+// «Реклама»: отчёты SHAAR, KYZMAT и HOME. Видят владелец и дизайнер, загружает только владелец: это проверяет сервер.
 // Цифр в коде нет: они приходят файлом через «Обновить цифры», считает их server/lib/adReports.js.
 
 export default function AdminAdReports() {
   const { user } = useAuth();
   if (!AD_REPORT_ROLES.includes(user?.role)) return <Navigate to="/admin" replace />;
-  return <Page />;
+  return <Page canSend={canSendAdReport(user.role)} />;
 }
 
-function Page() {
+function Page({ canSend }) {
   const [list, setList]   = useState(null);
   const [error, setError] = useState('');
   const [params, setParams] = useSearchParams();
@@ -33,7 +33,7 @@ function Page() {
     <div className="ads-page">
       <div className="ads-top">
         <h1 className="admin-page-title">Реклама</h1>
-        <Upload onDone={brand => { pick(brand); load(); }} />
+        {canSend && <Upload onDone={brand => { pick(brand); load(); }} />}
       </div>
       {error && <div className="ads-error">{error}</div>}
       {!list && !error && <p className="ads-muted">Загружаю…</p>}

@@ -89,6 +89,15 @@ exports.productSort = (req, res, next) => {
   next();
 };
 
+// «Реклама» — смотрят владелец и дизайнер, загружает цифры только владелец (routes/adReports.js).
+// Список ДОЛЖЕН совпадать с client/src/constants/roles.js → AD_REPORT_ROLES.
+const AD_REPORT_ROLES = ['owner', 'designer'];
+exports.AD_REPORT_ROLES = AD_REPORT_ROLES;
+exports.adReports = (req, res, next) => {
+  if (!AD_REPORT_ROLES.includes(req.user?.role)) return res.status(403).json({ message: 'Реклама открыта только владельцу и дизайнеру' });
+  next();
+};
+
 exports.warehouse = (req, res, next) => {
   if (!ADMIN_ROLES.includes(req.user?.role)) return res.status(403).json({ message: 'Доступ запрещён' });
   next();

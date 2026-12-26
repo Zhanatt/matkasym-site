@@ -23,7 +23,7 @@ Module._load = (id, parent, main) => (id in models ? models[id] : load(id, paren
 const lib = require('../lib/adReports');
 const routes = require('../routes/adReports');
 Module._load = load;
-const { ADMIN_ROLES } = require('../middleware/auth');
+const { ADMIN_ROLES, AD_REPORT_ROLES } = require('../middleware/auth');
 
 const FILE = (over = {}) => ({
   report: 'shaar', asOf: '2020-03-03T18:00+06:00',
@@ -101,16 +101,18 @@ const ask = async (role, method, p = '', body) => {
   return { status: r.status, cache: r.headers.get('cache-control'), json: await r.json() };
 };
 
-test('отчёты видит и загружает только владелец', async () => {
+test('отчёты смотрят владелец и дизайнер, загружает только владелец', async () => {
   saved = []; await ask('owner', 'POST', '', FILE());
-  const others = [...ADMIN_ROLES.filter(r => r !== 'owner'), 'user', 'agent', 'banned'];
-  assert.ok(others.length >= 9);
+  const others = [...ADMIN_ROLES.filter(r => !['owner', 'designer'].includes(r)), 'user', 'agent', 'banned'];
+  assert.ok(others.length >= 8);
   for (const role of others) {
     for (const [m, p, b] of [['GET', ''], ['POST', '', FILE()], ['POST', '?dryRun=1', FILE()]]) {
       const r = await ask(role, m, p, b);
       assert.equal(r.status, 403, `${role} ${m}${p}`); assert.ok(!JSON.stringify(r.json).includes('Лейка'));
     }
   }
+  for (const p of ['', '?dryRun=1']) assert.equal((await ask('designer', 'POST', p, FILE())).status, 403, `дизайнер не загружает ${p}`);
+  assert.deepEqual((await ask('designer', 'GET')).json, (await ask('owner', 'GET')).json, 'дизайнер видит то же, что владелец');
   assert.equal((await ask(null, 'GET')).status, 401); assert.equal((await ask('нет', 'GET')).status, 401);
   assert.equal(saved.length, 1);
   const ok = await ask('owner', 'GET');
@@ -135,7 +137,8 @@ test('проверка ничего не пишет; запись хранит �
 
 test('роли в админке те же, маршрут стоит до общего /api/admin', () => {
   const read = f => fs.readFileSync(path.join(__dirname, '../..', f), 'utf8');
-  assert.deepEqual(eval(read('client/src/constants/roles.js').match(/AD_REPORT_ROLES = (\[.*?\])/)[1]), ['owner']);
+  assert.deepEqual(eval(read('client/src/constants/roles.js').match(/AD_REPORT_ROLES = (\[.*?\])/)[1]), AD_REPORT_ROLES);
+  assert.deepEqual(AD_REPORT_ROLES, ['owner', 'designer']);
   const s = read('server/index.js');
   assert.ok(s.indexOf("'/api/admin/ad-reports'") > 0 && s.indexOf("'/api/admin/ad-reports'") < s.indexOf("app.use('/api/admin',"));
 });
