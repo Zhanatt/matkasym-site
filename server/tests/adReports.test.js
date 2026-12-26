@@ -41,12 +41,13 @@ const view = over => lib.build(lib.read(JSON.stringify(FILE(over))).data);
 
 test('итоги, дни и ролики считаются из строк', () => {
   const v = view();
-  assert.deepEqual(v.total, { spent: 7.6, people: 7, cost: 1.09, reach: 410, clicks: 18, deals: 5 });
+  assert.deepEqual(v.total, { spent: 7.6, people: 7, cost: 1.09, reach: 410, clicks: 18, deals: 5, sold: 1 });
   assert.deepEqual([v.lastDay, v.today], [{ date: '2020-03-02', spent: 3, people: 1, cost: 3 }, { date: '2020-03-03', spent: 1.1, people: 2, cost: 0.55 }]);
   const a = v.ads[0];
   assert.deepEqual([a.title, a.people, a.spent, a.cost, a.deals, a.unseen, a.maybe, a.closed, a.open, a.sold, a.cheapDays, a.fullDays, a.advice], ['Лейка садовая', 5, 5, 1, 3, 2, 2, 1, 1, 1, 1, 2, 'Сказали "да"']);
   assert.deepEqual(a.days.map(d => d.deals), [2, 1]);
   assert.equal(v.ads[1].cost, null, 'никто не написал — цены нет, а не ноль');
+  assert.deepEqual([v.ads[1].deals, v.ads[1].unseen, v.ads[1].days[0].deals], [null, null, null], 'о ролике ни одной сделки — «не видно», а не ноль');
   assert.deepEqual([v.since, v.until], ['2020-03-01', '2020-03-03']);
 });
 

@@ -80,7 +80,7 @@ ol.ads-list { list-style: decimal; }
 .ads-pic img { display: block; width: 84px; height: 126px; object-fit: cover; border-radius: 10px; background: #e2e8f0; }
 .ads-pic span { display: block; padding: 6px 0; }
 .ads-verdict { font-weight: 700; }
-.ads-verdict.is-ok { color: #15803d; } .ads-verdict.is-warn { color: #b45309; } .ads-verdict.is-off { color: #64748b; }
+.ads-verdict.is-ok { color: #15803d; } .ads-verdict.is-warn { color: #b45309; } .ads-verdict.is-off, .ads-verdict.is-wait { color: #64748b; }
 .ads-nums { display: flex; gap: 6px; margin-bottom: 10px; }
 .ads-nums > div { flex: 1 1 0; min-width: 0; padding: 8px 4px; border-radius: 10px; background: #f5f7f9; text-align: center; }
 .ads-nums > .is-bitrix { background: #dbeafe; }

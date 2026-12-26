@@ -96,11 +96,11 @@ function Report({ label, asOf, v }) {
 
     <div className={`ads-tiles${t.reach == null && t.clicks == null ? ' ads-tiles--4' : ''}`}>
       <Tile label="Потратили" value={usd(t.spent)} />
-      <Tile label="Написали в WhatsApp" value={int(t.people)} />
+      <Tile label="Написали" value={int(t.people)} />
       <Tile label="Один написавший стоил" value={usd(t.cost)} note="цель: меньше $1" />
-      {t.deals != null && <Tile blue label="Попал в Битрикс" value={int(t.deals)} note="с рекламы" />}
+      {t.deals != null && <Tile blue label="Попал в Битрикс" value={int(t.deals)} note={t.sold ? `с рекламы, купили ${t.sold}` : 'с рекламы'} />}
       {t.reach != null && <Tile label="Увидели рекламу" value={int(t.reach)} note="сумма по дням" />}
-      {t.clicks != null && <Tile label="Нажали кнопку WhatsApp" value={int(t.clicks)} note="раз" />}
+      {t.clicks != null && <Tile label="Нажали кнопку" value={int(t.clicks)} note="раз, в рекламе" />}
     </div>
 
     <div className="ads-card ads-days">
@@ -135,10 +135,10 @@ function Report({ label, asOf, v }) {
     <section>
       <h2 className="ads-h">Ролики</h2>
       {on.length > 0 && off.length > 0 && <Split s={v.split} />}
-      {on.length ? <div className="ads-grid">{on.map(a => <Ad key={a.ad} a={a} color={colorOf(names, a.ad)} />)}</div>
+      {on.length ? <div className="ads-grid">{on.map(a => <Ad key={a.ad} a={a} color={colorOf(names, a.ad)} bitrix={t.deals != null} />)}</div>
         : <p className="ads-card">Сейчас ни один ролик {label} не крутится.</p>}
       {off.length > 0 && <Fold card open={!on.length} title={`Выключенные ролики (${off.length})`}>
-        <div className="ads-grid">{off.map(a => <Ad key={a.ad} a={a} color={colorOf(names, a.ad)} />)}</div>
+        <div className="ads-grid">{off.map(a => <Ad key={a.ad} a={a} color={colorOf(names, a.ad)} bitrix={t.deals != null} />)}</div>
       </Fold>}
     </section>
 
@@ -169,9 +169,10 @@ function Report({ label, asOf, v }) {
 
     <Fold card title="Что значат цифры">
       <ul className="ads-list">
-        {t.clicks != null && <li><b>Нажали кнопку WhatsApp:</b> сколько раз нажали кнопку в рекламе. Считает Meta.</li>}
-        <li><b>Написали в WhatsApp:</b> нажали кнопку и отправили нам сообщение. Считает Meta.</li>
+        {t.clicks != null && <li><b>Нажали кнопку:</b> сколько раз нажали кнопку в рекламе. Считает Meta.</li>}
+        <li><b>Написали:</b> нажали кнопку и отправили нам сообщение. Считает Meta.</li>
         {t.deals != null && <li><b>Попал в Битрикс:</b> на клиента заведена сделка, и по его чату видно, что он пришёл с рекламы.</li>}
+        {t.sold != null && <li><b>Купили:</b> в сделке стоит этап «Продажа».</li>}
       </ul>
     </Fold>
   </>;
@@ -186,7 +187,7 @@ const DayLine = ({ d, note }) => (
 const Fold = ({ title, children, card, open }) => <details className={`ads-fold${card ? ' ads-card' : ''}`} open={open}><summary>{title}</summary><div>{children}</div></details>;
 
 function Split({ s }) {
-  const row = (t, g) => <tr><td>{t}<small>{g.ads.map(a => a.split(' ')[0]).join(', ')}</small></td><td>{usd(g.spent)}</td><td>{int(g.people)}</td>{g.deals != null && <td className="is-bitrix">{int(g.deals)}</td>}</tr>;
+  const row = (t, g) => <tr><td>{t}<small>{g.ads.map(a => a.match(/^№\d+/)?.[0] || a).join(', ')}</small></td><td>{usd(g.spent)}</td><td>{int(g.people)}</td>{g.deals != null && <td className="is-bitrix">{int(g.deals)}</td>}</tr>;
   return (
     <div className="ads-card">
       <table className="ads-table">
@@ -200,8 +201,8 @@ function Split({ s }) {
   );
 }
 
-function Ad({ a, color }) {
-  const tone = !a.active ? 'off' : /слаб|дорог|устал/i.test(a.decision) ? 'warn' : 'ok';
+function Ad({ a, color, bitrix }) {
+  const tone = !a.active ? 'off' : /слаб|доро|устал/i.test(a.decision) ? 'warn' : /жд[её]м|запустили/i.test(a.decision) ? 'wait' : 'ok';
   const steps = [['Увидели', a.reach], ['Смотрели ролик', a.views], ['Досмотрели', a.thru], ['Нажали кнопку', a.clicks], ['Написали', a.people]].filter(([, n]) => n != null);
   const clicks = a.clicks != null, deals = a.deals != null;
   const pic = a.cover && <img src={a.cover} alt="" />;
@@ -219,7 +220,7 @@ function Ad({ a, color }) {
         <div><b>{int(a.people)}</b><span>написали</span></div>
         <div><b>{usd(a.spent)}</b><span>потратили</span></div>
         <div><b>{usd(a.cost)}</b><span>стоил один</span></div>
-        {deals && <div className="is-bitrix"><b>{int(a.deals)}</b><span>попал в Битрикс</span></div>}
+        {bitrix && <div className="is-bitrix"><b>{deals ? int(a.deals) : 'не видно'}</b><span>попал в Битрикс</span></div>}
       </div>
       {a.advice && <p>{a.advice}</p>}
       <Fold title="Подробнее">

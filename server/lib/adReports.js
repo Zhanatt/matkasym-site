@@ -118,7 +118,7 @@ function build({ days, crm, bitrix, bitrixads, result, losses, notes, ads }) {
   const list = names.map(ad => {
     const mine = days.filter(d => d.ad === ad).sort((a, b) => (a.date < b.date ? -1 : 1)), c = crm.find(x => x.ad === ad) || {}, meta = ads.find(x => x.ad === ad) || {};
     const got = bitrixads.filter(d => d.from === ad), r = result.find(x => x.from === ad), full = mine.filter(d => d.complete === 'yes');
-    const m = money(mine), deals = withBitrix ? sum(got, 'deals') : null;
+    const m = money(mine), deals = got.length || r ? sum(got, 'deals') : null;   // ни одной строки о ролике — «не видно», а не ноль
     return {
       ad, title: meta.title || ad, url: meta.url || '', cover: meta.cover || '', active: active(ad), about: c.about || '', decision: c.decision || '', advice: c.advice || '', ...m,
       ...Object.fromEntries([['reach', 'reach'], ['views', 'views3s'], ['thru', 'thruplay'], ['clicks', 'wa_clicks']].map(([k, col]) => [k, has(mine, col) ? sum(mine, col) : null])),
@@ -127,12 +127,12 @@ function build({ days, crm, bitrix, bitrixads, result, losses, notes, ads }) {
       maybe: sum(unsure.filter(maybe(ad)), 'deals'),
       fullDays: full.length, cheapDays: full.filter(d => d.people && d.spent_usd / d.people <= 1).length,
       days: mine.map(d => ({ date: d.date, done: d.complete === 'yes', people: d.people, spent: d.spent_usd, cost: costOf(d.spent_usd, d.people), clicks: d.wa_clicks, reach: d.reach, views: d.views3s,
-        deals: withBitrix ? sum(got.filter(x => x.date === d.date), 'deals') : null })),
+        deals: deals == null ? null : sum(got.filter(x => x.date === d.date), 'deals') })),
     };
   });
 
   const byFrom = kindOk => [...bitrixads.filter(kindOk).reduce((m, d) => m.set(d.from, (m.get(d.from) || 0) + d.deals), new Map())].map(([from, deals]) => ({ from, deals }));
-  const total = { ...money(days), reach: has(days, 'reach') ? sum(days, 'reach') : null, clicks: has(days, 'wa_clicks') ? sum(days, 'wa_clicks') : null, deals: withBitrix ? sum(fromAds, 'deals') : null };
+  const total = { ...money(days), reach: has(days, 'reach') ? sum(days, 'reach') : null, clicks: has(days, 'wa_clicks') ? sum(days, 'wa_clicks') : null, deals: withBitrix ? sum(fromAds, 'deals') : null, sold: result.length ? sum(result, 'sold') : null };
 
   // Активные и выключенные. Сделку без ролика относим к группе, только если все возможные ролики в одной
   const group = on => { const g = list.filter(a => a.active === on); return { ads: g.map(a => a.ad), ...money(days.filter(d => g.some(a => a.ad === d.ad))), deals: withBitrix ? sum(g, 'deals') : null }; };
@@ -144,8 +144,8 @@ function build({ days, crm, bitrix, bitrixads, result, losses, notes, ads }) {
 
   // Путь клиента: сколько дошли и сколько нет
   const path = [];
-  if (total.clicks != null) path.push({ step: 'Нажали кнопку WhatsApp', n: total.clicks, gone: null });
-  path.push({ step: 'Написали в WhatsApp', n: total.people, gone: total.clicks == null ? null : total.clicks - total.people });
+  if (total.clicks != null) path.push({ step: 'Нажали кнопку', n: total.clicks, gone: null });
+  path.push({ step: 'Написали', n: total.people, gone: total.clicks == null ? null : total.clicks - total.people });
   if (withBitrix) path.push({ step: 'Попал в Битрикс', n: total.deals, gone: total.people - total.deals, bitrix: true });
   if (result.length) path.push({ step: 'Сделка ещё в работе', n: sum(result, 'open'), gone: sum(result, 'closed') }, { step: 'Отмечена продажа', n: sum(result, 'sold'), gone: null });
 
