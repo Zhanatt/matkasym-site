@@ -128,8 +128,17 @@ export function homeSize(product) {
 // variants — все товары склеенной карточки: если размеры у них разные (коврики
 // 60*90, 50*80, 90*90), плашку не показываем — размеры и так видны строками снизу.
 const sizeKey = p => shelvingSize(p) || homeSize(p)?.text || '';
+export const sizesDiffer = variants => !!variants && variants.length > 1 && new Set(variants.map(sizeKey)).size > 1;
+// Размер одной строкой — для строк вариантов, когда плашку на фото спрятали:
+// «Черная — 103×31×80 см». Нет размера — пустая строка.
+export function sizeText(p) {
+  const shelf = shelvingSize(p);
+  if (shelf) return `${shelf} см`;
+  const home = homeSize(p);
+  return home?.text ? `${home.text}${home.cm ? ' см' : ''}` : '';
+}
 export function SizeBadge({ product, variants = null }) {
-  if (variants && variants.length > 1 && new Set(variants.map(sizeKey)).size > 1) return null;
+  if (sizesDiffer(variants)) return null;
   const size = shelvingSize(product);
   if (!size && product?.volume) {
     return (
