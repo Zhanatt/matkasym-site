@@ -39,6 +39,7 @@ const FILES = {
   bitrix:    { title: 'этапы в Битриксе',       cols: { date: 'd', stage: 's', deals: 'n' }, optional: true },
   bitrixads: { title: 'откуда пришли сделки',   cols: { date: 'd', kind: 's', from: 's', deals: 'n' }, optional: true },
   result:    { title: 'что стало со сделками',  cols: { from: 's', deals: 'n', closed: 'n', open: 'n', sold: 'n', sold_som: 'm?', sold_nosum: 'n?' }, optional: true },
+  sales:     { title: 'продажи по дням',        cols: { date: 'd', from: 's', sold: 'n', sold_som: 'm?', sold_nosum: 'n?' }, optional: true },
   losses:    { title: 'где теряются клиенты',   cols: { step: 's', n: 'n?', reason: 's', proof: 's?' }, optional: true },
 };
 
@@ -109,8 +110,14 @@ const money = rows => { const spent = cents(sum(rows, 'spent_usd')), people = su
 /** Продажи: сколько, на какую сумму в сомах и у скольких сумма в сделке не заполнена. */
 const salesOf = rows => ({ sold: sum(rows, 'sold'), som: cents(sum(rows, 'sold_som')), noSum: rows.reduce((s, r) => s + (r.sold_nosum ?? (r.sold_som == null ? r.sold : 0)), 0) });
 
+/** Где продажи по дням не складываются в общие. Пусто — сходится. */
+function salesGap(result, sales) {
+  const of = (rows, from) => salesOf(rows.filter(r => r.from === from)), key = s => `${s.sold} ${s.som} ${s.noSum}`;
+  return [...new Set([...result, ...sales].map(r => r.from))].filter(f => key(of(result, f)) !== key(of(sales, f)));
+}
+
 /** Данные → то, что показывает страница. Все суммы считаются здесь, из строк. */
-function build({ days, crm, bitrix, bitrixads, result, losses, notes, ads }) {
+function build({ days, crm, bitrix, bitrixads, result, sales = [], losses, notes, ads }) {
   const names = [...new Set([...crm.map(c => c.ad), ...days.map(d => d.ad)])];
   const active = ad => crm.find(c => c.ad === ad)?.status === 'active';
   const fromAds = bitrixads.filter(d => d.kind !== NO_AD);
@@ -140,10 +147,19 @@ function build({ days, crm, bitrix, bitrixads, result, losses, notes, ads }) {
   // Активные и выключенные. Сделку без ролика относим к группе, только если все возможные ролики в одной
   const group = on => { const g = list.filter(a => a.active === on); return { ads: g.map(a => a.ad), ...money(days.filter(d => g.some(a => a.ad === d.ad))), deals: withBitrix ? sum(g, 'deals') : null }; };
   const split = { on: group(true), off: group(false), unknown: 0, from: [] };
+  const side = d => { const can = new Set(list.filter(a => maybe(a.ad)(d)).map(a => a.active)); return can.size === 1 ? can.has(true) : null; };
   if (withBitrix) for (const d of unsure) {
-    const can = new Set(list.filter(a => maybe(a.ad)(d)).map(a => a.active));
-    if (can.size === 1) split[can.has(true) ? 'on' : 'off'].deals += d.deals; else { split.unknown += d.deals; if (!split.from.includes(d.from)) split.from.push(d.from); }
+    const on = side(d);
+    if (on != null) split[on ? 'on' : 'off'].deals += d.deals; else { split.unknown += d.deals; if (!split.from.includes(d.from)) split.from.push(d.from); }
   }
+
+  // Те же цифры по дням: из них страница складывает любой период. Продажа стоит в дне, когда её отметили
+  const cells = new Map();
+  const cell = (date, from) => { const k = `${date} ${from}`, a = list.find(x => x.ad === from); if (!cells.has(k)) cells.set(k, { date, from, ad: !!a, on: a ? a.active : side({ from }) }); return cells.get(k); };
+  for (const d of days) Object.assign(cell(d.date, d.ad), { done: d.complete === 'yes', people: d.people, spent: d.spent_usd, reach: d.reach, clicks: d.wa_clicks });
+  for (const d of fromAds) { const c = cell(d.date, d.from); c.deals = (c.deals || 0) + d.deals; }
+  for (const r of sales) { const c = cell(r.date, r.from), s = salesOf([r]); for (const k of ['sold', 'som', 'noSum']) c[k] = cents((c[k] || 0) + s[k]); }
+  const daily = [...cells.values()].sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
 
   // Путь клиента: сколько дошли и сколько нет
   const path = [];
@@ -161,6 +177,7 @@ function build({ days, crm, bitrix, bitrixads, result, losses, notes, ads }) {
 
   return {
     since: days.reduce((m, d) => (d.date < m ? d.date : m), days[0].date), until: last(days), dealsUntil: last(bitrixads) > stageDate ? last(bitrixads) : stageDate,
+    daily, salesByDay: result.length > 0 && !salesGap(result, sales).length,
     total, sales: result.map(r => ({ from: r.from, ...salesOf([r]) })), lastDay: day(done), today: day(open), split, path, losses: steps.filter(s => !isTodo(s)), todo: steps.filter(isTodo).flatMap(s => s.rows.map(r => r.reason)),
     ads: list, sources: { ads: byFrom(d => d.kind !== NO_AD), other: byFrom(d => d.kind === NO_AD), all: sum(bitrixads, 'deals') },
     stages: { date: stageDate, list: stages, total: sum(stages, 'deals') }, note: notes[0] || null, history: notes.slice(1),
@@ -168,7 +185,7 @@ function build({ days, crm, bitrix, bitrixads, result, losses, notes, ads }) {
 }
 
 /** Что в файле не сходится само с собой. Не мешает сохранить, но владелец это видит до записи. */
-function warnings({ days, crm, bitrixads, result, losses }) {
+function warnings({ days, crm, bitrixads, result, sales, losses }) {
   const out = [], v = build({ days, crm, bitrix: [], bitrixads, result, losses, notes: [], ads: [] });
   for (const d of new Set(days.map(x => x.ad))) if (!crm.some(c => c.ad === d)) out.push(`${d}: нет решения, ролик считается выключенным`);
   for (const f of new Set(bitrixads.filter(d => d.kind === AD).map(d => d.from))) if (!v.ads.some(a => a.ad === f)) out.push(`${f}: есть сделки, но нет ролика с таким названием`);
@@ -178,6 +195,7 @@ function warnings({ days, crm, bitrixads, result, losses }) {
     if (r.closed + r.open + r.sold !== r.deals) out.push(`${r.from}: закрытые, в работе и продажи не складываются в ${r.deals}`);
     if ((r.sold_nosum || 0) > r.sold || (r.sold_som > 0 && salesOf([r]).noSum >= r.sold)) out.push(`${r.from}: сумма продаж не сходится с их числом`);
   }
+  for (const f of salesGap(result, sales)) out.push(`${f}: продажи по дням не складываются в общие`);
   const gone = v.path.map(p => p.gone).filter(n => n != null);
   for (const s of v.losses) if (s.n && !gone.includes(s.n)) out.push(`«${s.step}»: причины складываются в ${s.n}, на пути клиента такого числа нет`);
   return out;

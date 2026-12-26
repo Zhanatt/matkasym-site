@@ -134,7 +134,8 @@ products.forEach(p => {
 - `/admin/ads` («Реклама»): SHAAR, KYZMAT, HOME. Смотрят владелец и дизайнер (`AD_REPORT_ROLES` в `server/middleware/auth.js` и `client/src/constants/roles.js`), загружает цифры только владелец (`admin` на `POST`).
 - **Цифр, названий роликов и текстов отчётов в репозитории нет и быть не должно**, он публичный. Они лежат в базе (`AdReport`),
   в тестах всё выдумано. Новые цифры — один файл через «Обновить цифры», выкладка не нужна.
-- Файл собирает `server/scripts/ad-report-file.js` из CSV отчёта. Проверка и все расчёты — `server/lib/adReports.js`, страница только рисует.
+- Файл собирает `server/scripts/ad-report-file.js` из CSV отчёта. Проверка и расчёты — `server/lib/adReports.js`.
+- Выбор даты складывает дневные строки `view.daily` в `client/src/pages/admin/adReportPeriod.mjs`; всё время обязано совпасть с `view.total`. «Сегодня» — по Бишкеку, продажа стоит в дне, когда её отметили.
 - «Попал в Битрикс» пишем именно так и красим одинаково (`.is-bitrix`). Имён, телефонов и переписки клиентов в отчётах нет.
 - Проверка: `node --test server/tests/adReports.test.js`.
 

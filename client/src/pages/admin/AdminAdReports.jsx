@@ -4,7 +4,9 @@ import { useAuth } from '../../context/AuthContext';
 import { AD_REPORT_ROLES, canSendAdReport } from '../../constants/roles';
 import { adminAdReports, adminAdReportSend } from '../../api';
 import AdReportChart, { colorOf } from './AdReportChart';
-import { usd, int, som, dm, day, stamp } from './adReportFormat';
+import AdReportPeriod from './AdReportPeriod';
+import { readPeriod, countPeriod } from './adReportPeriod.mjs';
+import { usd, int, som, dm, day, stamp, bishkek } from './adReportFormat';
 import './AdReports.css';
 
 // «Реклама»: отчёты SHAAR, KYZMAT и HOME. Видят владелец и дизайнер, загружает только владелец: это проверяет сервер.
@@ -27,7 +29,10 @@ function Page({ canSend }) {
   useEffect(() => { load(); }, [load]);
 
   const now = list?.find(r => r.brand === params.get('report')) || list?.[0];
-  const pick = brand => setParams({ report: brand }, { replace: true });
+  // Выбранная дата остаётся при переходе между вкладками
+  const go = change => setParams(was => { const p = new URLSearchParams(was); for (const [k, x] of Object.entries(change)) x === 'all' ? p.delete(k) : p.set(k, x); return p; }, { replace: true });
+  const pick = brand => go({ report: brand });
+  const period = readPeriod(params.get('period'), bishkek(Date.now()).slice(0, 10));
 
   return (
     <div className="ads-page">
@@ -41,7 +46,7 @@ function Page({ canSend }) {
         <div className="ads-tabs" role="tablist">
           {list.map(r => <button key={r.brand} role="tab" aria-selected={r === now} onClick={() => pick(r.brand)}>{r.label}</button>)}
         </div>
-        {now.view ? <Report key={now.brand} label={now.label} asOf={now.asOf} v={now.view} />
+        {now.view ? <Report key={now.brand} label={now.label} asOf={now.asOf} v={now.view} period={period} onPeriod={x => go({ period: x })} />
           : <div className="ads-card ads-empty"><b>Отчёт {now.label} готовится</b><span>Он появится здесь, когда загрузят цифры.</span></div>}
       </>}
     </div>
@@ -88,51 +93,54 @@ function Upload({ onDone }) {
   </>;
 }
 
-function Report({ label, asOf, v }) {
-  const t = v.total, on = v.ads.filter(a => a.active), off = v.ads.filter(a => !a.active);
+function Report({ label, asOf, v, period, onPeriod }) {
+  const now = countPeriod(v, period), t = now.total, all = period.key === 'all', whole = v.total;
+  const on = now.ads.filter(x => x.a.active), off = now.ads.filter(x => !x.a.active);
   const names = v.ads.map(a => a.ad).sort();
-  return <div className="ads-report">
-    <p className="ads-muted">Данные на {stamp(asOf)}. Всё с {day(v.since)}.</p>
-
-    <div className={`ads-tiles${t.reach == null && t.clicks == null ? ' ads-tiles--4' : ''}`}>
-      <Tile label="Потратили" value={usd(t.spent)} />
-      <Tile label="Написали" value={int(t.people)} />
-      <Tile label="Один написавший стоил" value={usd(t.cost)} note="цель: меньше $1" />
-      {t.deals != null && <Tile blue label="Попал в Битрикс" value={int(t.deals)} note="с рекламы" />}
-      {t.reach != null && <Tile label="Увидели рекламу" value={int(t.reach)} note="сумма по дням" />}
-      {t.clicks != null && <Tile label="Нажали кнопку" value={int(t.clicks)} note="раз, в рекламе" />}
-    </div>
-
-    {t.sales && (
-      <div className="ads-card ads-sales">
-        <p><span>Продали с рекламы</span><b>{som(t.sales)}</b><small>купили {int(t.sales.sold)}</small></p>
-        {t.sales.sold > 0 && <Fold title="По роликам">
-          <table className="ads-table">
-            <thead><tr><th /><th>Купили</th><th>Сумма</th></tr></thead>
-            <tbody>
-              {v.sales.map(s => <tr key={s.from}><td>{s.from}</td><td>{int(s.sold)}</td><td>{som(s)}</td></tr>)}
-              <tr><td><b>Всего</b></td><td><b>{int(t.sales.sold)}</b></td><td><b>{som(t.sales)}</b></td></tr>
-            </tbody>
-          </table>
-        </Fold>}
+  const tag = !all && <small className="ads-tag">за всё время</small>;       // эти блоки от даты не меняются
+  const card = x => <Ad key={x.a.ad} {...x} all={all} color={colorOf(names, x.a.ad)} bitrix={whole.deals != null} />;
+  return <>
+  <AdReportPeriod label={label} asOf={asOf} v={v} period={period} days={now.days} empty={now.empty} onPick={onPeriod} />
+    <div className="ads-report">
+    {!now.empty && <>
+      <div className={`ads-tiles${t.reach == null && t.clicks == null ? ' ads-tiles--4' : ''}`}>
+        <Tile label="Потратили" value={usd(t.spent)} />
+        <Tile label="Написали" value={int(t.people)} />
+        <Tile label="Один написавший стоил" value={usd(t.cost)} note="цель: меньше $1" />
+        {t.deals != null && <Tile blue label="Попал в Битрикс" value={int(t.deals)} note="с рекламы" />}
+        {t.reach != null && <Tile label="Увидели рекламу" value={int(t.reach)} note={now.days.length > 1 ? 'сумма по дням' : 'человек'} />}
+        {t.clicks != null && <Tile label="Нажали кнопку" value={int(t.clicks)} note="раз, в рекламе" />}
       </div>
-    )}
 
-    <div className="ads-card ads-days">
-      {v.today && <DayLine d={v.today} note="день ещё идёт" />}
-      {v.lastDay && <DayLine d={v.lastDay} note={v.today ? 'весь день' : 'последний день рекламы'} />}
-    </div>
+      {whole.sales && (
+        <div className="ads-card ads-sales">
+          {t.sales ? <p><span>Продали с рекламы</span><b>{som(t.sales)}</b><small>купили {int(t.sales.sold)}</small></p> : <p><span>Продажи по дням ещё не загружены.</span></p>}
+          {!all && t.sales && <p className="ads-muted">Продажу считаем в тот день, когда её отметили в Битриксе.</p>}
+          {t.sales?.sold > 0 && <Fold title="По роликам">
+            <table className="ads-table">
+              <thead><tr><th /><th>Купили</th><th>Сумма</th></tr></thead>
+              <tbody>
+                {now.sales.map(s => <tr key={s.from}><td>{s.from}</td><td>{int(s.sold)}</td><td>{som(s)}</td></tr>)}
+                <tr><td><b>Всего</b></td><td><b>{int(t.sales.sold)}</b></td><td><b>{som(t.sales)}</b></td></tr>
+              </tbody>
+            </table>
+          </Fold>}
+        </div>
+      )}
+
+      {now.days.length > 1 && <Days key={`${period.from}${period.to}`} days={now.days} total={t} onPick={onPeriod} />}
+    </>}
 
     {v.note && (
       <section className="ads-card ads-ask">
-        <h2>Что нужно от вас</h2>
+        <h2>Что нужно от вас{tag}</h2>
         <ol className="ads-list">{v.note.ask.map(s => <li key={s}>{s}</li>)}</ol>
         <Fold title="Что делаем"><ul className="ads-list">{v.note.doing.map(s => <li key={s}>{s}</li>)}</ul></Fold>
       </section>
     )}
 
     <section className="ads-card">
-      <h2>Где теряются клиенты</h2>
+      <h2>Где теряются клиенты{tag}</h2>
       <table className="ads-table">
         <thead><tr><th>Шаг</th><th>Дошли</th><th>Не дошли</th></tr></thead>
         <tbody>{v.path.map(p => <tr key={p.step} className={p.bitrix ? 'is-bitrix' : ''}><td>{p.step}</td><td><b>{int(p.n)}</b></td><td>{p.gone == null ? '' : int(p.gone)}</td></tr>)}</tbody>
@@ -147,29 +155,29 @@ function Report({ label, asOf, v }) {
       </Fold>}
     </section>
 
-    <section>
+    {!now.empty && <section>
       <h2 className="ads-h">Ролики</h2>
-      {on.length > 0 && off.length > 0 && <Split s={v.split} />}
-      {on.length ? <div className="ads-grid">{on.map(a => <Ad key={a.ad} a={a} color={colorOf(names, a.ad)} bitrix={t.deals != null} />)}</div>
-        : <p className="ads-card">Сейчас ни один ролик {label} не крутится.</p>}
-      {off.length > 0 && <Fold card open={!on.length} title={`Выключенные ролики (${off.length})`}>
-        <div className="ads-grid">{off.map(a => <Ad key={a.ad} a={a} color={colorOf(names, a.ad)} bitrix={t.deals != null} />)}</div>
+      {on.length > 0 && off.length > 0 && <Split s={now.split} />}
+      {on.length ? <div className="ads-grid">{on.map(card)}</div> : all && <p className="ads-card">Сейчас ни один ролик {label} не крутится.</p>}
+      {off.length > 0 && <Fold key={period.key} card open={!on.length || !all} title={`${all ? 'Выключенные ролики' : 'Сейчас выключены'} (${off.length})`}>
+        <div className="ads-grid">{off.map(card)}</div>
       </Fold>}
-    </section>
+      {!all && now.ads.length < v.ads.length && <p className="ads-muted ads-rest">Остальные ролики {period.from === period.to ? 'в этот день' : 'в эти дни'} не шли.</p>}
+    </section>}
 
-    <AdReportChart ads={v.ads} names={names} />
+    <AdReportChart ads={v.ads} names={names} tag={tag} />
 
-    {v.sources.all > 0 && <Fold card title="Попал в Битрикс: откуда пришли">
+    {v.sources.all > 0 && <Fold card title={<>Попал в Битрикс: откуда пришли{tag}</>}>
       <p className="ads-muted">Новые сделки с {day(v.since)} по {day(v.dealsUntil)}, вместе с уже закрытыми.</p>
       <table className="ads-table"><tbody>
         {v.sources.ads.map(s => <tr key={s.from}><td>{s.from}</td><td>{int(s.deals)}</td></tr>)}
-        <tr className="is-bitrix"><td>С рекламы</td><td><b>{int(t.deals)}</b></td></tr>
+        <tr className="is-bitrix"><td>С рекламы</td><td><b>{int(whole.deals)}</b></td></tr>
         {v.sources.other.map(s => <tr key={s.from}><td>{s.from}</td><td>{int(s.deals)}</td></tr>)}
         <tr><td><b>Все новые сделки</b></td><td><b>{int(v.sources.all)}</b></td></tr>
       </tbody></table>
     </Fold>}
 
-    {v.stages.list.length > 0 && <Fold card title={`Сейчас в работе: ${int(v.stages.total)}`}>
+    {v.stages.list.length > 0 && <Fold card title={<>Сейчас в работе: {int(v.stages.total)}{!all && <small className="ads-tag">на {day(v.stages.date)}</small>}</>}>
       <p className="ads-muted">Все незакрытые сделки на {day(v.stages.date)}, и старые тоже.</p>
       <table className="ads-table"><tbody>{v.stages.list.map(s => <tr key={s.stage}><td>{s.stage}</td><td>{int(s.deals)}</td></tr>)}</tbody></table>
     </Fold>}
@@ -184,20 +192,39 @@ function Report({ label, asOf, v }) {
 
     <Fold card title="Что значат цифры">
       <ul className="ads-list">
-        {t.clicks != null && <li><b>Нажали кнопку:</b> сколько раз нажали кнопку в рекламе. Считает Meta.</li>}
-        <li><b>Написали:</b> нажали кнопку и отправили нам сообщение. Считает Meta.</li>
-        {t.deals != null && <li><b>Попал в Битрикс:</b> на клиента заведена сделка, и по его чату видно, что он пришёл с рекламы.</li>}
-        {t.sold != null && <li><b>Продали:</b> в сделке отмечена продажа, сумма взята из неё.</li>}
+        {whole.clicks != null && <li><b>Нажали кнопку:</b> сколько раз нажали кнопку в рекламе. Считает Meta.</li>}
+        <li><b>Написали:</b> нажали кнопку и отправили нам сообщение. Считает Meta по дню сообщения.</li>
+        {whole.deals != null && <li><b>Попал в Битрикс:</b> на клиента заведена сделка, и по его чату видно, что он пришёл с рекламы.</li>}
+        {whole.sold != null && <li><b>Продали:</b> в сделке отмечена продажа, сумма взята из неё. Считаем в тот день, когда продажу отметили.</li>}
       </ul>
     </Fold>
-  </div>;
+    </div>
+  </>;
 }
 
 const Tile = ({ label, value, note, blue }) => <div className={`ads-tile${blue ? ' is-bitrix' : ''}`}><span>{label}</span><b>{value}</b>{note && <small>{note}</small>}</div>;
 
-const DayLine = ({ d, note }) => (
-  <p><b>{day(d.date)}</b> <small>{note}</small><br />{usd(d.spent)}, написали {int(d.people)}{d.cost != null && `, один стоил ${usd(d.cost)}`}</p>
-);
+/** Итог и дни под ним, новые сверху. День нажимается и становится выбранной датой. */
+function Days({ days, total, onPick }) {
+  const FIRST = 7, [open, setOpen] = useState(false);
+  const bitrix = total.deals != null, sales = !!total.sales;
+  const row = (name, d) => <><td>{name}</td><td>{usd(d.spent)}</td><td>{int(d.people)}</td>{bitrix && <td className="is-bitrix">{int(d.deals)}</td>}
+    {sales && <td>{d.sales.sold ? <>{som(d.sales)}<small>купили {int(d.sales.sold)}</small></> : 0}</td>}</>;
+  return (
+    <section className="ads-card">
+      <h2>По дням</h2>
+      <table className="ads-table ads-table--days">
+        <thead><tr><th>День</th><th>Потра&shy;тили</th><th>Напи&shy;сали</th>{bitrix && <th className="is-bitrix">Попал в Битрикс</th>}{sales && <th>Продали</th>}</tr></thead>
+        <tbody>
+          <tr className="ads-sum">{row('Всего', total)}</tr>
+          {days.slice(0, open ? undefined : FIRST).map(d => <tr key={d.date}>{row(<button className="ads-day" aria-label={`Показать ${day(d.date)}`} onClick={() => onPick(d.date)}>{dm(d.date)}{d.open && <small>неполный</small>}</button>, d)}</tr>)}
+        </tbody>
+      </table>
+      {days.length > FIRST && <button className="ads-more" onClick={() => setOpen(!open)}>{open ? 'Свернуть' : `Показать все дни (${days.length})`}</button>}
+      {sales && <p className="ads-muted">«Написали» стоит в дне сообщения, «Продали» в дне, когда отметили продажу.</p>}
+    </section>
+  );
+}
 
 const Fold = ({ title, children, card, open }) => <details className={`ads-fold${card ? ' ads-card' : ''}`} open={open}><summary>{title}</summary><div>{children}</div></details>;
 
@@ -216,7 +243,8 @@ function Split({ s }) {
   );
 }
 
-function Ad({ a, color, bitrix }) {
+/** a — ролик за всё время, n — его цифры за выбранную дату. */
+function Ad({ a, n, all, color, bitrix }) {
   const tone = !a.active ? 'off' : /слаб|доро|устал/i.test(a.decision) ? 'warn' : /жд[её]м|запустили/i.test(a.decision) ? 'wait' : 'ok';
   const steps = [['Увидели', a.reach], ['Смотрели ролик', a.views], ['Досмотрели', a.thru], ['Нажали кнопку', a.clicks], ['Написали', a.people]].filter(([, n]) => n != null);
   const clicks = a.clicks != null, deals = a.deals != null;
@@ -232,14 +260,14 @@ function Ad({ a, color, bitrix }) {
         </div>
       </div>
       <div className="ads-nums">
-        <div><b>{int(a.people)}</b><span>написали</span></div>
-        <div><b>{usd(a.spent)}</b><span>потратили</span></div>
-        <div><b>{usd(a.cost)}</b><span>стоил один</span></div>
-        {bitrix && <div className="is-bitrix"><b>{deals ? int(a.deals) : 'не видно'}</b><span>попал в Битрикс</span></div>}
+        <div><b>{int(n.people)}</b><span>написали</span></div>
+        <div><b>{usd(n.spent)}</b><span>потратили</span></div>
+        <div><b>{usd(n.cost)}</b><span>стоил один</span></div>
+        {bitrix && <div className="is-bitrix"><b>{deals ? int(n.deals) : 'не видно'}</b><span>попал в Битрикс</span></div>}
       </div>
-      {bitrix && <p className="ads-sold">{a.sales ? <>Купили {int(a.sales.sold)}: <b>{som(a.sales)}</b></> : 'Продажи не видно'}</p>}
-      {a.advice && <p>{a.advice}</p>}
-      <Fold title="Подробнее">
+      {bitrix && <p className="ads-sold">{n.sales ? <>Купили {int(n.sales.sold)}: <b>{som(n.sales)}</b></> : 'Продажи не видно'}</p>}
+      {a.advice && <p>{!all && <b>За всё время: </b>}{a.advice}</p>}
+      <Fold title={all ? 'Подробнее' : 'Подробнее за всё время'}>
         {a.closed != null && <p>Из попавших в Битрикс: закрыты без продажи {a.closed}, в работе {a.open}.</p>}
         {a.unseen > 0 && <p>Не видно в Битриксе: {a.unseen}{a.maybe ? `. Часть из них может быть среди ${a.maybe} сделок, где не понять, какой ролик` : ''}.</p>}
         {a.fullDays > 0 && <p>Дешевле $1 за человека: {a.cheapDays} из {a.fullDays} дней.</p>}

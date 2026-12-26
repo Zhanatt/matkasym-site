@@ -15,7 +15,7 @@ const nice = (max, whole) => { const p = 10 ** Math.floor(Math.log10(max)); retu
 const allDays = list => { const out = []; for (let t = Date.parse(list[0]); t <= Date.parse(list.at(-1)); t += 864e5) out.push(new Date(t).toISOString().slice(0, 10)); return out; };
 
 /** Один график на три вопроса. День под пальцем или мышью расписан строкой ниже. */
-export default function AdReportChart({ ads, names }) {
+export default function AdReportChart({ ads, names, tag }) {
   const box = useRef(null);
   const [W, setW]       = useState(340);
   const [mode, setMode] = useState(MODES[0]);
@@ -59,7 +59,7 @@ export default function AdReportChart({ ads, names }) {
   const said = list.map(a => ({ a, v: val(a, dates[shown]) })).filter(q => q.v != null);
   return (
     <section className="ads-card">
-      <h2>По дням</h2>
+      <h2>График по дням{tag}</h2>
       <div className="ads-tabs ads-tabs--small">{MODES.map(m => <button key={m.key} aria-selected={m === mode} onClick={() => setMode(m)}>{m.label}</button>)}</div>
       <div ref={box}>
         <svg width={W} height={H} viewBox={`0 0 ${W} ${H}`} fontSize="11.5" role="img" aria-label={mode.title} onPointerMove={move} onPointerDown={move}>

@@ -32,6 +32,7 @@ const FILE = (over = {}) => ({
   bitrix: 'date,stage,deals\n2020-03-01,Новое,9\n2020-03-03,Новое,2\n2020-03-03,В работе,3\n',
   bitrixads: 'date,kind,from,deals\n2020-03-01,реклама,№1 Лейка,2\n2020-03-02,реклама,№1 Лейка,1\n2020-03-03,"реклама, ролик не виден","№1 или №2, не видно какой",1\n2020-03-03,"реклама, ролик не виден","№1 или №3, не видно какой",1\n2020-03-03,другое,Звонки,7\n',
   result: 'from,deals,closed,open,sold,sold_som,sold_nosum\n№1 Лейка,3,1,1,1,1500,0\n"№1 или №2, не видно какой",1,1,0,0,,\n"№1 или №3, не видно какой",1,0,1,0,,\n',
+  sales: 'date,from,sold,sold_som,sold_nosum\n2020-03-04,№1 Лейка,1,1500,0\n',
   losses: 'step,n,reason,proof\nЗакрыли без продажи,2,Не ответил,записано\nЧто сделать первым,,Позвонить,\n',
   notes: [{ date: '2020-03-01', doing: 'старое', ask: '' }, { date: '2020-03-03', doing: 'раз|два', ask: 'решить| ' }],
   ads: [{ ad: '№1 Лейка', title: 'Лейка садовая', url: 'https://www.instagram.com/x/reel/Ab_1-c/', cover: 'data:image/jpeg;base64,AAAA' }],
@@ -61,6 +62,32 @@ test('сумма продаж: ноль, часть без суммы и сов�
   assert.equal(view({ result: undefined }).total.sales, null);
   const w = over => lib.warnings(lib.read(JSON.stringify(FILE({ result: over }))).data).join('\n');
   assert.match(w('from,deals,closed,open,sold,sold_som,sold_nosum\n№1 Лейка,3,1,1,1,500,1'), /сумма продаж не сходится/);
+});
+
+test('любой период складывается из дней, всё время совпадает с общим итогом', async () => {
+  const { readPeriod, writePeriod, countPeriod, daysOf } = await import('../../client/src/pages/admin/adReportPeriod.mjs');
+  const v = view(), at = (text, today = '2020-03-03') => countPeriod(v, readPeriod(text, today));
+  const all = at('all'), { sold, ...total } = v.total;
+  assert.deepEqual(all.total, total); assert.deepEqual(all.sales, v.sales);
+  for (const side of ['on', 'off']) { const { sales, ...s } = all.split[side]; assert.deepEqual(s, v.split[side]); }
+  assert.deepEqual([all.split.unknown, all.split.from], [v.split.unknown, v.split.from]);
+  assert.deepEqual(all.ads.map(x => [x.n.people, x.n.spent, x.n.cost, x.n.deals, x.n.sales]), v.ads.map(a => [a.people, a.spent, a.cost, a.deals, a.sales]));
+  // Сумма дней равна общему, день продажи без рекламы не теряется
+  assert.deepEqual(all.days.map(d => d.date), ['2020-03-04', '2020-03-03', '2020-03-02', '2020-03-01']);
+  for (const k of ['spent', 'people', 'deals']) assert.equal(+all.days.reduce((s, d) => s + d[k], 0).toFixed(2), v.total[k]);
+  assert.equal(all.days.reduce((s, d) => s + d.sales.som, 0), 1500);
+  const one = at('2020-03-01');
+  assert.deepEqual(one.total, { spent: 3.5, people: 4, cost: 0.88, deals: 2, sales: { sold: 0, som: 0, noSum: 0 }, reach: 140, clicks: 9 });
+  assert.deepEqual([one.ads.map(x => x.a.ad), one.ads[1].n.deals], [['№1 Лейка', '№2 Ведро'], null], '«не видно» остаётся и за день');
+  assert.deepEqual([at('today').total.people, at('yesterday').total.people, at('today').days[0].open], [2, 1, true]);
+  assert.deepEqual(at('2020-03-04').ads.map(x => [x.n.people, x.n.cost, x.n.sales.som]), [[0, null, 1500]]);
+  assert.equal(at('today', '2020-03-09').empty, true, 'сегодня — настоящее сегодня, а не последний день в файле');
+  assert.deepEqual([readPeriod('2020-03-05_2020-03-01', ''), readPeriod('чушь', '').key, readPeriod('2020-13-45', '').key], [{ key: 'days', from: '2020-03-01', to: '2020-03-05' }, 'all', 'all']);
+  assert.deepEqual([writePeriod('2020-03-05', '2020-03-01'), writePeriod('2020-03-05'), daysOf(v).length], ['2020-03-01_2020-03-05', '2020-03-05', 4]);
+  // Продажи по дням не загружены: общая сумма есть, за день её не выдумываем
+  const old = view({ sales: undefined }), day = countPeriod(old, readPeriod('2020-03-01', ''));
+  assert.deepEqual([old.salesByDay, countPeriod(old, readPeriod('', '')).total.sales.som, day.total.sales, day.sales], [false, 1500, null, []]);
+  assert.match(lib.warnings(lib.read(JSON.stringify(FILE({ sales: 'date,from,sold,sold_som\n2020-03-04,№1 Лейка,1,900\n' }))).data).join(), /№1 Лейка: продажи по дням не складываются/);
 });
 
 test('путь клиента, причины и заметки', () => {
