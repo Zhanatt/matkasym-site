@@ -93,9 +93,10 @@ test('любой период складывается из дней, всё в�
 
 test('все продажи: любой период, автоповтор отдельно, после дня съёмки — не ноль', async () => {
   const { readPeriod, countWon, daysOf } = await import('../../client/src/pages/admin/adReportPeriod.mjs');
-  const won = 'date,sold,sold_som,sold_nosum,repeat,repeat_som\n2020-03-01,2,700.5,1,1,500\n2020-03-02,1,500,0,1,500\n2020-03-04,3,2000,0,,\n';
+  const won = 'date,sold,sold_som,sold_nosum,repeat,repeat_som,note\n2020-03-01,2,700.5,1,1,500,Крупная\n2020-03-02,1,500,0,1,500\n2020-03-04,3,2000,0,,\n';
   const v = view({ won, wonNote: 'Пояснение' }), at = (t, vv = v) => countWon(vv, readPeriod(t, '2020-03-04'), '2020-03-04');
-  assert.deepEqual([at('all').sold, at('all').som, at('all').noSum, at('all').repeat, at('all').repeatSom, at('all').note], [6, 3200.5, 1, 2, 1000, 'Пояснение']);
+  assert.deepEqual([at('all').sold, at('all').som, at('all').noSum, at('all').repeat, at('all').repeatSom, at('all').note], [6, 3200.5, 1, 2, 1000, 'Пояснение Крупная']);
+  assert.equal(at('today').note, 'Пояснение', 'пояснение к дню видно только с этим днём');
   assert.deepEqual([at('today').som, at('yesterday').sold, at('2020-03-01_2020-03-02').days.map(d => d.date)], [2000, 0, ['2020-03-02', '2020-03-01']]);
   assert.equal(at('2020-03-05'), null); assert.equal(at('all', view()), null, 'старый файл без всех продаж');
   assert.ok(daysOf(view({ won: 'date,sold,sold_som,sold_nosum\n2020-03-09,1,1,0\n' })).includes('2020-03-09'));

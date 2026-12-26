@@ -213,7 +213,7 @@ function Won({ label, w, onPick }) {
   const FIRST = 7, [open, setOpen] = useState(false);
   return (
     <section className="ads-card ads-sales ads-won">
-      <p><span>Все продажи {label}</span><b>{som(w)}</b><small>сделок {int(w.sold)}</small></p>
+      <p><span>Все продажи {label}</span><b>{som({ ...w, noSum: w.sold && w.noSum >= w.sold ? w.noSum : 0 })}</b><small>сделок {int(w.sold)}{w.noSum > 0 && w.noSum < w.sold && `, у ${w.noSum} сумма не заполнена`}</small></p>
       <p className="ads-muted">Все успешные сделки в Битриксе, с рекламы и без неё. {w.note}</p>
       {w.repeat > 0 && <p className="ads-warn">Из них {int(w.repeatSom)}&nbsp;сом похожи на автоповтор: Битрикс каждую ночь создаёт одинаковую сделку у одного клиента (всего {int(w.repeat)}).</p>}
       {w.days.length > 1 && <>

@@ -40,7 +40,7 @@ const FILES = {
   bitrixads: { title: 'откуда пришли сделки',   cols: { date: 'd', kind: 's', from: 's', deals: 'n' }, optional: true },
   result:    { title: 'что стало со сделками',  cols: { from: 's', deals: 'n', closed: 'n', open: 'n', sold: 'n', sold_som: 'm?', sold_nosum: 'n?' }, optional: true },
   sales:     { title: 'продажи по дням',        cols: { date: 'd', from: 's', sold: 'n', sold_som: 'm?', sold_nosum: 'n?' }, optional: true },
-  won:       { title: 'все продажи',            cols: { date: 'd', sold: 'n', sold_som: 'm', sold_nosum: 'n', repeat: 'n?', repeat_som: 'm?' }, optional: true },
+  won:       { title: 'все продажи',            cols: { date: 'd', sold: 'n', sold_som: 'm', sold_nosum: 'n', repeat: 'n?', repeat_som: 'm?', note: 's?' }, optional: true },
   losses:    { title: 'где теряются клиенты',   cols: { step: 's', n: 'n?', reason: 's', proof: 's?' }, optional: true },
 };
 
@@ -180,7 +180,7 @@ function build({ days, crm, bitrix, bitrixads, result, sales = [], won = [], won
     since: days.reduce((m, d) => (d.date < m ? d.date : m), days[0].date), until: last(days), dealsUntil: last(bitrixads) > stageDate ? last(bitrixads) : stageDate,
     daily, salesByDay: result.length > 0 && !salesGap(result, sales).length,
     // Все успешные сделки направления, с рекламы и без неё; repeat — из них похожие на автоповтор. null — не загружены
-    won: won.length ? { note: wonNote, days: won.map(r => ({ date: r.date, sold: r.sold, som: r.sold_som, noSum: r.sold_nosum, repeat: r.repeat || 0, repeatSom: r.repeat_som || 0 })) } : null,
+    won: won.length ? { note: wonNote, days: won.map(r => ({ date: r.date, sold: r.sold, som: r.sold_som, noSum: r.sold_nosum, repeat: r.repeat || 0, repeatSom: r.repeat_som || 0, note: r.note })) } : null,
     total, sales: result.map(r => ({ from: r.from, ...salesOf([r]) })), lastDay: day(done), today: day(open), split, path, losses: steps.filter(s => !isTodo(s)), todo: steps.filter(isTodo).flatMap(s => s.rows.map(r => r.reason)),
     ads: list, sources: { ads: byFrom(d => d.kind !== NO_AD), other: byFrom(d => d.kind === NO_AD), all: sum(bitrixads, 'deals') },
     stages: { date: stageDate, list: stages, total: sum(stages, 'deals') }, note: notes[0] || null, history: notes.slice(1),

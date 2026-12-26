@@ -42,5 +42,5 @@ export function countPeriod(v, { key, from, to }) {
 export function countWon(v, { key, from, to }, last) {
   if (!v.won || (key !== 'all' && (from > last || to < v.since))) return null;
   const days = v.won.days.filter(r => key === 'all' || (r.date >= from && r.date <= to));
-  return { note: v.won.note, days: [...days].sort((a, b) => (a.date < b.date ? 1 : -1)), ...Object.fromEntries(['sold', 'som', 'noSum', 'repeat', 'repeatSom'].map(k => [k, add(days, k)])) };
+  return { note: [v.won.note, ...days.map(r => r.note)].filter(Boolean).join(' '), days: [...days].sort((a, b) => (a.date < b.date ? 1 : -1)), ...Object.fromEntries(['sold', 'som', 'noSum', 'repeat', 'repeatSom'].map(k => [k, add(days, k)])) };
 }
