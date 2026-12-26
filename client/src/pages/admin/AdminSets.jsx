@@ -30,7 +30,7 @@ import LalafoExportButton from './LalafoExportButton';
 import { useLazyItems } from '../../hooks/useLazyItems';
 import { cloudinaryOpt } from '../../utils/drive';
 import { variantKey, sizeModelKey, variantLabel, variantTitle, variantParts, coverOf } from '../../utils/variantKey';
-import { SupplierBadge, StatusBadge, SizeBadge, STATUS_BADGE, MakerPicker, MAKERS } from '../../components/ProductBadges';
+import { SupplierBadge, StatusBadge, SizeBadge, STATUS_BADGE, MakerPicker, MAKERS, sizesDiffer, sizeText } from '../../components/ProductBadges';
 
 // ── страна учёта ───────────────────────────────────────────────────────────────
 
@@ -1385,9 +1385,18 @@ function PdfHideMark({ variants, active }) {
   );
 }
 
-function VariantRows({ variants, country, accent, showPrice, priceMode, onOpen }) {
+function VariantRows({ variants, allVariants = variants, country, accent, showPrice, priceMode, onOpen }) {
+  // Размеры у вариантов разные — плашки на фото нет (SizeBadge), поэтому размер
+  // дописываем в строку: «Черная — 103×31×80 см». Если размер уже в подписи
+  // («60*90»), второй раз не пишем.
+  const withSize = sizesDiffer(allVariants);
+  const addSize = (v, label) => {
+    if (!withSize || /\d\s*[xх×*]\s*\d/i.test(label)) return label;
+    const s = sizeText(v);
+    return s ? `${label} — ${s}` : label;
+  };
   // одинаковые подписи («60*90» дважды) — дубли; у них показываем артикул, чтобы различать
-  const labelOf = v => (/^трубы/i.test(v.category || '') ? tubeWallLabel(v) : variantLabel(v, variants));
+  const labelOf = v => (/^трубы/i.test(v.category || '') ? tubeWallLabel(v) : addSize(v, variantLabel(v, variants)));
   const labels = variants.map(labelOf);
   const dup = l => labels.filter(x => x === l).length > 1;
   return (
@@ -1405,7 +1414,9 @@ function VariantRows({ variants, country, accent, showPrice, priceMode, onOpen }
             onMouseLeave={e => { e.currentTarget.style.background = 'transparent'; }}
           >
             {swatch && <span style={{ width: 9, height: 9, borderRadius: '50%', background: swatch, border: '1px solid #ddd', flexShrink: 0 }} />}
-            <span style={{ flex: 1, minWidth: 0, color: '#333', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+            <span style={{ flex: 1, minWidth: 0, color: '#333', overflow: 'hidden', textOverflow: 'ellipsis',
+              // с размером строка длинная — пусть переносится, а не обрезается
+              whiteSpace: withSize ? 'normal' : 'nowrap' }}>
               {labelOf(v)}
               {dup(labelOf(v)) && (
                 <span style={{ color: '#aaa', marginLeft: 5, fontSize: 10 }}>{v.sku || 'без артикула'}</span>
@@ -3020,7 +3031,7 @@ function SetCatalogPanel({ brandKey, setSlug, onClose, accentOverride, titleOver
                               )}
                             </div>
                             {variantRows ? (
-                              <VariantRows variants={inStockVariants} country={country} accent={accent}
+                              <VariantRows variants={inStockVariants} allVariants={variants} country={country} accent={accent}
                                 showPrice={!samePrice} priceMode={priceMode}
                                 onOpen={editMode || pdfHideMode ? null : setDetailProduct} />
                             ) : primary.sku && <div style={{ fontSize: 9, color: '#ccc', marginTop: 2 }}>{primary.sku}</div>}
