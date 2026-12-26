@@ -87,6 +87,7 @@ test('любой период складывается из дней, всё в�
   // Продажи по дням не загружены: общая сумма есть, за день её не выдумываем
   const old = view({ sales: undefined }), day = countPeriod(old, readPeriod('2020-03-01', ''));
   assert.deepEqual([old.salesByDay, countPeriod(old, readPeriod('', '')).total.sales.som, day.total.sales, day.sales], [false, 1500, null, []]);
+  assert.ok(countPeriod(old, readPeriod('', '')).days.every(d => d.sales === null), 'общую сумму в каждый день не пишем');
   assert.match(lib.warnings(lib.read(JSON.stringify(FILE({ sales: 'date,from,sold,sold_som\n2020-03-04,№1 Лейка,1,900\n' }))).data).join(), /№1 Лейка: продажи по дням не складываются/);
 });
 

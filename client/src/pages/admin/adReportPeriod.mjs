@@ -34,6 +34,6 @@ export function countPeriod(v, { key, from, to }) {
     sales: v.sales.map(s => ({ from: s.from, ...sold(rows.filter(r => r.from === s.from), s) })).filter(s => all || s.sold),
     split: { on: side(true), off: side(false), unknown: add(lost, 'deals'), from: [...new Set(lost.map(r => r.from))] },
     ads,
-    days: daysOf({ daily: rows }).reverse().map(date => { const list = rows.filter(r => r.date === date); return { date, open: list.some(r => r.done === false), ...count(list) }; }),
+    days: daysOf({ daily: rows }).reverse().map(date => { const list = rows.filter(r => r.date === date); return { date, open: list.some(r => r.done === false), ...count(list), ...(v.salesByDay ? {} : { sales: null }) }; }),
   };
 }

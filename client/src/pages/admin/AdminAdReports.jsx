@@ -207,7 +207,7 @@ const Tile = ({ label, value, note, blue }) => <div className={`ads-tile${blue ?
 /** Итог и дни под ним, новые сверху. День нажимается и становится выбранной датой. */
 function Days({ days, total, onPick }) {
   const FIRST = 7, [open, setOpen] = useState(false);
-  const bitrix = total.deals != null, sales = !!total.sales;
+  const bitrix = total.deals != null, sales = !!days[0].sales;
   const row = (name, d) => <><td>{name}</td><td>{usd(d.spent)}</td><td>{int(d.people)}</td>{bitrix && <td className="is-bitrix">{int(d.deals)}</td>}
     {sales && <td>{d.sales.sold ? <>{som(d.sales)}<small>купили {int(d.sales.sold)}</small></> : 0}</td>}</>;
   return (
