@@ -1,0 +1,140 @@
+// Отчёты по рекламе: разбор файла, расчёты и доступ. Все цифры и названия здесь выдуманы, настоящих в репозитории нет.
+// Запуск: node --test server/tests/adReports.test.js (нужен npm ci)
+const test   = require('node:test');
+const assert = require('node:assert/strict');
+const Module = require('module');
+const fs     = require('fs');
+const path   = require('path');
+process.env.JWT_SECRET = 'test';
+const express = require('express');
+const jwt     = require('jsonwebtoken');
+
+let saved = [];
+const q = list => { let v = list; const o = { sort: () => o, select: () => o, skip: n => { v = v.slice(n); return o; }, lean: async () => v }; return o; };
+const AdReport = {
+  findOne: f => { const o = { sort: () => o, lean: async () => saved.filter(r => r.brand === f.brand).at(-1) || null }; return o; },
+  find: f => q(saved.filter(r => r.brand === f.brand).reverse()),
+  create: async d => { saved.push(JSON.parse(JSON.stringify({ ...d, _id: 'r' + saved.length }))); },
+  deleteMany: async f => { saved = saved.filter(r => !f._id.$in.includes(r._id)); },
+};
+const models = { '../models/User': { findById: id => ({ select: async () => (id === 'нет' ? null : { _id: id, role: id, name: id }) }) }, '../models/AdReport': AdReport };
+const load = Module._load;
+Module._load = (id, parent, main) => (id in models ? models[id] : load(id, parent, main));
+const lib = require('../lib/adReports');
+const routes = require('../routes/adReports');
+Module._load = load;
+const { ADMIN_ROLES } = require('../middleware/auth');
+
+const FILE = (over = {}) => ({
+  report: 'shaar', asOf: '2020-03-03T18:00+06:00',
+  days: 'date,ad,people,spent_usd,complete,reach,views3s,thruplay,wa_clicks\n2020-03-01,№1 Лейка,4,2.00,yes,100,50,10,8\n2020-03-02,№1 Лейка,1,3.00,yes,200,60,20,5\n2020-03-01,№2 Ведро,0,1.50,yes,40,20,5,1\n2020-03-03,№3 Грабли,2,"1,10",no,70,30,8,4\n',
+  crm: 'ad,status,about,decision,advice\n№1 Лейка,active,"Идёт, весь город",Работает хорошо,"Сказали ""да"""\n№2 Ведро,off,,Выключили,\n№3 Грабли,active,,Ждём,\n',
+  bitrix: 'date,stage,deals\n2020-03-01,Новое,9\n2020-03-03,Новое,2\n2020-03-03,В работе,3\n',
+  bitrixads: 'date,kind,from,deals\n2020-03-01,реклама,№1 Лейка,2\n2020-03-02,реклама,№1 Лейка,1\n2020-03-03,"реклама, ролик не виден","№1 или №2, не видно какой",1\n2020-03-03,"реклама, ролик не виден","№1 или №3, не видно какой",1\n2020-03-03,другое,Звонки,7\n',
+  result: 'from,deals,closed,open,sold\n№1 Лейка,3,1,1,1\n"№1 или №2, не видно какой",1,1,0,0\n"№1 или №3, не видно какой",1,0,1,0\n',
+  losses: 'step,n,reason,proof\nЗакрыли без продажи,2,Не ответил,записано\nЧто сделать первым,,Позвонить,\n',
+  notes: [{ date: '2020-03-01', doing: 'старое', ask: '' }, { date: '2020-03-03', doing: 'раз|два', ask: 'решить| ' }],
+  ads: [{ ad: '№1 Лейка', title: 'Лейка садовая', url: 'https://www.instagram.com/x/reel/Ab_1-c/', cover: 'data:image/jpeg;base64,AAAA' }],
+  ...over,
+});
+const view = over => lib.build(lib.read(JSON.stringify(FILE(over))).data);
+
+test('итоги, дни и ролики считаются из строк', () => {
+  const v = view();
+  assert.deepEqual(v.total, { spent: 7.6, people: 7, cost: 1.09, reach: 410, clicks: 18, deals: 5 });
+  assert.deepEqual([v.lastDay, v.today], [{ date: '2020-03-02', spent: 3, people: 1, cost: 3 }, { date: '2020-03-03', spent: 1.1, people: 2, cost: 0.55 }]);
+  const a = v.ads[0];
+  assert.deepEqual([a.title, a.people, a.spent, a.cost, a.deals, a.unseen, a.maybe, a.closed, a.open, a.sold, a.cheapDays, a.fullDays, a.advice], ['Лейка садовая', 5, 5, 1, 3, 2, 2, 1, 1, 1, 1, 2, 'Сказали "да"']);
+  assert.deepEqual(a.days.map(d => d.deals), [2, 1]);
+  assert.equal(v.ads[1].cost, null, 'никто не написал — цены нет, а не ноль');
+  assert.deepEqual([v.since, v.until], ['2020-03-01', '2020-03-03']);
+});
+
+test('путь клиента, причины и заметки', () => {
+  const v = view();
+  assert.deepEqual(v.path.map(p => [p.n, p.gone]), [[18, null], [7, 11], [5, 2], [2, 2], [1, null]]);
+  assert.deepEqual([v.losses.length, v.losses[0].n, v.todo], [1, 2, ['Позвонить']]);
+  assert.deepEqual([v.note.doing, v.note.ask, v.history.length], [['раз', 'два'], ['решить'], 1]);
+  assert.deepEqual([v.stages.date, v.stages.total, v.sources.all], ['2020-03-03', 5, 12]);
+});
+
+test('сделка без ролика попадает в группу, только если все возможные ролики в одной', () => {
+  const s = view().split;
+  assert.deepEqual([s.on.deals, s.off.deals, s.unknown, s.from], [4, 0, 1, ['№1 или №2, не видно какой']]);
+});
+
+test('без кнопки WhatsApp и без Битрикса отчёт остаётся целым', () => {
+  const v = view({ days: 'date,ad,people,spent_usd,complete\n2020-03-01,№1 Лейка,4,2,yes', bitrix: undefined, bitrixads: undefined, result: undefined, losses: undefined, notes: undefined, ads: undefined });
+  assert.deepEqual([v.total.reach, v.total.clicks, v.total.deals, v.path.length, v.note, v.ads[0].deals], [null, null, null, 1, null, null]);
+});
+
+test('плохой файл не проходит и говорит почему', () => {
+  const no = (over, re) => assert.throws(() => lib.read(JSON.stringify(FILE(over))), re);
+  assert.throws(() => lib.read('привет'), /не файл отчёта/);
+  no({ report: 'constructor' }, /SHAAR, KYZMAT или HOME/);
+  no({ asOf: '2020-03-03' }, /на какое время/);
+  no({ asOf: '2999-01-01T10:00Z' }, /в будущем/);
+  no({ days: '' }, /цифры по дням/);
+  no({ days: 'date,ad,people,spent_usd,complete\n2020-02-31,а,1,1,yes' }, /не дата/);
+  no({ days: 'date,ad,people,spent_usd,complete\n2020-02-01,а,-1,1,yes' }, /не число/);
+  no({ days: 'date,ad,people,spent_usd,complete\n2020-02-01,а,1,1,yes\n2020-02-01,а,1,1,yes' }, /дважды/);
+  no({ ads: [{ ad: 'а', url: 'javascript:alert(1)' }] }, /не в Instagram/);
+  no({ ads: [{ ad: 'а', cover: 'https://x/y.jpg' }] }, /обложка/);
+});
+
+test('несходство внутри файла видно до записи', () => {
+  assert.deepEqual(lib.warnings(lib.read(JSON.stringify(FILE())).data), []);
+  const w = lib.warnings(lib.read(JSON.stringify(FILE({ result: 'from,deals,closed,open,sold\n№1 Лейка,4,1,1,1\n' }))).data).join('\n');
+  assert.match(w, /сделок по дням 3, а в итоге 4/); assert.match(w, /не складываются в 4/);
+});
+
+let url, server;
+test.before(async () => {
+  const app = express(); app.use(express.json()); app.use('/r', routes); app.use((err, req, res, next) => res.status(err.status || 500).json({}));
+  server = app.listen(0); await new Promise(r => server.once('listening', r));
+  url = `http://127.0.0.1:${server.address().port}/r`;
+});
+test.after(() => server.close());
+const ask = async (role, method, p = '', body) => {
+  const r = await fetch(url + p, { method, headers: { 'Content-Type': 'application/octet-stream', ...(role ? { Authorization: `Bearer ${jwt.sign({ id: role }, 'test')}` } : {}) }, ...(body ? { body: JSON.stringify(body) } : {}) });
+  return { status: r.status, cache: r.headers.get('cache-control'), json: await r.json() };
+};
+
+test('отчёты видит и загружает только владелец', async () => {
+  saved = []; await ask('owner', 'POST', '', FILE());
+  const others = [...ADMIN_ROLES.filter(r => r !== 'owner'), 'user', 'agent', 'banned'];
+  assert.ok(others.length >= 9);
+  for (const role of others) {
+    for (const [m, p, b] of [['GET', ''], ['POST', '', FILE()], ['POST', '?dryRun=1', FILE()]]) {
+      const r = await ask(role, m, p, b);
+      assert.equal(r.status, 403, `${role} ${m}${p}`); assert.ok(!JSON.stringify(r.json).includes('Лейка'));
+    }
+  }
+  assert.equal((await ask(null, 'GET')).status, 401); assert.equal((await ask('нет', 'GET')).status, 401);
+  assert.equal(saved.length, 1);
+  const ok = await ask('owner', 'GET');
+  assert.deepEqual([ok.status, ok.cache, ok.json.map(r => [r.label, !!r.view])], [200, 'private, no-store', [['SHAAR', true], ['KYZMAT', false], ['HOME', false]]]);
+});
+
+test('проверка ничего не пишет; запись хранит прошлые обложки и не даёт откатиться назад', async () => {
+  saved = [];
+  const dry = await ask('owner', 'POST', '?dryRun=1', FILE());
+  assert.deepEqual([dry.status, dry.json.was, dry.json.now.people, saved.length], [200, null, 7, 0]);
+  await ask('owner', 'POST', '', FILE());
+  const next = await ask('owner', 'POST', '', FILE({ asOf: '2020-03-04T10:00+06:00', ads: undefined }));
+  assert.deepEqual([next.status, next.json.was.people], [200, 7]);
+  assert.equal((await ask('owner', 'GET')).json[0].view.ads[0].cover, 'data:image/jpeg;base64,AAAA');
+  const old = await ask('owner', 'POST', '', FILE());
+  assert.deepEqual([old.status, old.json.error], [400, 'На сайте уже более свежие цифры']);
+  assert.equal((await ask('owner', 'POST', '', { report: 'shaar' })).status, 400);
+  for (let i = 10; i < 25; i++) await ask('owner', 'POST', '', FILE({ asOf: `2020-04-${i}T10:00Z` }));
+  assert.equal(saved.length, 10);
+  assert.equal((await ask('owner', 'POST', '', FILE({ asOf: '2020-05-01T10:00Z', pad: 'x'.repeat(150e3) }))).status, 200, 'больше 100 КБ проходит');
+});
+
+test('роли в админке те же, маршрут стоит до общего /api/admin', () => {
+  const read = f => fs.readFileSync(path.join(__dirname, '../..', f), 'utf8');
+  assert.deepEqual(eval(read('client/src/constants/roles.js').match(/AD_REPORT_ROLES = (\[.*?\])/)[1]), ['owner']);
+  const s = read('server/index.js');
+  assert.ok(s.indexOf("'/api/admin/ad-reports'") > 0 && s.indexOf("'/api/admin/ad-reports'") < s.indexOf("app.use('/api/admin',"));
+});

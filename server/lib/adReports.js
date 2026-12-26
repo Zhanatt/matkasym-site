@@ -1,0 +1,189 @@
+/**
+ * «Реклама»: отчёты SHAAR, KYZMAT и HOME на /admin/ads. Видит только владелец.
+ *
+ * Репозиторий открыт всем, поэтому цифр здесь нет: ни в коде, ни в тестах. Они приходят одним файлом
+ * через кнопку на странице и живут в базе (models/AdReport.js). Новые цифры — новый файл, без выкладки.
+ * Файл собирает server/scripts/ad-report-file.js из тех же CSV, что и отчёт.
+ *
+ * read() — проверяет файл, build() — считает из строк то, что показывает страница.
+ */
+const BRANDS = { shaar: 'SHAAR', kyzmat: 'KYZMAT', home: 'HOME' };
+const MAX_ROWS = 5000, MAX_TEXT = 3000, MAX_COVER = 90_000;
+const NO_AD = 'другое', AD = 'реклама';
+
+/** CSV с кавычками: первая строка — названия столбцов. */
+function parseCsv(text) {
+  const rows = []; let row = [], cell = '', quoted = false;
+  const s = String(text).replace(/^\uFEFF/, '');
+  for (let i = 0; i < s.length; i++) {
+    const c = s[i];
+    if (quoted) { if (c !== '"') cell += c; else if (s[i + 1] === '"') { cell += '"'; i++; } else quoted = false; }
+    else if (c === '"') quoted = true;
+    else if (c === ',') { row.push(cell); cell = ''; }
+    else if (c === '\n' || c === '\r') { if (c === '\r' && s[i + 1] === '\n') i++; row.push(cell); cell = ''; if (row.some(Boolean)) rows.push(row); row = []; }
+    else cell += c;
+  }
+  row.push(cell); if (row.some(Boolean)) rows.push(row);
+  const head = rows.shift() || [];
+  return rows.map(r => Object.fromEntries(head.map((h, i) => [h.trim(), (r[i] ?? '').trim()])));
+}
+
+class BadFile extends Error {}
+const bad = m => { throw new BadFile(m); };
+const isDate = v => /^\d{4}-\d{2}-\d{2}$/.test(v) && !Number.isNaN(Date.parse(v)) && new Date(v).toISOString().startsWith(v);
+
+// Столбцы файлов: d — дата, n — целое от нуля, m — деньги, s — текст; «?» — может не быть
+const FILES = {
+  days:      { title: 'цифры по дням',          cols: { date: 'd', ad: 's', people: 'n', spent_usd: 'm', complete: 's', reach: 'n?', views3s: 'n?', thruplay: 'n?', wa_clicks: 'n?' } },
+  crm:       { title: 'решения по рекламам',    cols: { ad: 's', status: 's', about: 's?', decision: 's?', advice: 's?' } },
+  bitrix:    { title: 'этапы в Битриксе',       cols: { date: 'd', stage: 's', deals: 'n' }, optional: true },
+  bitrixads: { title: 'откуда пришли сделки',   cols: { date: 'd', kind: 's', from: 's', deals: 'n' }, optional: true },
+  result:    { title: 'что стало со сделками',  cols: { from: 's', deals: 'n', closed: 'n', open: 'n', sold: 'n' }, optional: true },
+  losses:    { title: 'где теряются клиенты',   cols: { step: 's', n: 'n?', reason: 's', proof: 's?' }, optional: true },
+};
+
+function readTable(key, raw) {
+  const { title, cols, optional } = FILES[key];
+  if (raw == null || raw === '') { if (optional) return []; bad(`В файле нет таблицы «${title}»`); }
+  const rows = Array.isArray(raw) ? raw : parseCsv(raw);
+  if (rows.length > MAX_ROWS) bad(`«${title}»: слишком много строк`);
+  if (!rows.length && !optional) bad(`«${title}»: ни одной строки`);
+  return rows.map((r, i) => {
+    const out = {}, where = `«${title}», строка ${i + 1}`;
+    if (!r || typeof r !== 'object') bad(`${where}: не таблица`);
+    for (const [col, type] of Object.entries(cols)) {
+      const v = String(r[col] ?? '').trim();
+      if (!v) { if (type.endsWith('?')) { out[col] = type[0] === 's' ? '' : null; continue; } bad(`${where}: пусто в «${col}»`); }
+      if (v.length > MAX_TEXT) bad(`${where}: слишком длинный текст`);
+      if (type[0] === 's') out[col] = v;
+      else if (type[0] === 'd') out[col] = isDate(v) ? v : bad(`${where}: «${v}» не дата`);
+      else out[col] = (type[0] === 'n' ? /^\d+$/ : /^\d+([.,]\d+)?$/).test(v) ? Number(v.replace(',', '.')) : bad(`${where}: «${v}» в «${col}» не число`);
+    }
+    return out;
+  });
+}
+
+function readNotes(raw) {
+  let list = raw ?? [];
+  if (typeof list === 'string') { try { list = JSON.parse(list); } catch { bad('Заметки не читаются'); } }
+  if (!Array.isArray(list)) bad('Заметки не читаются');
+  const lines = v => String(v || '').split('|').map(s => s.trim()).filter(Boolean);
+  return list.map(n => ({ date: isDate(n?.date) ? n.date : bad('В заметке нет даты'), doing: lines(n.doing), ask: lines(n.ask) }))
+    .sort((a, b) => (a.date < b.date ? 1 : -1));
+}
+
+function readAds(raw) {
+  if (raw == null) return [];
+  if (!Array.isArray(raw)) bad('Список роликов не читается');
+  return raw.map(a => {
+    const out = { ad: String(a?.ad || '').trim(), title: String(a?.title || '').trim().slice(0, 200), url: String(a?.url || ''), cover: String(a?.cover || '') };
+    if (!out.ad) bad('У ролика нет названия');
+    if (out.url && !/^https:\/\/(www\.)?instagram\.com\/[\w./-]+$/.test(out.url)) bad(`${out.ad}: ссылка ведёт не в Instagram`);
+    if (out.cover && (!/^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/.test(out.cover) || out.cover.length > MAX_COVER)) bad(`${out.ad}: обложка не подходит, нужна картинка до 60 КБ`);
+    return out;
+  });
+}
+
+/** Файл → проверенные данные. Ошибка с понятным текстом, если что-то не так. */
+function read(raw) {
+  let f; try { f = JSON.parse(Buffer.isBuffer(raw) ? raw.toString('utf8') : raw); } catch { bad('Это не файл отчёта'); }
+  if (!f || typeof f !== 'object' || !Object.hasOwn(BRANDS, f.report)) bad('Это не файл отчёта: нет названия SHAAR, KYZMAT или HOME');
+  const at = new Date(f.asOf);
+  if (!/T\d{2}:\d{2}.*(Z|[+-]\d{2}:\d{2})$/.test(String(f.asOf)) || Number.isNaN(+at)) bad('Не указано, на какое время данные');
+  if (+at > Date.now() + 15 * 60e3) bad('Время данных в будущем');
+  const data = { notes: readNotes(f.notes), ads: readAds(f.ads) };
+  for (const k of Object.keys(FILES)) data[k] = readTable(k, f[k]);
+  const seen = new Set();
+  for (const d of data.days) { const k = `${d.date} ${d.ad}`; if (seen.has(k)) bad(`«${FILES.days.title}»: ${k} встречается дважды`); seen.add(k); }
+  return { brand: f.report, asOf: at, data };
+}
+
+const sum = (rows, k) => rows.reduce((s, r) => s + (r[k] || 0), 0);
+const cents = v => Math.round(v * 100) / 100;
+const costOf = (spent, people) => (people ? cents(spent / people) : null);
+const has = (rows, k) => rows.some(r => r[k] != null);
+const nums = s => String(s).match(/№\s*\d+/g)?.map(x => x.replace(/\s/g, '')) || [];
+const last = rows => rows.reduce((m, r) => (r.date > m ? r.date : m), '');
+const money = rows => { const spent = cents(sum(rows, 'spent_usd')), people = sum(rows, 'people'); return { spent, people, cost: costOf(spent, people) }; };
+
+/** Данные → то, что показывает страница. Все суммы считаются здесь, из строк. */
+function build({ days, crm, bitrix, bitrixads, result, losses, notes, ads }) {
+  const names = [...new Set([...crm.map(c => c.ad), ...days.map(d => d.ad)])];
+  const active = ad => crm.find(c => c.ad === ad)?.status === 'active';
+  const fromAds = bitrixads.filter(d => d.kind !== NO_AD);
+  const unsure = fromAds.filter(d => d.kind !== AD);              // пришли с рекламы, но ролик не виден
+  const withBitrix = bitrixads.length > 0;
+  const maybe = ad => { const n = nums(ad); return x => { const l = nums(x.from); return !l.length || l.some(v => n.includes(v)); }; };
+
+  const list = names.map(ad => {
+    const mine = days.filter(d => d.ad === ad).sort((a, b) => (a.date < b.date ? -1 : 1)), c = crm.find(x => x.ad === ad) || {}, meta = ads.find(x => x.ad === ad) || {};
+    const got = bitrixads.filter(d => d.from === ad), r = result.find(x => x.from === ad), full = mine.filter(d => d.complete === 'yes');
+    const m = money(mine), deals = withBitrix ? sum(got, 'deals') : null;
+    return {
+      ad, title: meta.title || ad, url: meta.url || '', cover: meta.cover || '', active: active(ad), about: c.about || '', decision: c.decision || '', advice: c.advice || '', ...m,
+      ...Object.fromEntries([['reach', 'reach'], ['views', 'views3s'], ['thru', 'thruplay'], ['clicks', 'wa_clicks']].map(([k, col]) => [k, has(mine, col) ? sum(mine, col) : null])),
+      deals, closed: r?.closed ?? null, open: r?.open ?? null, sold: r?.sold ?? null,
+      unseen: deals == null ? null : m.people - deals,             // написали, но в Битриксе с этого ролика не видны
+      maybe: sum(unsure.filter(maybe(ad)), 'deals'),
+      fullDays: full.length, cheapDays: full.filter(d => d.people && d.spent_usd / d.people <= 1).length,
+      days: mine.map(d => ({ date: d.date, done: d.complete === 'yes', people: d.people, spent: d.spent_usd, cost: costOf(d.spent_usd, d.people), clicks: d.wa_clicks, reach: d.reach, views: d.views3s,
+        deals: withBitrix ? sum(got.filter(x => x.date === d.date), 'deals') : null })),
+    };
+  });
+
+  const byFrom = kindOk => [...bitrixads.filter(kindOk).reduce((m, d) => m.set(d.from, (m.get(d.from) || 0) + d.deals), new Map())].map(([from, deals]) => ({ from, deals }));
+  const total = { ...money(days), reach: has(days, 'reach') ? sum(days, 'reach') : null, clicks: has(days, 'wa_clicks') ? sum(days, 'wa_clicks') : null, deals: withBitrix ? sum(fromAds, 'deals') : null };
+
+  // Активные и выключенные. Сделку без ролика относим к группе, только если все возможные ролики в одной
+  const group = on => { const g = list.filter(a => a.active === on); return { ads: g.map(a => a.ad), ...money(days.filter(d => g.some(a => a.ad === d.ad))), deals: withBitrix ? sum(g, 'deals') : null }; };
+  const split = { on: group(true), off: group(false), unknown: 0, from: [] };
+  if (withBitrix) for (const d of unsure) {
+    const can = new Set(list.filter(a => maybe(a.ad)(d)).map(a => a.active));
+    if (can.size === 1) split[can.has(true) ? 'on' : 'off'].deals += d.deals; else { split.unknown += d.deals; if (!split.from.includes(d.from)) split.from.push(d.from); }
+  }
+
+  // Путь клиента: сколько дошли и сколько нет
+  const path = [];
+  if (total.clicks != null) path.push({ step: 'Нажали кнопку WhatsApp', n: total.clicks, gone: null });
+  path.push({ step: 'Написали в WhatsApp', n: total.people, gone: total.clicks == null ? null : total.clicks - total.people });
+  if (withBitrix) path.push({ step: 'Попал в Битрикс', n: total.deals, gone: total.people - total.deals, bitrix: true });
+  if (result.length) path.push({ step: 'Сделка ещё в работе', n: sum(result, 'open'), gone: sum(result, 'closed') }, { step: 'Отмечена продажа', n: sum(result, 'sold'), gone: null });
+
+  const steps = [...new Set(losses.map(l => l.step))].map(step => { const rows = losses.filter(l => l.step === step); return { step, n: sum(rows, 'n') || null, rows: rows.map(({ n, reason, proof }) => ({ n, reason, proof })) }; });
+  const isTodo = s => /^Что сделать/i.test(s.step);
+
+  const done = days.filter(d => d.complete === 'yes' && d.spent_usd > 0), open = days.filter(d => d.complete !== 'yes');
+  const day = rows => { const date = last(rows); return date ? { date, ...money(rows.filter(d => d.date === date)) } : null; };
+  const stageDate = last(bitrix), stages = bitrix.filter(b => b.date === stageDate).map(({ stage, deals }) => ({ stage, deals }));
+
+  return {
+    since: days.reduce((m, d) => (d.date < m ? d.date : m), days[0].date), until: last(days), dealsUntil: last(bitrixads) > stageDate ? last(bitrixads) : stageDate,
+    total, lastDay: day(done), today: day(open), split, path, losses: steps.filter(s => !isTodo(s)), todo: steps.filter(isTodo).flatMap(s => s.rows.map(r => r.reason)),
+    ads: list, sources: { ads: byFrom(d => d.kind !== NO_AD), other: byFrom(d => d.kind === NO_AD), all: sum(bitrixads, 'deals') },
+    stages: { date: stageDate, list: stages, total: sum(stages, 'deals') }, note: notes[0] || null, history: notes.slice(1),
+  };
+}
+
+/** Что в файле не сходится само с собой. Не мешает сохранить, но владелец это видит до записи. */
+function warnings({ days, crm, bitrixads, result, losses }) {
+  const out = [], v = build({ days, crm, bitrix: [], bitrixads, result, losses, notes: [], ads: [] });
+  for (const d of new Set(days.map(x => x.ad))) if (!crm.some(c => c.ad === d)) out.push(`${d}: нет решения, ролик считается выключенным`);
+  for (const f of new Set(bitrixads.filter(d => d.kind === AD).map(d => d.from))) if (!v.ads.some(a => a.ad === f)) out.push(`${f}: есть сделки, но нет ролика с таким названием`);
+  if (bitrixads.length && result.length) for (const r of result) {
+    const n = sum(bitrixads.filter(d => d.from === r.from), 'deals');
+    if (n !== r.deals) out.push(`${r.from}: сделок по дням ${n}, а в итоге ${r.deals}`);
+    if (r.closed + r.open + r.sold !== r.deals) out.push(`${r.from}: закрытые, в работе и продажи не складываются в ${r.deals}`);
+  }
+  const gone = v.path.map(p => p.gone).filter(n => n != null);
+  for (const s of v.losses) if (s.n && !gone.includes(s.n)) out.push(`«${s.step}»: причины складываются в ${s.n}, на пути клиента такого числа нет`);
+  return out;
+}
+
+/** Обложки и ссылки меняются редко: чего нет в новом файле, берём из прошлого. */
+function keepAds(fresh, old = []) {
+  const all = new Map(old.map(a => [a.ad, a]));
+  for (const a of fresh) { const was = all.get(a.ad) || {}; all.set(a.ad, { ad: a.ad, title: a.title || was.title || '', url: a.url || was.url || '', cover: a.cover || was.cover || '' }); }
+  return [...all.values()];
+}
+
+module.exports = { BRANDS, BadFile, parseCsv, read, build, warnings, keepAds };

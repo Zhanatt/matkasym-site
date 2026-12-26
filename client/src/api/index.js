@@ -161,6 +161,9 @@ export const adminStockFeed     = () => api.get('/admin/stock-feed');
 export const adminStockFeedMode = (base, mode) => api.post(`/admin/stock-feed/${base}/mode`, { mode });
 export const adminStockFeedKey  = (base) => api.post(`/admin/stock-feed/${base}/key`);
 export const adminStockFeedFile = (id) => api.get(`/admin/stock-feed/runs/${id}/file`, { responseType: 'blob' });
+// Отчёты по рекламе. Файл уходит байтами: JSON больше 100 КБ сервер режет
+export const adminAdReports     = () => api.get('/admin/ad-reports');
+export const adminAdReportSend  = (text, dryRun) => api.post(`/admin/ad-reports${dryRun ? '?dryRun=1' : ''}`, new Blob([text]), { headers: { 'Content-Type': 'application/octet-stream' } });
 export const adminStockFeedWaiting = () => api.get('/admin/stock-feed/waiting');
 // Разбор после записи остатков: товары без карточки и названия, по базам
 export const adminStockReview        = () => api.get('/admin/stock-feed/review');

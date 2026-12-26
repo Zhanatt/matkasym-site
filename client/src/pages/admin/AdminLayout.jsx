@@ -3,7 +3,7 @@ import { NavLink, Outlet, useNavigate, useLocation, Navigate } from 'react-route
 import { useAuth } from '../../context/AuthContext';
 import { FrontmenProvider } from '../../context/FrontmenContext';
 import { adminStats, adminGetNewsUnread, adminGetTelegramLink, adminUnlinkTelegram, adminGetReceiveAlertsCount, adminGetPendingReceiveCount, adminGetTechRequestCount, adminStockFeedWaiting } from '../../api';
-import { canEnterAdmin, KONSTRUKTOR, DRAWING_ROLES, STOCK_FEED_ROLES, SORT_ROLES, canOpenStockFeed, konstruktorCanOpen } from '../../constants/roles';
+import { canEnterAdmin, KONSTRUKTOR, DRAWING_ROLES, STOCK_FEED_ROLES, SORT_ROLES, AD_REPORT_ROLES, canOpenStockFeed, konstruktorCanOpen } from '../../constants/roles';
 import './Admin.css';
 
 const NAV_ALL = [
@@ -23,6 +23,7 @@ const NAV_ALL = [
   // а не два разных раздела. Кто какую вкладку видит, решает сама страница.
   { to: '/admin/users',     label: 'Пользователи',       icon: '👥', roles: ['owner', 'editor', 'viewer','designer'], badge: 'pending' },
   { to: '/admin/history',     label: 'История',           icon: '📜', roles: ['owner','editor','warehouse','designer'] },
+  { to: '/admin/ads',         label: 'Реклама', icon: '📣', roles: AD_REPORT_ROLES },
   { to: '/admin/sales-chart', label: 'Продажи', icon: '📈', roles: ['owner','editor','viewer','designer'] },
 ];
 

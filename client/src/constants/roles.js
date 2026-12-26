@@ -40,6 +40,9 @@ export const canOpenStockFeed = role => STOCK_FEED_ROLES.includes(role);
 /** «Сортировка» товаров по сетам и категориям (server: SORT_ROLES). */
 export const SORT_ROLES = ['owner', 'designer'];
 
+/** «Реклама»: расходы и продажи, только владелец (server: middleware admin в routes/adReports.js). */
+export const AD_REPORT_ROLES = ['owner'];
+
 /**
  * Роли, которым можно править каталог: заводить и удалять товары, менять
  * порядок категорий и карточек в сете. Совпадает с middleware `editor`
