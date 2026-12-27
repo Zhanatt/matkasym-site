@@ -32,7 +32,7 @@ const selectStyle = {
 
 // Прайсы баз 1С (зеркалит server/lib/stockBases.js). Набор цен у баз разный.
 const PRICE_BASES = [
-  { key: 'makein',   label: 'Make-in',     icon: '📦', hint: 'Кыргызстан', priceTypes: ['retail', 'wholesale', 'dealer', 'cost'] },
+  { key: 'makein',   label: 'Make-in',     icon: '📦', hint: 'Кыргызстан', priceTypes: ['retail', 'wholesale', 'cost'] },
   { key: 'matkasym', label: 'Matkasym',    icon: '🏠', hint: 'Кыргызстан', priceTypes: ['retail', 'dealer', 'wholesale', 'cost', 'export'] },
   { key: 'tubes',    label: 'Matkasym Трубы', icon: '🧱', hint: 'Склад трубопроката', priceTypes: ['cost'] },
   { key: 'qtop',     label: 'Matkasym KZ', icon: '🇰🇿', hint: 'Казахстан',  priceTypes: ['retail', 'wholesale', 'cost'], kz: true },
