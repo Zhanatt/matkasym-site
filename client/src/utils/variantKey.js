@@ -44,6 +44,15 @@ export function variantKey(name) {
   return [...new Set(words)].sort().join(' ');
 }
 
+// Товары, которые отличаются только цветом: название без цвета и хвостов поставки, размеры на месте.
+// «Стул MARIUS 45 белый» и «…черный» — одно, «Сушилка 40*40» и «50*40» — разное.
+export function colorKey(name) {
+  let s = norm(name);
+  [COLOR_RE, SUPPLY_RE].forEach(re => { s = s.replace(re, ' '); });
+  const words = s.replace(/[(),/«»"':;]+/g, ' ').replace(/\s-\s|\s-|-\s/g, ' ').split(/\s+/).filter(Boolean);
+  return words.sort().join(' ');
+}
+
 // Ключ модели для SHAAR: склеиваем только размеры, цвет остаётся отличием карточки —
 // «Электрощит К. IP44 50*40*18 (нержавейка)» и «…90*70*20…» — одна карточка,
 // а «Урна BP 40 л (Синяя)» и «(Серая-Красная)» — разные. Нет размера в названии — null.

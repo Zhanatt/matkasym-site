@@ -36,6 +36,7 @@ app.use('/api/admin/product-sort', require('./routes/productSort')); // това
 app.use('/api/admin/stock-links', require('./routes/stockLinks'));   // карточки и товары 1С — тоже ДО /api/admin
 app.use('/api/admin/old-prices', require('./routes/oldPrices'));     // старые цены, которых нет в 1С, только владелец — ДО /api/admin
 app.use('/api/admin/ad-reports', require('./routes/adReports'));     // отчёты по рекламе, владелец и дизайнер — ДО /api/admin
+app.use('/api/admin/video', require('./routes/videoChecklist'));     // чеклист видео, все роли админки — ДО /api/admin
 app.use('/api/stock-feed', stockFeed.hook);            // сюда шлёт скрипт с сервера 1С, по ключу
 app.use('/api/site-changes', siteChanges.hook);       // отчёты воркфлоу, по секрету
 app.use('/api/admin',    require('./routes/admin'));

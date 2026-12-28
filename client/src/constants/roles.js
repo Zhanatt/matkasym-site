@@ -16,12 +16,12 @@ export const ADMIN_ROLES = ['owner', 'editor', 'viewer', 'navigator', 'warehouse
 export const canEnterAdmin = role => ADMIN_ROLES.includes(role);
 
 /**
- * Конструктор видит в Продакт матрице только «Каталог» (на чтение) и «Чертежи».
+ * Конструктор видит в Продакт матрице только «Каталог» (на чтение), «Видео» и «Чертежи».
  * Остальные страницы AdminLayout ему не открывает.
  */
 export const KONSTRUKTOR = 'konstruktor';
 export const KONSTRUKTOR_PATHS = [
-  '/admin/drawings', '/admin/sets', '/admin/all-catalog', '/admin/no-set', '/admin/nomenclature',
+  '/admin/drawings', '/admin/video', '/admin/sets', '/admin/all-catalog', '/admin/no-set', '/admin/nomenclature',
 ];
 export const konstruktorCanOpen = path =>
   KONSTRUKTOR_PATHS.some(p => path === p || path.startsWith(p + '/')) ||

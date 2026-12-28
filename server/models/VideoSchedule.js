@@ -1,4 +1,5 @@
 const { Schema, model } = require('mongoose');
+require('./Frontman');   // на него ссылается frontman: без модели populate падает
 
 const VideoScheduleSchema = new Schema({
   frontman:    { type: Schema.Types.ObjectId, ref: 'Frontman', required: true },

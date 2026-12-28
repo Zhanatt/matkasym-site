@@ -1,0 +1,39 @@
+/* «Видео»: чеклист под телефон, на компьютере тот же, только уже экрана. Чипы и поиск — из SortPage.css */
+.video-page { max-width: 760px; padding-bottom: 40px; }
+.video-head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
+.video-count { font-size: 15px; color: #64748b; white-space: nowrap; }
+.video-count b { font-size: 21px; color: #2d7a3a; }
+.video-bar { height: 8px; border-radius: 4px; background: #e2e8f0; overflow: hidden; margin: 8px 0 14px; }
+.video-bar i { display: block; height: 100%; min-width: 0; border-radius: 4px; background: #2d7a3a; transition: width .25s; }
+.video-brands { display: flex; gap: 8px; overflow-x: auto; margin-bottom: 10px; }
+.video-brands .sort-chip { flex-shrink: 0; min-height: 42px; }
+.video-set { margin-bottom: 10px; }
+.video-page .ss-input { font-size: 16px; min-height: 44px; }
+.video-tabs { display: flex; gap: 4px; background: #eef2f4; border-radius: 12px; padding: 4px; margin-top: 10px; }
+.video-tabs button { flex: 1; min-height: 42px; border: none; border-radius: 9px; background: none; font: inherit; font-size: 14px; font-weight: 700; color: #64748b; cursor: pointer; white-space: nowrap; }
+.video-tabs button[aria-selected=true] { background: #fff; color: #111; box-shadow: 0 1px 4px rgba(0,0,0,.08); }
+.video-tabs b { opacity: .55; }
+.video-stock { display: flex; align-items: center; gap: 10px; min-height: 44px; margin-bottom: 4px; font-size: 14px; color: #475569; cursor: pointer; }
+.video-stock input { width: 20px; height: 20px; accent-color: #2d7a3a; }
+
+.video-item { background: #fff; border: 1px solid var(--admin-line); border-radius: 12px; margin-bottom: 8px; overflow: hidden; }
+.video-item.is-done { background: #f0faf2; border-color: #8fc9a0; }
+.video-row { display: flex; align-items: stretch; }
+.video-row img { width: 64px; height: 64px; margin: 10px 0 10px 10px; border-radius: 8px; object-fit: contain; background: #f6f7f9; flex-shrink: 0; align-self: center; }
+.video-text { flex: 1; min-width: 0; padding: 10px 6px 10px 12px; align-self: center; line-height: 1.35; }
+.video-text > span { display: block; }
+.video-who { display: block; border: none; background: none; padding: 6px 0 4px; margin-bottom: -4px; font: inherit; font-size: 13px; font-weight: 600; color: #2d7a3a; text-align: left; cursor: pointer; }
+.video-item:not(.is-done) .video-who { color: #64748b; }
+.video-who i { font-style: normal; opacity: .6; }
+/* Нажимается вся правая часть строки, а не только квадрат */
+.video-tick { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; width: 84px; min-height: 84px; flex-shrink: 0; border: none; background: none; font: inherit; font-size: 12.5px; font-weight: 700; color: #64748b; cursor: pointer; touch-action: manipulation; -webkit-tap-highlight-color: transparent; }
+.video-tick i { display: flex; align-items: center; justify-content: center; width: 40px; height: 40px; border: 2.5px solid #94a3b8; border-radius: 11px; background: #fff; }
+.video-tick:active i { transform: scale(.94); }
+.video-tick:focus-visible { outline: 2px solid #2d7a3a; outline-offset: -3px; border-radius: 12px; }
+.video-tick:disabled { cursor: default; }
+.video-tick svg { width: 28px; height: 28px; fill: none; stroke: #fff; stroke-width: 3.4; stroke-linecap: round; stroke-linejoin: round; }
+.is-done .video-tick { color: #2d7a3a; }
+.is-done .video-tick i { background: #2d7a3a; border-color: #2d7a3a; }
+.video-more { padding: 0 12px 12px; font-size: 13px; line-height: 1.6; color: #475569; }
+.video-bad { color: #c0392b; font-weight: 700; }
+.video-mates { width: 100%; min-height: 44px; white-space: normal; text-align: left; justify-content: flex-start; border-color: #8fc9a0; color: #2d7a3a; overflow-wrap: anywhere; }

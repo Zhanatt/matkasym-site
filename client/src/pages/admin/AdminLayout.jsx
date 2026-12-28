@@ -2,12 +2,14 @@ import { useState, useEffect, useRef } from 'react';
 import { NavLink, Outlet, useNavigate, useLocation, Navigate } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
 import { adminStats, adminGetNewsUnread, adminGetTelegramLink, adminUnlinkTelegram, adminGetReceiveAlertsCount, adminGetTechRequestCount, adminStockFeedWaiting } from '../../api';
-import { canEnterAdmin, KONSTRUKTOR, DRAWING_ROLES, STOCK_FEED_ROLES, SORT_ROLES, AD_REPORT_ROLES, canOpenStockFeed, konstruktorCanOpen, supplyHome } from '../../constants/roles';
+import { ADMIN_ROLES, canEnterAdmin, KONSTRUKTOR, DRAWING_ROLES, STOCK_FEED_ROLES, SORT_ROLES, AD_REPORT_ROLES, canOpenStockFeed, konstruktorCanOpen, supplyHome } from '../../constants/roles';
 import './Admin.css';
 
 const NAV_ALL = [
   { to: '/admin',          label: 'Дашборд',             icon: '◻', end: true, roles: ['owner','editor','viewer','navigator','warehouse','designer'] },
   { to: '/admin/sets',     label: 'Каталог',             icon: '🗂', roles: ['owner','editor','viewer','navigator','designer','konstruktor'] },
+  // Чеклист: на какие товары снято видео. Отмечают все, у кого есть вход
+  { to: '/admin/video',    label: 'Видео',               icon: '🎬', roles: ADMIN_ROLES },
   { to: '/admin/sort',     label: 'Сортировка',          icon: '🧺', roles: SORT_ROLES },
   // Адрес зависит от роли: не всем открыта первая вкладка
   { to: supplyHome, label: 'Склад', icon: '📦', roles: ['owner','editor','warehouse','viewer','navigator','purchaser','designer'] },
@@ -118,7 +120,7 @@ export default function AdminLayout() {
     return <Navigate to="/admin/login" replace />;
   }
 
-  // Конструктору открыты только «Каталог» (просмотр) и «Чертежи» — с остального туда
+  // Конструктору открыты только «Каталог» (просмотр), «Видео» и «Чертежи» — с остального туда
   if (user.role === KONSTRUKTOR && !konstruktorCanOpen(location.pathname)) {
     return <Navigate to="/admin/drawings" replace />;
   }
@@ -148,7 +150,7 @@ export default function AdminLayout() {
 
         <nav className="admin-nav">
           {NAV_ALL.filter(n => {
-            if (user.role === KONSTRUKTOR) return n.roles.includes(user.role); // у конструктора только каталог и чертежи
+            if (user.role === KONSTRUKTOR) return n.roles.includes(user.role); // у конструктора только каталог, видео и чертежи
             if (n.to === '/admin/buffer-stock') return true;     // обзор буфера виден всем в админке
             if (n.to === '/admin/users' && user.canViewUsers) return true;
             return n.roles.includes(user.role);
