@@ -41,7 +41,8 @@ function tokens(name) {
       out.push({ kind: 'size', key: dims.join('x'), dims, ...at });
     } else if (g.range) out.push({ kind: 'code', key: g.range.replace(/\s/g, ''), ...at });
     else if (g.num)  out.push({ kind: 'code', key: String(Number(g.num.replace(',', '.'))), ...at });
-    else if (g.plus || g.word === 'без') out.push({ kind: 'code', key: m[0], ...at });
+    else if (g.plus || g.word === 'плюс') out.push({ kind: 'code', key: '+', ...at });
+    else if (g.word === 'без') out.push({ kind: 'code', key: 'без', ...at });
     else if (g.one || g.mix) out.push({ kind: 'code', key: twins(m[0].replace(/\s/g, '')), ...at });
     else {
       const w = g.word;
@@ -121,8 +122,12 @@ function buildIndex(items, nameOf) {
     return t.kind === 'word' && FILLER.has(t.key) ? w * 0.3 : t.kind === 'size' ? w * 1.2 : w;
   };
   const freq = t => (t.kind === 'size' ? 0 : df.get(t.kind + t.key) || 0);
-  // Имя модели (KÖRK, GW2) узнаёт товар, даже когда остальные слова другие
-  const model = t => (t.kind === 'word' ? t.latin && t.key.length > 3 : /^[a-z]{2,}\d/.test(t.key)) && freq(t) > 0 && freq(t) <= 6;
+  // Имя модели (KÖRK, GW2) узнаёт товар, даже когда остальные слова другие. IP31 — защита, а не имя
+  const model = t => (t.kind === 'word' ? t.latin && t.key.length > 3 : /^(?!ip\d)[a-z]{2,}\d/.test(t.key)) && freq(t) > 0 && freq(t) <= 6;
+  // Щит 30х22х12 и щит 40х40х15 — просто разные щиты, спрашивать не о чем. Спросить стоит,
+  // только если имя модели одно: скамейка Seyil бывает записана с разными размерами
+  const otherSize = r => { const both = f => r.extraA.some(f) && r.extraB.some(f);
+    return both(t => t.kind === 'size') && (!r.common.some(model) || both(t => t.latin)); };
   const found = new Map();    // раздел спрашивает те же названия после каждой кнопки
   return {
     /** → [{ item, score, sure, extraA, extraB }] от лучшего; min — порог похожести, byModel — хватит и имени модели */
@@ -135,7 +140,7 @@ function buildIndex(items, nameOf) {
       const mine = tokens(name);
       const hits = new Set(mine.flatMap(keysOf).flatMap(k => { const l = by.get(k) || []; return l.length > rows.length / 3 && rows.length > 60 ? [] : l; }));
       return [...hits].map(i => ({ item: rows[i].item, ...compare(mine, rows[i].tokens, weight) }))
-        .filter(r => r.sure || r.score >= min || (byModel && r.score >= min / 2 && r.common.some(model)))
+        .filter(r => !otherSize(r) && (r.sure || r.score >= min || (byModel && r.score >= min / 2 && r.common.some(model))))
         .sort((a, b) => b.sure - a.sure || b.score - a.score);
     },
   };

@@ -163,6 +163,13 @@ test('«+», «без» и число — это другой товар: ни �
   assert.deepEqual(brief(await s.links.overview()).dups, [[id(2), id(3)]]);
 });
 
+test('другой размер — не вопрос, кроме одного имени модели; «плюс» и «+» — одно', () => {
+  const find = (name, ...rows) => buildIndex(rows, r => r).find(name).map(h => h.item);
+  assert.deepEqual(find('Электрощит (IP31) 30*22*12', 'Электрощит 40х40х15 (IP31)', 'Электрощит 43*43*15 (IP31)'), []);
+  assert.deepEqual(find('скамейка Seyil (106х82х200)', 'скамейка Seyil (2000х650х850)'), ['скамейка Seyil (2000х650х850)']);
+  assert.equal(compare(tokens('Сушилка "Keremet" плюс (Черная)'), tokens('Сушилка "Keremet+" (Черная)')).sure, true);
+});
+
 test('карточку 1С находит по названию, а список неполный: чужой товар ей не предлагаем', async () => {
   const s = stand([C(1, 'Коврик 60*90', { stockByBase: { matkasym: 385 }, inBase: { matkasym: true } })]);
   s.state.reviews.push({ base: 'matkasym', at: new Date(), newItems: [{ code: 'К8', name: 'Коврик 60*90', stock: 8 }] });
