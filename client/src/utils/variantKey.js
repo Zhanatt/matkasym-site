@@ -72,6 +72,14 @@ const COLOR_RU = {
   blue: 'синий', beige: 'бежевый', brown: 'коричневый', pink: 'розовый', yellow: 'жёлтый',
   silver: 'серебристый', gold: 'золотой',
 };
+// Цвет из поля «Цвет» по-русски: «grey» → «серый». Код вида #a1b2c3 словами
+// не назовёшь — пусто.
+export function colorName(color) {
+  const c = String(color || '').trim();
+  if (!c || /^#[0-9a-f]{3,8}$/i.test(c)) return '';
+  return COLOR_RU[c.toLowerCase()] || c;
+}
+
 export function variantLabel(v, siblings) {
   const parts = variantParts(v.name);
   if (parts.length) {

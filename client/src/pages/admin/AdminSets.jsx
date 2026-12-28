@@ -29,7 +29,7 @@ import LalafoExportButton from './LalafoExportButton';
 import OldPrice, { useOldPrices } from '../../components/OldPrice';
 import { useLazyItems } from '../../hooks/useLazyItems';
 import { cloudinaryOpt } from '../../utils/drive';
-import { variantKey, sizeModelKey, variantLabel, variantTitle, variantParts, coverOf } from '../../utils/variantKey';
+import { variantKey, sizeModelKey, variantLabel, variantTitle, variantParts, coverOf, colorName } from '../../utils/variantKey';
 import { SupplierBadge, StatusBadge, SizeBadge, variantRowSize, STATUS_BADGE, MakerPicker, MAKERS } from '../../components/ProductBadges';
 
 // ── страна учёта ───────────────────────────────────────────────────────────────
@@ -1311,6 +1311,27 @@ function PdfHideMark({ variants, active }) {
           Не в PDF
         </span>
       )}
+    </div>
+  );
+}
+
+// Цвет одиночной карточки HOME — над ценой, так же, как в строках вариантов
+// (кружок и название). Без строк вариантов цвет на карточке не был виден нигде.
+// «белый, чёрный» — по кружку на каждый цвет. Цвет не заполнен — строки нет.
+function ColorLine({ product }) {
+  const name = colorName(product.color);
+  if (!name) return null;
+  const dots = String(product.color).split(/[,/]/).map(c => colorToHex(colorName(c)) || colorToHex(c)).filter(Boolean);
+  return (
+    <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginTop: 6, fontSize: 11, lineHeight: 1.25, color: '#333' }}>
+      {dots.length > 0 && (
+        <span style={{ display: 'inline-flex', gap: 3, flexShrink: 0 }}>
+          {dots.map((hex, i) => (
+            <span key={i} style={{ width: 9, height: 9, borderRadius: '50%', background: hex, border: '1px solid #ddd' }} />
+          ))}
+        </span>
+      )}
+      <span style={{ minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{name}</span>
     </div>
   );
 }
@@ -2912,7 +2933,9 @@ function SetCatalogPanel({ brandKey, setSlug, onClose, accentOverride, titleOver
                             )}
                             {/* Размер стеллажа — снизу справа, как значок IKEA сверху */}
                             <div style={{ position: 'absolute', bottom: 6, right: 6 }}>
-                              <SizeBadge product={primary} variants={variants} />
+                              {/* Сравниваем размеры только у видимых вариантов: распроданный вариант
+                                  с другими габаритами прятал плашку, а в строках размера не было */}
+                              <SizeBadge product={primary} variants={inStockVariants} />
                             </div>
                           </div>
                           <div style={{ padding: '10px 11px' }}>
@@ -2926,6 +2949,7 @@ function SetCatalogPanel({ brandKey, setSlug, onClose, accentOverride, titleOver
                                 <span style={{ color: '#bbb' }}>{s.key}:</span> {s.value}
                               </div>
                             ))}
+                            {isHomeBrand && !variantRows && <ColorLine product={inStockVariants[0] || primary} />}
                             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginTop: 7 }}>
                               <div>
                                 {primary.isKit && primary.kitType === 'independent' ? (
