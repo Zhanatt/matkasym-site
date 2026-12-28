@@ -23,6 +23,15 @@
 .lk-after { margin-top: 12px; padding: 9px 12px; border-radius: 8px; background: #f0faf2; color: #2d5a37; font-size: 14px; }
 .lk-of { display: block; font-size: 13px; color: #64748b; }
 .lk-after .lk-of { color: inherit; margin-top: 2px; }
+.lk-plan { margin-top: 12px; padding: 12px 14px; border-radius: 8px; background: #f0faf2; color: #26402c; font-size: 14px; line-height: 1.45; display: flex; flex-direction: column; gap: 8px; overflow-wrap: anywhere; }
+.lk-plan p, .lk-plan ul { margin: 0; }
+.lk-plan ul { padding-left: 18px; }
+.lk-plan small { color: #64748b; font-size: 12.5px; }
+.lk-photos { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; cursor: pointer; font-weight: 700; }
+.lk-photos input { width: 22px; height: 22px; accent-color: #2d7a3a; }
+.lk-thumbs { display: flex; flex-wrap: wrap; gap: 6px; width: 100%; }
+.lk-thumbs img { width: 64px; height: 64px; object-fit: contain; border-radius: 8px; background: #fff; border: 1px solid #e2e8f0; }
+.lk-warn { margin: 6px 0 0; color: #92400e; background: #fffbea; border-radius: 6px; padding: 7px 10px; }
 .lk-buttons { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 12px; }
 .lk-buttons .feed-btn { flex: 1; min-height: 46px; font-size: 14px; }
 .lk-option { display: flex; flex-direction: column; gap: 4px; padding: 10px 12px; border: 1.5px solid #c7d2fe; border-radius: 10px; background: #f5f7ff; font: inherit; text-align: left; cursor: pointer; }

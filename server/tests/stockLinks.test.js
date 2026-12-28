@@ -63,6 +63,7 @@ function stand(cards) {
     find: f => q([...acts].reverse().filter(a => hit(a, f))), findById: i => q(acts.find(a => a._id === i) || null), updateOne: async (f, u) => set(acts.find(a => a._id === f._id), u),
   };
   const stubs = { '../models/Product': Product, '../models/StockLinkAction': Action, '../models/ChangeLog': { create: async d => changes.push(clone(d)) }, '../models/StockLog': { create: async d => s.state.logs.push(clone(d)) },
+    '../models/ProductReview': { countDocuments: async () => 0 }, '../models/Feedback': { countDocuments: async f => (f.product === id(3) ? 2 : 0) }, '../models/Publication': { countDocuments: async () => { throw new Error('нет связи'); } },
     '../models/StockReview': { findOne: f => q(s.state.reviews.find(r => r.base === f.base) || null) }, '../models/StockDirectory': { findOne: f => q(s.state.directory[f.base] || null) }, './stockReview': s.review };
   const load = Module._load;
   Module._load = (i, parent, main) => (i in stubs ? stubs[i] : load(i, parent, main));
@@ -147,6 +148,39 @@ test('дубль, какую бы ни оставили: остаток один
     await s.feed(ROWS); await s.feed(MK, 'makein');
     assert.equal(s.total(), before);
   }
+});
+
+test('данные второй карточки переходят: пустое заполняется, заполненное не меняется, отмена возвращает как было', async () => {
+  const KEEP = { images: ['b', 'https://m/img/x/ff/full.jpg'], description: '', dimensions: '50x40', supplier: { company: '', sku: 'S' }, tags: ['щит'], price: 0, priceWholesale: 5, set: 'kooz', hasVideo: false, improvementHistory: [],
+    specs: [{ key: 'Вес', value: '3 кг' }, { key: 'Цвет', value: '' }], techSheet: { files: [{ name: 'a', url: 'u1' }] } };
+  const HIDE = { images: ['b', 'c', 'https://m/img/y/ff/full.jpg'], driveImages: ['d1'], description: 'Хороший щит', dimensions: '50х40х20', supplier: { company: 'Завод', sku: 'Z' }, isSupplied: true, tags: ['Щит', 'новый'], price: 900, priceWholesale: 7, set: 'taza', hasVideo: true,
+    specs: [{ key: 'вес:', value: '4 кг' }, { key: 'Цвет', value: 'серый' }, { key: 'Замок', value: 'есть', options: ['есть', 'нет'] }], techSheet: { files: [{ name: 'a', url: 'u1' }, { name: 'b', url: 'u2' }] }, improvementHistory: [{ _id: 'h1', problem: 'п' }] };
+  const make = () => { const c = CARDS(); Object.assign(c[1], clone(KEEP)); Object.assign(c[2], clone(HIDE)); return ready(c); };
+  const s = await make(), was = clone(s.at(2)), other = clone(s.at(3));
+  const p = await s.links.mergePlan({ keep: id(2), hide: id(3) });
+  assert.deepEqual(s.at(2), was, 'просмотр ничего не пишет');
+  assert.deepEqual(p.moves, ['описание', 'поставщик', 'отметка о видео', 'характеристики: Замок, Цвет', 'документы', 'история улучшений', 'теги']);
+  assert.deepEqual(p.left, ['размеры: 50х40х20', 'артикул поставщика: Z', 'вес: 4 кг', 'показ в разделе SHAAR · taza', 'замечания (2)']);
+  assert.deepEqual([p.photos, p.prices], [{ images: ['c'], drive: ['d1'] }, ['розничная']], 'одно и то же фото из другой папки не предлагаем');
+
+  for (const photos of [false, true]) {
+    const r = await s.links.merge({ keep: id(2), hide: id(3), photos }, me), k = s.at(2);
+    assert.deepEqual([k.description, k.dimensions, k.supplier, k.isSupplied, k.hasVideo, k.tags], ['Хороший щит', '50x40', { company: 'Завод', sku: 'S' }, true, true, ['щит', 'новый']]);
+    assert.deepEqual(k.specs, [{ key: 'Вес', value: '3 кг' }, { key: 'Цвет', value: 'серый' }, { key: 'Замок', value: 'есть', options: ['есть', 'нет'] }]);
+    assert.deepEqual([k.techSheet.files.map(f => f.url), k.images, k.driveImages], [['u1', 'u2'], photos ? [...KEEP.images, 'c'] : KEEP.images, photos ? ['d1'] : []]);
+    assert.deepEqual([k.price, k.priceWholesale, k.set], [0, 5, 'kooz'], 'цены и раздел прежние');
+    assert.deepEqual([s.at(3).description, s.at(3).specs, s.at(3).images], [other.description, other.specs, other.images], 'на скрытой всё осталось');
+    assert.ok(s.changes.some(c => c.changes.some(x => x.field === 'Перешло со второй карточки' && /описание/.test(x.to))));
+    await s.links.undo(r.id, me);
+    const back = clone(s.at(2)); if (!('isSupplied' in was)) delete back.isSupplied;
+    for (const f of Object.keys(KEEP)) assert.deepEqual(back[f], was[f], f);
+    assert.deepEqual([s.at(3).mergedInto, s.at(3).description, s.at(3).stock], [null, other.description, other.stock]);
+  }
+  // Правки после слияния отмена не стирает
+  const r = await s.links.merge({ keep: id(2), hide: id(3), photos: true }, me), k = s.at(2);
+  k.description = 'Моё описание'; k.images.push('своё'); k.specs.push({ key: 'Гарантия', value: '1 год' }); k.specs.find(x => x.key === 'Замок').value = 'два';
+  await s.links.undo(r.id, me);
+  assert.deepEqual([s.at(2).description, s.at(2).images, s.at(2).specs.map(x => `${x.key}=${x.value}`)], ['Моё описание', [...KEEP.images, 'своё'], ['Вес=3 кг', 'Цвет=', 'Замок=два', 'Гарантия=1 год']]);
 });
 
 test('старое число той же базы новое заменяет, а не прибавляется к нему', async () => {

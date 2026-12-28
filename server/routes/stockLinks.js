@@ -12,6 +12,7 @@ router.get('/count',   run(async () => ({ count: await links.count() })));
 router.get('/history', run(() => links.history()));
 router.get('/rows',    run(req => links.searchRows(req.query.q, req.query.base)));
 router.get('/cards',   run(req => links.searchCards(req.query.q, req.query.base)));
+router.get('/plan',    run(req => links.mergePlan(req.query)));
 router.post('/link',     run(req => links.link([req.body || {}], req.user)));
 router.post('/link-all', run(req => links.link(req.body?.items, req.user, { onlySure: true })));
 router.post('/merge', run(req => links.merge(req.body || {}, req.user)));

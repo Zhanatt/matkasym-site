@@ -3,11 +3,11 @@ import { createPortal } from 'react-dom';
 import { Link, Navigate, useSearchParams } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
 import { canOpenStockFeed } from '../../constants/roles';
-import { cloudinaryOpt } from '../../utils/drive';
+import { cloudinaryOpt, driveThumb } from '../../utils/drive';
 import { errorText, when } from './stockUpload';
 import LinkPicker from './LinkPicker';
 import {
-  adminLinks, adminLinksHistory, adminLinkRows, adminLinkCard, adminLinkAll, adminLinkMerge, adminLinkNo, adminLinkApart, adminLinkAck, adminLinkUndo, adminStockReview,
+  adminLinks, adminLinksHistory, adminLinkRows, adminLinkCard, adminLinkAll, adminLinkPlan, adminLinkMerge, adminLinkNo, adminLinkApart, adminLinkAck, adminLinkUndo, adminStockReview,
 } from '../../api';
 import './StockFeed.css';
 import './SortPage.css';
@@ -20,7 +20,7 @@ import './StockLinks.css';
 const BRAND = { 'matkasym-shaar': 'SHAAR', 'matkasym-home': 'HOME' };
 const TABS = [
   ['pairs', 'Совпали',  'Слева товар на сайте, справа он же в 1С. Одно и то же? Нажмите «Связать», и остаток на сайте станет верным.'],
-  ['dups',  'Дубли',    'Один товар заведён два раза. Выберите, какую карточку оставить. Вторая скроется, её остаток перейдёт к первой.'],
+  ['dups',  'Дубли',    'Один товар заведён два раза. Выберите, какую карточку оставить. Вторая скроется, её остаток и данные перейдут к первой.'],
   ['asks',  'Вопросы',  'Похоже, но сайт не уверен. Решите вы.'],
   ['none',  'Нет в 1С', 'Этих товаров в 1С не нашлось. Знаете, как он там называется? Найдите.'],
 ];
@@ -59,7 +59,7 @@ function Page() {
   };
   const link  = (card, row) => act(async () => { const { data: d } = await adminLinkCard({ base: row.base, card: card.id, code: row.code, name: row.name }); return { id: d.id, text: `Связано: ${card.name}` }; });
   const no    = (base, card, rows) => act(async () => { const { data: d } = await adminLinkNo({ base, card: card.id, rows: rows.map(r => ({ code: r.code, name: r.name })) }); return { id: d.id, text: 'Больше не предложим' }; });
-  const keep  = (d, k, h) => act(async () => { const { data: r } = await adminLinkMerge({ keep: k.id, hide: h.id, base: d.base, row: d.row }); return { id: r.id, text: `Осталась «${r.name}», на ней ${r.stock} ${k.unit}` }; });
+  const keep  = (d, k, h, photos) => act(async () => { const { data: r } = await adminLinkMerge({ keep: k.id, hide: h.id, base: d.base, row: d.row, photos }); return { id: r.id, text: `Осталась «${r.name}», на ней ${r.stock} ${k.unit}` }; });
   const apart = (a, b) => act(async () => { const { data: d } = await adminLinkApart(a.id, b.id); return { id: d.id, text: 'Запомнили: это разные товары' }; });
   const ack   = x => act(async () => { const { data: d } = await adminLinkAck(x.base, x.card.id); return { id: d.id, text: 'Убрали из списка' }; });
   const undo  = id => act(async () => { const { data: d } = await adminLinkUndo(id); return { text: d.skipped ? `Отменено. Не тронуты, их уже меняли: ${d.skipped}` : 'Отменено' }; });
@@ -105,7 +105,7 @@ function Page() {
         </Two>
       ))}
 
-      {open === 'dups' && list.map(x => <Dup key={x.key} x={x} busy={busy} onKeep={(k, h) => keep(x, k, h)} onApart={() => apart(x.a, x.b)} />)}
+      {open === 'dups' && list.map(x => <Dup key={x.key} x={x} busy={busy} onKeep={(k, h, photos) => keep(x, k, h, photos)} onApart={() => apart(x.a, x.b)} />)}
 
       {open === 'asks' && list.map(x => (
         <Two key={x.key} title={x.question} left={<Side where="На сайте" x={x.card} />}
@@ -153,7 +153,7 @@ function Page() {
 
       {all && <AllPairs list={data.pairs} onClose={() => setAll(false)} onGo={linkAll} />}
       {find && <FindRow x={find} busy={busy} onClose={() => setFind(null)}
-        onLink={r => { setFind(null); link(find.card, r); }} onKeep={(d, k, h) => { setFind(null); keep(d, k, h); }} />}
+        onLink={r => { setFind(null); link(find.card, r); }} onKeep={(d, k, h, photos) => { setFind(null); keep(d, k, h, photos); }} />}
     </div>
   );
 }
@@ -203,15 +203,53 @@ const After = ({ card, row }) => (row.after !== card.stock
   ? <div className="lk-after">На сайте станет <b>{row.after} {card.unit}</b> вместо {card.stock}<Of of={row.of} stock={row.after} /></div>
   : <div className="lk-after">Остаток на сайте не изменится</div>);
 
+// Перед тем как спрятать вторую карточку: что с неё перейдёт и что останется только на ней
 function Dup({ x, busy, onKeep, onApart }) {
+  const [step, setStep] = useState(null);       // { me, other, plan } — выбрали, но ещё не сделали
+  const [photos, setPhotos] = useState(true);
+  const [wait, setWait] = useState(false);
+  const [error, setError] = useState('');
+  const choose = async (me, other) => {
+    setWait(true); setError('');
+    try {
+      const { data: plan } = await adminLinkPlan(me.id, other.id);
+      setPhotos(true); setStep({ me, other, plan });
+    } catch (e) { setError(errorText(e, 'Сайт не ответил. Попробуйте ещё раз.')); }
+    setWait(false);
+  };
+  if (step) {
+    const { me, other, plan } = step;
+    const thumbs = [...plan.photos.images.map(u => cloudinaryOpt(u, 200)), ...plan.photos.drive.map(id => driveThumb(id, 200))];
+    return (
+      <Two title={`Останется «${me.name}»`} left={<Side where="Останется" x={me} />} right={<Side where="Скроется" x={other} />}
+        foot={<div className="lk-plan">
+          <p><b>На карточке будет</b> {x.sum} {x.a.unit}</p>
+          {plan.moves.length > 0 && <p><b>Перейдёт со второй:</b> {plan.moves.join(', ')}</p>}
+          {thumbs.length > 0 && (
+            <label className="lk-photos">
+              <input type="checkbox" checked={photos} onChange={e => setPhotos(e.target.checked)} />
+              <span>Добавить фото второй карточки ({thumbs.length})</span>
+              <span className="lk-thumbs">{thumbs.map(u => <img key={u} src={u} alt="" loading="lazy" />)}</span>
+            </label>
+          )}
+          {plan.left.length > 0 && <div><b>Останется только на скрытой:</b><ul>{plan.left.map(t => <li key={t}>{t}</li>)}</ul></div>}
+          {plan.prices.length > 0 && <p className="lk-warn">Цена есть только на второй карточке: {plan.prices.join(', ')}. Она не перейдёт.</p>}
+          {!plan.moves.length && !plan.left.length && !thumbs.length && !plan.prices.length && <p>На второй карточке нет ничего нового.</p>}
+          <small>Скрытая карточка не удаляется, вернуть её можно в «Истории».</small>
+        </div>}>
+        <button type="button" className="feed-btn feed-btn--on" disabled={busy} onClick={() => { setStep(null); onKeep(me, other, photos && thumbs.length > 0); }}>Оставить эту, вторую скрыть</button>
+        <button type="button" className="feed-btn" disabled={busy} onClick={() => setStep(null)}>Назад</button>
+      </Two>
+    );
+  }
   const side = (me, other) => (
     <Side where="На сайте" x={me} chip={x.best === me.id ? 'лучше эту' : ''}>
       {me.draft ? <small>ещё не на сайте</small>
-        : <button type="button" className={`feed-btn ${x.best === me.id ? 'feed-btn--on' : ''}`} disabled={busy} onClick={() => onKeep(me, other)}>Оставить эту</button>}
+        : <button type="button" className={`feed-btn ${x.best === me.id ? 'feed-btn--on' : ''}`} disabled={busy || wait} onClick={() => choose(me, other)}>Оставить эту</button>}
     </Side>
   );
   return (
-    <Two left={side(x.a, x.b)} right={side(x.b, x.a)} foot={<div className="lk-after">Останется одна карточка, на ней <b>{x.sum} {x.a.unit}</b><Of of={x.of} stock={x.sum} /></div>}>
+    <Two left={side(x.a, x.b)} right={side(x.b, x.a)} foot={<div className="lk-after">Останется одна карточка, на ней <b>{x.sum} {x.a.unit}</b><Of of={x.of} stock={x.sum} />{error && <p className="lk-warn">{error}</p>}</div>}>
       {onApart && <button type="button" className="feed-btn" disabled={busy} onClick={onApart}>Это разные товары</button>}
     </Two>
   );
@@ -252,7 +290,7 @@ function FindRow({ x, busy, onClose, onLink, onKeep }) {
       find={q => adminLinkRows(q, x.base)}
       pick={r => (r.ownerCard?.id === x.card.id ? { note: 'уже связан с этой карточкой' }
         : r.ownerCard ? { note: `у карточки «${r.owner}»`, button: 'Это он', go: () => setTwin(r) } : { button: 'Это он', go: () => onLink(r) })}>
-      {twin && <Dup busy={busy} onKeep={(k, h) => onKeep({ base: twin.base, row: null }, k, h)}
+      {twin && <Dup busy={busy} onKeep={(k, h, photos) => onKeep({ base: twin.base, row: null }, k, h, photos)}
         x={{ a: x.card, b: twin.ownerCard, best: x.card.img || !twin.ownerCard.img ? x.card.id : twin.ownerCard.id, ...merged(x.card, twin.ownerCard) }} />}
     </LinkPicker>
   );

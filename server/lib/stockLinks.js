@@ -13,6 +13,7 @@ const { BASES, BASE_KEYS, STOCK_SUM_BASES, isBaseKey, normName } = require('./st
 const { buildIndex, compare, tokens, pieces } = require('./linkMatch');
 const { withStockLock } = require('./stockLock');
 const { withHidden } = require('./drafts');
+const cardMerge = require('./cardMerge');
 const stockReview = require('./stockReview');
 const Product         = require('../models/Product');
 const StockLog        = require('../models/StockLog');
@@ -20,6 +21,9 @@ const ChangeLog       = require('../models/ChangeLog');
 const StockReview     = require('../models/StockReview');
 const StockDirectory  = require('../models/StockDirectory');
 const StockLinkAction = require('../models/StockLinkAction');
+const ProductReview   = require('../models/ProductReview');
+const Feedback        = require('../models/Feedback');
+const Publication     = require('../models/Publication');
 
 // Откуда у направления остаток и цены. Первая база — главная: без неё карточка в списке всегда,
 // вторая — только если в ней нашёлся очень похожий товар
@@ -260,6 +264,12 @@ async function cardById(id) {
   if (!p) throw new Error('Такой карточки уже нет. Обновите страницу.');
   return p;
 }
+// Для слияния нужна вся карточка, а не поля списка
+async function fullCard(id) {
+  const p = isId(id) ? await Product.findOne({ _id: id }).lean() : null;
+  if (!p) throw new Error('Такой карточки уже нет. Обновите страницу.');
+  return p;
+}
 const mustLive = p => { if (p.mergedInto) throw new Error(`Карточка «${cardName(p)}» уже скрыта. Обновите страницу.`); return p; };
 
 /** Записать поля карточки; общий остаток и наличие — следом за остатками баз */
@@ -369,17 +379,40 @@ function mergedBases(keep, hide) {
   return { ...k, moved };
 }
 
-/** Две карточки одного товара: keep остаётся, hide прячется. row — товар 1С, если он пока ничей */
-async function merge({ keep, hide, base, row }, user) {
-  return hidden(async () => {
-    const k = mustLive(await cardById(keep)), h = mustLive(await cardById(hide));
-    if (String(k._id) === String(h._id)) throw new Error('Это одна и та же карточка');
-    if (k.isDraft && !h.isDraft) throw new Error(`«${cardName(k)}» ещё не на сайте. Оставьте другую карточку.`);
-    if (k.isKit || h.isKit) throw new Error('Комплект так скрыть нельзя.');
-    if (await Product.findOne({ 'kitParts.product': h._id, isKit: true }, '_id').lean()) throw new Error(`«${cardName(h)}» входит в комплект. Оставьте её или сначала уберите из комплекта.`);
-    const clash = conflict(k, h);
-    if (clash) throw new Error(`В 1С (${BASES[clash].label}) это два разных товара, у каждого свой остаток. Нажмите «Это разные».`);
+async function twoCards(keep, hide) {
+  const k = mustLive(await fullCard(keep)), h = mustLive(await fullCard(hide));
+  if (String(k._id) === String(h._id)) throw new Error('Это одна и та же карточка');
+  if (k.isDraft && !h.isDraft) throw new Error(`«${cardName(k)}» ещё не на сайте. Оставьте другую карточку.`);
+  if (k.isKit || h.isKit) throw new Error('Комплект так скрыть нельзя.');
+  if (await Product.findOne({ 'kitParts.product': h._id, isKit: true }, '_id').lean()) throw new Error(`«${cardName(h)}» входит в комплект. Оставьте её или сначала уберите из комплекта.`);
+  const clash = conflict(k, h);
+  if (clash) throw new Error(`В 1С (${BASES[clash].label}) это два разных товара, у каждого свой остаток. Нажмите «Это разные».`);
+  return [k, h];
+}
 
+// Отзывы и публикации записаны на саму карточку, вместе с ней и прячутся
+const TIED = [['отзывы', ProductReview], ['замечания', Feedback], ['публикации', Publication]];
+async function tiedTo(id) {
+  const n = await Promise.all(TIED.map(async ([, model]) => { try { return await model.countDocuments({ product: id }); } catch { return 0; } }));
+  return TIED.flatMap(([label], i) => (n[i] ? [`${label} (${n[i]})`] : []));
+}
+
+/** До нажатия: что перейдёт к keep и что останется только на hide. Ничего не пишет */
+async function mergePlan({ keep, hide }) {
+  return withHidden(async () => {
+    const [k, h] = await twoCards(keep, hide);
+    const { moves, left, photos: more, prices } = cardMerge.plan(k, h);
+    return { moves, left: [...left, ...await tiedTo(h._id)], photos: more, prices };
+  });
+}
+
+/**
+ * Две карточки одного товара: keep остаётся, hide прячется. row — товар 1С, если он пока ничей,
+ * photos — добавить фото второй, если они есть у обеих. Что переходит — lib/cardMerge.js.
+ */
+async function merge({ keep, hide, base, row, photos: withPhotos }, user) {
+  return hidden(async () => {
+    const [k, h] = await twoCards(keep, hide);
     const { moved, ...next } = mergedBases(k, h);
     let linked = null;
     if (row && LINK_BASES.includes(base) && !next.codeByBase[base]) {
@@ -388,22 +421,20 @@ async function merge({ keep, hide, base, row }, user) {
       withRow(next, base, r);
       linked = { base, code: r.code, name: r.name };
     }
-    // Пустое место заполняем со второй карточки: фото и характеристики не теряются
-    const filled = {};
-    if (!photos(k) && photos(h)) Object.assign(filled, { images: h.images || [], driveImages: h.driveImages || [] });
-    if (!(k.specs || []).length && (h.specs || []).length) filled.specs = h.specs;
+    const { ops, moves } = cardMerge.plan(k, h, { withPhotos: withPhotos === true });
 
     const empty = Object.fromEntries(BY_BASE.map(f => [f, plain({}, ZERO[f])]));
     // Сначала прячем вторую: оборвись запись посередине, код не окажется у двух карточек сразу
     await writeCard(h, empty, { mergedInto: k._id, mergedAt: new Date() });
-    const stock = await writeCard(k, next, filled);
+    const stock = await writeCard(k, next, cardMerge.apply(k, ops));
     const at = moved[0] || linked?.base || base || '';
     await writeLogs(h, 0, at, `скрыта, осталась «${cardName(k)}»`, [{ field: 'Вторая карточка', from: 'видна', to: `скрыта, осталась «${cardName(k)}»` }], user);
-    await writeLogs(k, stock, at, `остаток со второй карточки «${cardName(h)}»`, [...moved.filter(b => codeAt(h, b)).flatMap(b => linkChange(b, '', codeAt(h, b))), ...(linked ? linkChange(base, '', linked.code, linked.name) : [])], user);
+    await writeLogs(k, stock, at, `остаток со второй карточки «${cardName(h)}»`, [...moved.filter(b => codeAt(h, b)).flatMap(b => linkChange(b, '', codeAt(h, b))), ...(linked ? linkChange(base, '', linked.code, linked.name) : []),
+      ...(moves.length ? [{ field: 'Перешло со второй карточки', from: '', to: moves.join(', ') }] : [])], user);
     if (linked) await reviewed(stockReview.rowsDone(base, [linked]));
 
     const a = await record('merge', user, { title: cardName(k), items: [{
-      keep: String(k._id), name: cardName(k), hide: String(h._id), hideName: cardName(h), moved, linked, filled: Object.keys(filled),
+      keep: String(k._id), name: cardName(k), hide: String(h._id), hideName: cardName(h), moved, linked, ops, moves,
       keepBefore: bases(k), hideBefore: bases(h), from: k.stock || 0, to: stock,
     }] });
     return { id: String(a._id), stock, name: cardName(k) };
@@ -446,9 +477,9 @@ async function unlink(i, user) {
 }
 
 async function unmerge(i, user) {
-  const h = await cardById(i.hide);
+  const h = await fullCard(i.hide);
   if (String(h.mergedInto || '') !== i.keep) throw new Error(LATER);
-  const k = await Product.findOne({ _id: i.keep }, FIELDS).lean();
+  const k = await Product.findOne({ _id: i.keep }).lean();
   if (!k) {
     // Оставшуюся карточку с тех пор удалили: возвращаем вторую со всем, что у неё было
     for (const b of BASE_KEYS) await mustFree(b, i.hideBefore.codeByBase[b], [h._id]);
@@ -466,13 +497,14 @@ async function unmerge(i, user) {
     if (i.moved.includes(b)) hNext.stockByBase[b] = kNext.stockByBase[b];
     BY_BASE.forEach(f => { kNext[f][b] = i.keepBefore[f][b]; });
   }
-  const back = {};
-  if (i.filled.includes('images') && same(k.images, h.images) && same(k.driveImages, h.driveImages)) Object.assign(back, { images: [], driveImages: [] });
-  if (i.filled.includes('specs') && same(k.specs, h.specs)) back.specs = [];
+  const back = cardMerge.revert(k, i.ops || []);
+  // Решения первых минут раздела: тогда переходили только фото и характеристики, целиком
+  if (i.filled?.includes('images') && same(k.images, h.images) && same(k.driveImages, h.driveImages)) Object.assign(back, { images: [], driveImages: [] });
+  if (i.filled?.includes('specs') && same(k.specs, h.specs)) back.specs = [];
   const kStock = await writeCard(k, kNext, back);
   const hStock = await writeCard(h, hNext, { mergedInto: null, mergedAt: null });
   const at = all[0]?.b || '';
-  await writeLogs(k, kStock, at, `вторая карточка «${i.hideName}» возвращена`, [{ field: 'Вторая карточка', from: `скрыта «${i.hideName}»`, to: 'возвращена' }], user);
+  await writeLogs(k, kStock, at, `вторая карточка «${i.hideName}» возвращена`, [{ field: 'Вторая карточка', from: `скрыта «${i.hideName}»`, to: 'возвращена' }, ...(i.moves?.length ? [{ field: 'Перешло со второй карточки', from: i.moves.join(', '), to: 'убрано' }] : [])], user);
   await writeLogs(h, hStock, at, 'карточка возвращена', [{ field: 'Вторая карточка', from: 'скрыта', to: 'видна' }], user);
 }
 const same = (a, b) => JSON.stringify(a || []) === JSON.stringify(b || []);
@@ -504,4 +536,4 @@ async function history(limit = HISTORY) {
   }));
 }
 
-module.exports = { overview, count, searchRows, searchCards, link, merge, notPair, apart, ack, undo, history, build, mergedBases };
+module.exports = { overview, count, searchRows, searchCards, link, mergePlan, merge, notPair, apart, ack, undo, history, build, mergedBases };

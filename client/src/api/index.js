@@ -189,6 +189,7 @@ export const adminLinkRows     = (q, base) => api.get('/admin/stock-links/rows',
 export const adminLinkCards    = (q, base) => api.get('/admin/stock-links/cards', { params: { q, base } });
 export const adminLinkCard     = (x) => api.post('/admin/stock-links/link', x);
 export const adminLinkAll      = (items) => api.post('/admin/stock-links/link-all', { items });
+export const adminLinkPlan     = (keep, hide) => api.get('/admin/stock-links/plan', { params: { keep, hide } });
 export const adminLinkMerge    = (x) => api.post('/admin/stock-links/merge', x);
 export const adminLinkNo       = (x) => api.post('/admin/stock-links/no', x);
 export const adminLinkApart    = (a, b) => api.post('/admin/stock-links/apart', { a, b });
