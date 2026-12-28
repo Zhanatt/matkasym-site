@@ -7,7 +7,8 @@ const { Schema } = mongoose;
  */
 const stockLinkActionSchema = new Schema({
   // link — карточки связаны; merge — вторая карточка спрятана; no — не тот товар;
-  // apart — две карточки про разное; ack — в 1С такого нет
+  // apart — две карточки про разное; ack — в 1С такого нет;
+  // hide — карточка снята с сайта; todo — оставить, внесут в 1С
   type:     { type: String, required: true },
   title:    { type: String, default: '' },
   items:    { type: [Schema.Types.Mixed], default: [] },   // что было до решения — для отмены

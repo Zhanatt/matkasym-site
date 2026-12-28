@@ -18,6 +18,11 @@ const card = (id, fullName, extra = {}) => {
   return c;
 };
 
+// Вторые карточки прячет настоящее правило (lib/drafts.js): withHidden их открывает
+let draftsHook;
+require('../lib/drafts').hideDrafts({ pre: (on, fn) => { if (Array.isArray(on)) draftsHook = fn; } });
+const hidesMerged = f => { let extra = {}; draftsHook.call({ getFilter: () => f, where: x => { extra = x; } }); return 'mergedInto' in extra; };
+
 /** Разбор после записи (lib/stockReview.js) в памяти: одна запись на базу. */
 function reviewModel(state) {
   state.reviews = [];
@@ -38,7 +43,7 @@ function feedModels(state) {
   state.feeds = []; state.runs = [];
   const last = v => { const q = { sort: () => q, select: () => q, limit: () => q, skip: () => last([]), lean: () => Promise.resolve(clone(v)), then: (a, b) => Promise.resolve(v).then(a, b) }; return q; };
   const apply = (o, u) => { for (const [k, v] of Object.entries(u.$set || {})) put(o, k, v); for (const k of Object.keys(u.$unset || {})) delete o[k]; };
-  const hit = (r, f) => Object.entries(f).every(([k, v]) => { const x = get(r, k); return v?.$in ? v.$in.includes(x) : v?.$gt !== undefined ? x > v.$gt : v?.$gte !== undefined ? x >= v.$gte : v?.$ne !== undefined ? x !== v.$ne : x === v; });
+  const hit = (r, f) => Object.entries(f).every(([k, v]) => { const x = get(r, k); return v?.$exists ? x !== undefined : v?.$in ? v.$in.includes(x) : v?.$gt !== undefined ? x > v.$gt : v?.$gte !== undefined ? x >= v.$gte : v?.$ne !== undefined ? x !== v.$ne : x === v; });
   const StockFeed = {
     findOne: f => last(state.feeds.find(x => x.base === f.base) || null),
     find: f => last(state.feeds.filter(x => (!f.mode || x.mode === f.mode) && (f.everyHours ? x.everyHours > 0 && !x.silentAt : true))),
@@ -62,6 +67,23 @@ function feedModels(state) {
  * Загружает stockSync.js из libDir. db — массив карточек; file — { rows, text? }.
  * withFeed — ещё и stockFeed.js, тогда xlsx настоящий (нужен npm ci).
  */
+/** Старые цены (lib/oldPrices.js) в памяти */
+function oldPriceModel(state) {
+  state.old = [];
+  const hit = f => r => (f.product?.$in ? f.product.$in.map(String).includes(String(r.product)) : true);
+  return {
+    find: (f = {}) => ({ lean: async () => clone(state.old.filter(hit(f))) }),
+    async bulkWrite(ops) {
+      if (state.failOld) throw new Error('база не ответила');
+      for (const { updateOne: u, deleteOne: d } of ops) {
+        const f = (u || d).filter, at = state.old.findIndex(r => String(r.product) === String(f.product) && r.type === f.type);
+        if (d) { if (at >= 0) state.old.splice(at, 1); } else if (at < 0) state.old.push({ ...f, ...clone(u.update.$setOnInsert), ...clone(u.update.$set) });
+        else Object.assign(state.old[at], clone(u.update.$set));
+      }
+    },
+  };
+}
+
 function makeStand(db, libDir = path.join(__dirname, '../lib'), { withFeed = false } = {}) {
   const state = { db, backups: [], logs: [], sent: [], file: null };
   const doc = p => {
@@ -72,7 +94,7 @@ function makeStand(db, libDir = path.join(__dirname, '../lib'), { withFeed = fal
   const chain = v => { const q = { sort: () => q, skip: () => q, limit: () => q, lean: () => Promise.resolve(v), then: (a, b) => Promise.resolve(v).then(a, b) }; return q; };
   const Product = {
     find(f = {}) {
-      let r = state.db.filter(p => !p.mergedInto);      // вторые карточки прячет настоящая модель (lib/drafts.js)
+      let r = state.db.filter(p => hidesMerged(f) ? !p.mergedInto : true);
       if (f.set) r = r.filter(p => p.set === f.set);
       if (f.$or) r = r.filter(p => f.$or.some(c => Object.entries(c).every(([k, v]) => v.$in.includes(get(p, k)))));
       if (f._id?.$in) { const s = new Set(f._id.$in.map(String)); r = r.filter(p => s.has(String(p._id))); }
@@ -118,9 +140,10 @@ function makeStand(db, libDir = path.join(__dirname, '../lib'), { withFeed = fal
     state.directory = {};
     stubs['../models/StockDirectory'] = { updateOne: async (f, u) => { state.directory[f.base] = clone(u.$set); }, findOne: f => ({ lean: async () => clone(state.directory[f.base]) }) };
     state.priceLogs = [];
+    stubs['../models/OldPrice'] = oldPriceModel(state);
     stubs['../models/PriceLog'] = {
       insertMany: async d => state.priceLogs.push(...clone(d)),
-      find: f => chain(state.priceLogs.filter(l => l.source === f.source && f.productId.$in.includes(l.productId))),
+      find: f => chain(state.priceLogs.filter(l => (!f.source || l.source === f.source) && f.productId.$in.includes(l.productId))),
     };
     stubs['../models/User'] = { find: () => chain([{ telegramChatId: '1' }]) };
     stubs['./telegram'].sendTelegramMessage = async (_, t) => (state.telegramDown ? null : state.sent.push(t));
@@ -137,8 +160,10 @@ function makeStand(db, libDir = path.join(__dirname, '../lib'), { withFeed = fal
   const pricesFile = path.join(libDir, 'feedPrices.js');
   if (withFeed) delete require.cache[require.resolve(pricesFile)];
   if (withFeed) delete require.cache[require.resolve(path.join(libDir, 'stockDirectory.js'))];
+  if (withFeed) delete require.cache[require.resolve(path.join(libDir, 'oldPrices.js'))];
   const feed = withFeed ? wrap(() => require(feedFile)) : null;
   const prices = withFeed ? wrap(() => require(pricesFile)) : null;
+  const old = withFeed ? wrap(() => require(path.join(libDir, 'oldPrices.js'))) : null;
   const review = wrap(() => require(reviewFile));
   const log = console.log;
   const quiet = async fn => {
@@ -147,7 +172,7 @@ function makeStand(db, libDir = path.join(__dirname, '../lib'), { withFeed = fal
     try { return await fn(); } finally { console.log = log; Module._load = load; }
   };
   return {
-    state, sync, feed, prices, review, quiet,
+    state, sync, feed, prices, old, review, quiet,
     upload(file, base, opts) { state.file = file; return quiet(() => sync.applyStockUpload(Buffer.from(''), base, null, opts)); },
     restore: id => quiet(() => sync.restoreBackup(id, null)),
     card: id => state.db.find(p => p._id === id),

@@ -23,12 +23,7 @@ const { notifyRequestAccepted, notifyManagerNewRequest, payUrl, payUrlFor, payPh
 // Ликвидация — тоже витрина: это товар на складе, который как раз нужно распродать.
 // Всё остальное (планы, разработка, тестовые продажи, детали комплектов) — внутренние
 // статусы, покупателю их показывать нечего.
-const SHOP_FILTER = {
-  stock:         { $gt: 0 },
-  productStatus: { $in: ['for_sale', 'liquidation'] },
-  price:         { $gt: 0 },
-  priceUndefined: { $ne: true },
-};
+const { SHOP_FILTER } = require('../lib/shopFilter');
 
 // Поля карточки в списке. Всё остальное (specs, описание) — только в детальном запросе:
 // витрину листают в мобильном интернете, лишние килобайты там дороже.

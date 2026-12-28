@@ -9,11 +9,16 @@
  * Нет цены в своей базе — на карточке пусто (HOME и SHAAR, prices.emptiesWithout). Чтобы сбойная
  * посылка не очистила каталог: тип цены должен прийти, и не меньше 80% прошлого раза; сами
  * убираем только цены, пришедшие когда-то из 1С, и понемногу. Остальное ждёт человека.
+ *
+ * Убранная цена не пропадает: переходит в старые, их видит только владелец (lib/oldPrices.js). Внесли её в
+ * 1С — цена 1С встаёт на пустое место сама, в любом режиме, кроме «Не брать» (fillOld).
  */
 const { PRICE_TYPES, currencyOf, normName, uniqueCodes, writesByFallback } = require('./stockBases');
 const { SALE_TYPES, FULL_SHARE, findPrice, showcaseField, priceUpdate, emptiesWithout, looksFull } = require('./prices');
 const { kitPricesFromParts, partIdOf } = require('./kits');
 const { withStockLock } = require('./stockLock');
+const oldPrices = require('./oldPrices');
+const { inShop } = require('./shopFilter');
 const { StockFeed, StockFeedRun } = require('../models/StockFeed');
 const Product  = require('../models/Product');
 const PriceLog = require('../models/PriceLog');
@@ -30,7 +35,7 @@ const LIMITS = {
   undoRuns:  5,      // у скольких последних записей цен хранится, что вернуть
 };
 
-const PRODUCT_FIELDS = '_id fullName name sku brand set stock pricesByBase inBase nameByBase codeByBase priceUndefined price priceWholesale priceDealer isKit kitType kitParts';
+const PRODUCT_FIELDS = '_id fullName name sku brand set stock pricesByBase inBase nameByBase codeByBase priceUndefined price priceWholesale priceDealer isKit kitType kitParts productStatus';
 const plain   = v => (v && typeof v.toObject === 'function' ? v.toObject() : (v || {}));
 const byBase  = (p, base, type) => Number(plain(plain(p.pricesByBase)[base])[type]) || 0;
 /** Цена, которую сейчас видят на карточке: витрина, а у чужой базы — её прайс */
@@ -158,17 +163,24 @@ function judgePrices(prices, plan, products, baseline) {
 /** Запись под замком вызывающего. Пишет только те, у кого цена ещё та, что была в списке. → { done, skipped } */
 async function writePrices(base, changes, user) {
   const products = new Map((await Product.find({ _id: { $in: [...new Set(changes.map(c => c.id))] } }, PRODUCT_FIELDS)).map(p => [String(p._id), p]));
-  const ops = [], logs = [], done = [];
+  const ops = [], logs = [], done = [], gone = [], come = [];
+  const old = await oldPrices.byKey(changes.filter(c => c.to > 0 && !c.silent).map(c => c.id));
   let skipped = 0;
   for (const c of changes) {
     const p = products.get(c.id);
     if (!p || visible(p, base, c.type) !== c.from) { skipped++; continue; }
     const set = priceUpdate(p, base, c.type, c.to);
+    const field = showcaseField(p, base, c.type), was = field && c.to > 0 ? old.get(keyOf(c)) : null;
     ops.push({ updateOne: { filter: { _id: p._id }, update: { $set: set } } });
-    done.push({ id: c.id, type: c.type, from: c.from, to: c.to, last: c.last, field: showcaseField(p, base, c.type), undefinedWas: 'priceUndefined' in set, ...(c.silent ? { silent: true } : {}) });
+    done.push({ id: c.id, type: c.type, from: c.from, to: c.to, last: c.last, field, undefinedWas: 'priceUndefined' in set, ...(c.silent ? { silent: true } : {}), ...(was ? { old: was } : {}) });
+    if (was) come.push(c);
+    if (field && !c.to && c.from > 0) gone.push({ id: c.id, type: c.type, base, price: c.from, last: c.last, pricesByBase: plain(p.pricesByBase) });
     if (changesCard(c)) logs.push(logOf(p, base, c.type, c.from, c.to, user));
   }
+  // Сначала сохраняем старые, потом стираем: оборвётся посередине — цена не потеряется
+  await oldPrices.keep(gone);
   if (ops.length) await Product.bulkWrite(ops, { ordered: false });
+  await oldPrices.drop(come);
   if (logs.length) await PriceLog.insertMany(logs, { ordered: false });
   return { done, skipped };
 }
@@ -194,6 +206,30 @@ async function markManual(list) {
 }
 
 /**
+ * Старую цену внесли в 1С: на карточке пусто, а из 1С пришла цена этого типа — ставим её сразу, старая
+ * уходит. Резко отличается от старой — похоже на опечатку, такую подтверждает человек. → сколько поставили
+ */
+async function fillOld(feed, prices, plan, products, user) {
+  const fresh = plan.list.filter(c => !c.from && c.to > 0);
+  const old   = await oldPrices.byKey(fresh.map(c => c.id));
+  if (!old.size) return 0;
+  const cards = new Map(products.map(p => [String(p._id), p]));
+  const known = new Set(prices.types.filter(t => t.currency).map(t => t.key));
+  const take  = [];
+  for (const c of fresh) {
+    const was = showcaseField(cards.get(c.id), feed.base, c.type) && old.get(keyOf(c));
+    if (!was) continue;
+    c.old = was.price;
+    if (c.to > c.old * LIMITS.jumpUp || c.to < c.old * LIMITS.jumpDown) c.kind = 'jump';
+    else if (c.kind === 'new' && known.has(c.type)) take.push(c);
+  }
+  const { done } = await writePrices(feed.base, take, user);
+  const set = new Set(done.map(keyOf));
+  plan.list = plan.list.filter(c => !set.has(keyOf(c)));
+  return done.length;
+}
+
+/**
  * Посчитать цены посылки, при включённой автозаписи — записать. Вызывается под замком.
  * hold — почему этой посылке сейчас нельзя верить: тогда цены только показываем.
  * → поля для StockFeedRun: { prices: сводка, priceList, priceDone }
@@ -208,6 +244,7 @@ async function handlePrices(feed, prices, { dryRun, user, hold = '' }) {
   const plan     = planPrices(prices, products, feed.base, feed.priceKeep || [], { baseline: feed.priceBaseline, hold });
   const reasons  = judgePrices(prices, plan, products, feed.priceBaseline);
   if (hold) reasons.unshift(hold);
+  const filled = dryRun || hold ? 0 : await fillOld(feed, prices, plan, products, user);
   await markManual(plan.list);
 
   // Сами пишем только обычные и убираем пропавшие из 1С: правленное руками, резкое и цену там,
@@ -233,7 +270,7 @@ async function handlePrices(feed, prices, { dryRun, user, hold = '' }) {
       status, reasons: status === 'preview' || status === 'try' ? reasons : [],
       types: prices.types.map(t => ({ ...t, count: prices.counts[t.key] })), clash: prices.clash,
       changed: left.length, hand: n(left, 'hand'), jump: n(left, 'jump'), fresh: n(left, 'new'), clear: n(left, 'clear'), lost: n(left, 'lost'),
-      written: done.filter(changesCard).length, counts: prices.counts,
+      written: done.filter(changesCard).length, filled, counts: prices.counts,
     },
     ...(status === 'preview' || status === 'try' ? { priceList: { list: left, quiet: mode === 'auto' && !reasons.length ? [] : plan.quiet } } : {}),
     ...(done.length ? { priceDone: done } : {}),
@@ -250,6 +287,7 @@ function describePrices(p) {
   const head = { try: 'Цен изменилось бы', preview: 'Цены ждут вас в админке, изменится', applied: 'Цены записаны', unchanged: 'Цены на сайте уже такие же' }[p.status];
   const out = [`  ${head}${p.status === 'unchanged' ? '' : `: ${p.status === 'applied' ? p.written : p.changed}`}`];
   if (p.written && p.status === 'preview') out.push(`    уже записано: ${p.written}`);
+  if (p.filled) out.push(`    внесены в 1С вместо старых, уже на сайте: ${p.filled}`);
   if (p.hand)  out.push(`    на сайте поставлены вручную, в 1С другие: ${p.hand}`);
   if (p.jump)  out.push(`    похоже на ошибку в 1С: ${p.jump}`);
   if (p.fresh) out.push(`    на сайте цены не было: ${p.fresh}`);
@@ -264,7 +302,11 @@ function describePrices(p) {
 async function priceList(runId) {
   const run = await StockFeedRun.findById(runId).select('+priceList');
   if (!run?.priceList) throw new Error('Этот список уже сменил новый. Обновите страницу.');
-  return { id: String(run._id), base: run.base, status: run.prices.status, reasons: run.prices.reasons, types: run.prices.types, list: run.priceList.list };
+  // Кого не станет в Telegram-магазине: без розничной цены товар туда не попадает
+  const retail = run.priceList.list.filter(c => c.type === 'retail' && !c.to).map(c => c.id);
+  const shop = new Set((retail.length ? await Product.find({ _id: { $in: retail } }, PRODUCT_FIELDS).lean() : []).filter(inShop).map(p => String(p._id)));
+  return { id: String(run._id), base: run.base, status: run.prices.status, reasons: run.prices.reasons, types: run.prices.types,
+    list: run.priceList.list.map(c => (c.type === 'retail' && !c.to && shop.has(c.id) ? { ...c, inShop: true } : c)) };
 }
 
 /**
@@ -307,7 +349,7 @@ async function undoPrices(runId, user) {
     const newer = await StockFeedRun.exists({ base: run.base, createdAt: { $gt: run.createdAt }, 'prices.written': { $gt: 0 } });
     if (newer) throw new Error('После этой записи цен были другие. Сначала откатите их.');
     const products = new Map((await Product.find({ _id: { $in: run.priceDone.map(c => c.id) } }, PRODUCT_FIELDS)).map(p => [String(p._id), p]));
-    const ops = [], logs = [];
+    const ops = [], logs = [], back = [], again = [];
     let skipped = 0;
     for (const c of run.priceDone) {
       const p = products.get(c.id);
@@ -319,8 +361,11 @@ async function undoPrices(runId, user) {
         [`pricesByBase.${run.base}.${c.type}`]: c.last, ...(field ? { [field]: c.from } : {}), ...(c.undefinedWas ? { priceUndefined: true } : {}),
       } } } });
       if (changesCard(c)) logs.push(logOf(p, run.base, c.type, c.to, c.from, user));
+      if (c.old) again.push(c.old); else if (field && c.from > 0) back.push(c);
     }
+    await oldPrices.putBack(again);
     if (ops.length) await Product.bulkWrite(ops, { ordered: false });
+    await oldPrices.drop(back);
     if (logs.length) await PriceLog.insertMany(logs, { ordered: false });
     // Иначе следующая же посылка записала бы то, что откатили
     await StockFeed.updateOne({ base: run.base }, { $set: { priceMode: 'ask' } });

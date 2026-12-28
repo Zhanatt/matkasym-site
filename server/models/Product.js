@@ -10,6 +10,8 @@ const productSchema = new mongoose.Schema({
   // Вторая карточка того же товара: спрятана, а код 1С и остаток перешли к карточке с этим id (lib/stockLinks.js)
   mergedInto: { type: mongoose.Schema.Types.ObjectId, ref: 'Product', default: null },
   mergedAt:   { type: Date, default: null },
+  // Снята с сайта: в 1С такого товара нет. Не удалена, вернуть можно там же (lib/stockLinks.js)
+  offSite:    { type: Date, default: null },
   // Развёрнутое название для номенклатуры 1С — описывает конструкцию товара,
   // а не серию: «Шкаф двухстворчатый с прозрачными стеклянными дверцами W052 H1850*W850*D400».
   // На сайте не показывается, нужно только для заведения позиции в 1С.

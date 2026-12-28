@@ -1,0 +1,4 @@
+/* Старая цена: серая и зачёркнутая, чтобы не спутать с действующей */
+.old-price { display: inline-block; font-style: normal; font-weight: 600; color: #94a3b8; line-height: 1.25; white-space: normal; }
+.old-price s { text-decoration-thickness: 1.5px; white-space: nowrap; }
+.old-price small { display: block; font-size: 10px; font-weight: 600; color: #94a3b8; }

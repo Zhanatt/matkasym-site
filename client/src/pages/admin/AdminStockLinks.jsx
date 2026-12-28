@@ -7,7 +7,7 @@ import { cloudinaryOpt, driveThumb } from '../../utils/drive';
 import { errorText, when } from './stockUpload';
 import LinkPicker from './LinkPicker';
 import {
-  adminLinks, adminLinksHistory, adminLinkRows, adminLinkCard, adminLinkAll, adminLinkPlan, adminLinkMerge, adminLinkNo, adminLinkApart, adminLinkAck, adminLinkUndo, adminStockReview,
+  adminLinks, adminLinksHistory, adminLinkRows, adminLinkCard, adminLinkAll, adminLinkPlan, adminLinkMerge, adminLinkNo, adminLinkApart, adminLinkAck, adminLinkHide, adminLinkTodo, adminLinkUndo, adminStockReview,
 } from '../../api';
 import './StockFeed.css';
 import './SortPage.css';
@@ -22,7 +22,7 @@ const TABS = [
   ['pairs', 'Совпали',  'Слева товар на сайте, справа он же в 1С. Одно и то же? Нажмите «Связать», и остаток на сайте станет верным.'],
   ['dups',  'Дубли',    'Один товар заведён два раза. Выберите, какую карточку оставить. Вторая скроется, её остаток и данные перейдут к первой.'],
   ['asks',  'Вопросы',  'Похоже, но сайт не уверен. Решите вы.'],
-  ['none',  'Нет в 1С', 'Этих товаров в 1С не нашлось. Знаете, как он там называется? Найдите.'],
+  ['none',  'Нет в 1С', 'На сайте эти товары есть, а в 1С их нет. По каждому решите: найти, внести в 1С или скрыть с сайта. Скрытое не удаляется, вернуть можно здесь же.'],
 ];
 
 export default function AdminStockLinks() {
@@ -43,7 +43,7 @@ function Page() {
   const tab = [...known, 'history'].includes(params.get('tab')) ? params.get('tab') : null;
 
   const load = useCallback(() => adminLinks().then(r => setData(r.data))
-    .catch(e => { setData(old => old || { pairs: [], dups: [], asks: [], none: [], left: 0, partial: [] }); setNote({ ok: false, text: errorText(e, 'Не загрузилось. Обновите страницу.') }); }), []);
+    .catch(e => { setData(old => old || { pairs: [], dups: [], asks: [], none: [], one: [], todo: [], off: [], aside: [], left: 0, partial: [] }); setNote({ ok: false, text: errorText(e, 'Не загрузилось. Обновите страницу.') }); }), []);
   useEffect(() => {
     load();
     adminStockReview().then(r => setFresh(r.data.reduce((n, x) => n + x.newItems.filter(i => !i.isGroup).length, 0))).catch(() => {});
@@ -62,6 +62,8 @@ function Page() {
   const keep  = (d, k, h, photos) => act(async () => { const { data: r } = await adminLinkMerge({ keep: k.id, hide: h.id, base: d.base, row: d.row, photos }); return { id: r.id, text: `Осталась «${r.name}», на ней ${r.stock} ${k.unit}` }; });
   const apart = (a, b) => act(async () => { const { data: d } = await adminLinkApart(a.id, b.id); return { id: d.id, text: 'Запомнили: это разные товары' }; });
   const ack   = x => act(async () => { const { data: d } = await adminLinkAck(x.base, x.card.id); return { id: d.id, text: 'Убрали из списка' }; });
+  const hide  = x => act(async () => { const { data: d } = await adminLinkHide(x.card.id); return { id: d.id, text: `Скрыто с сайта: ${x.card.name}` }; });
+  const todo  = x => act(async () => { const { data: d } = await adminLinkTodo(x.card.id); return { id: d.id, text: `В списке «Внести в 1С»: ${x.card.name}` }; });
   const undo  = id => act(async () => { const { data: d } = await adminLinkUndo(id); return { text: d.skipped ? `Отменено. Не тронуты, их уже меняли: ${d.skipped}` : 'Отменено' }; });
   const linkAll = items => { setAll(false); act(async () => {
     const { data: d } = await adminLinkAll(items.map(x => ({ base: x.base, card: x.card.id, code: x.row.code, name: x.row.name })));
@@ -125,21 +127,37 @@ function Page() {
         </Two>
       ))}
 
-      {open === 'none' && list.map(x => (
-        <div key={x.key} className="sort-item sort-item--new">
-          <div className="sort-open lk-row">
-            {x.card.img ? <img src={cloudinaryOpt(x.card.img, 160)} alt="" loading="lazy" /> : <span className="sort-nophoto">📷</span>}
-            <span className="sort-text">
-              <span className="sort-name">{x.card.name}</span>
-              <span className="sort-where">{x.card.stock} {x.card.unit} · {BRAND[x.card.brand]} · {x.linked ? `есть в ${x.linked}, нет в ${x.baseLabel}` : `нет в ${x.baseLabel}`}</span>
-            </span>
-          </div>
-          <div className="sort-actions">
+      {open === 'none' && <>
+        {list.map(x => (
+          <Row key={x.key} x={x}>
+            <button type="button" className="feed-btn" disabled={busy} onClick={() => setFind(x)}>Найти в 1С</button>
+            <button type="button" className="feed-btn" disabled={busy} onClick={() => todo(x)}>Оставить, внесу в 1С</button>
+            <button type="button" className="feed-btn" disabled={busy} onClick={() => hide(x)}>Скрыть с сайта</button>
+          </Row>
+        ))}
+        <Group title="Внести в 1С" hint="Эти товары остались на сайте. Когда они появятся в 1С, уйдут из списка сами." list={data.todo} open>
+          {x => <Row key={x.key} x={x} sub={by(x)}>
+            <button type="button" className="feed-btn" disabled={busy} onClick={() => setFind(x)}>Найти в 1С</button>
+            <button type="button" className="feed-btn" disabled={busy} onClick={() => undo(x.id)}>Убрать из списка</button>
+          </Row>}
+        </Group>
+        <Group title="Скрыты с сайта" hint="Покупатели их не видят. Карточка, фото и описание целы." list={data.off} open={data.off.some(x => x.back)}>
+          {x => <Row key={x.key} x={x} sub={x.back ? `появился в 1С (${x.back})` : by(x)}>
+            {x.id && <button type="button" className={`feed-btn ${x.back ? 'feed-btn--on' : ''}`} disabled={busy} onClick={() => undo(x.id)}>Вернуть на сайт</button>}
+          </Row>}
+        </Group>
+        <Group title="Есть в одной базе 1С, а в другой нет" hint="Остаток у них верный. Если товар должен быть и во второй базе, найдите его там." list={data.one}>
+          {x => <Row key={x.key} x={x} sub={`есть в ${x.linked}, нет в ${x.baseLabel}`}>
             <button type="button" className="feed-btn" disabled={busy} onClick={() => setFind(x)}>Найти в 1С</button>
             <button type="button" className="feed-btn" disabled={busy} onClick={() => ack(x)}>Так и есть</button>
-          </div>
-        </div>
-      ))}
+          </Row>}
+        </Group>
+        {data.aside.map(a => (
+          <Group key={a.kind} title={a.label} hint="Показаны на сайте, а с 1С не связаны. Этот раздел их не меняет, список здесь для сведения." list={a.names}>
+            {(n, i) => <div key={i} className="lk-line">{n}</div>}
+          </Group>
+        ))}
+      </>}
 
       {open === 'history' && <History key={note?.id || note?.text || ''} busy={busy} onUndo={undo} />}
 
@@ -155,6 +173,34 @@ function Page() {
       {find && <FindRow x={find} busy={busy} onClose={() => setFind(null)}
         onLink={r => { setFind(null); link(find.card, r); }} onKeep={(d, k, h, photos) => { setFind(null); keep(d, k, h, photos); }} />}
     </div>
+  );
+}
+
+// ── «Нет в 1С»: строка товара и сложенные списки под ней ────────────────────
+const by = x => (x.at ? `${x.by}, ${when(x.at)}` : '');
+function Row({ x, sub, children }) {
+  return (
+    <div className="sort-item sort-item--new">
+      <div className="sort-open lk-row">
+        {x.card.img ? <img src={cloudinaryOpt(x.card.img, 160)} alt="" loading="lazy" /> : <span className="sort-nophoto">📷</span>}
+        <span className="sort-text">
+          <span className="sort-name">{x.card.name}</span>
+          <span className="sort-where">{[`${x.card.stock} ${x.card.unit}`, BRAND[x.card.brand], sub].filter(Boolean).join(' · ')}</span>
+        </span>
+      </div>
+      <div className="sort-actions">{children}</div>
+    </div>
+  );
+}
+function Group({ title, hint, list, open = false, children }) {
+  const [on, setOn] = useState(null);           // null — человек ещё не трогал
+  if (!list.length) return null;
+  const shown = on ?? open;
+  return (
+    <section className="lk-group">
+      <button type="button" className="lk-group-head" aria-expanded={shown} onClick={() => setOn(!shown)}><span>{shown ? '▾' : '▸'} {title}</span><b>{list.length}</b></button>
+      {shown && <><p className="lk-hint">{hint}</p>{list.map(children)}</>}
+    </section>
   );
 }
 
@@ -244,7 +290,7 @@ function Dup({ x, busy, onKeep, onApart }) {
   }
   const side = (me, other) => (
     <Side where="На сайте" x={me} chip={x.best === me.id ? 'лучше эту' : ''}>
-      {me.draft ? <small>ещё не на сайте</small>
+      {me.draft ? <small>{me.off ? 'скрыта с сайта' : 'ещё не на сайте'}</small>
         : <button type="button" className={`feed-btn ${x.best === me.id ? 'feed-btn--on' : ''}`} disabled={busy || wait} onClick={() => choose(me, other)}>Оставить эту</button>}
     </Side>
   );
@@ -297,7 +343,7 @@ function FindRow({ x, busy, onClose, onLink, onKeep }) {
 }
 
 // ── История ─────────────────────────────────────────────────────────────────
-const DID = { link: 'Связано', merge: 'Осталась одна карточка', no: 'Не тот товар', apart: 'Разные товары', ack: 'Нет в 1С' };
+const DID = { link: 'Связано', merge: 'Осталась одна карточка', no: 'Не тот товар', apart: 'Разные товары', ack: 'Нет в 1С', hide: 'Скрыто с сайта', todo: 'Внести в 1С' };
 function History({ busy, onUndo }) {
   const [list, setList] = useState(null);
   const [error, setError] = useState(false);

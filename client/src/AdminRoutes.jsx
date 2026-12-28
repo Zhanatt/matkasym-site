@@ -31,6 +31,7 @@ import AdminSupplyLayout, { SupplyHome } from './pages/admin/AdminSupplyLayout';
 import AdminRequestsLayout from './pages/admin/AdminRequestsLayout';
 import AdminReceiveAlerts from './pages/admin/AdminReceiveAlerts';
 import AdminStockFeed     from './pages/admin/AdminStockFeed';
+import AdminOldPrices     from './pages/admin/AdminOldPrices';
 import AdminStockLinks    from './pages/admin/AdminStockLinks';
 import AdminSort          from './pages/admin/AdminSort';
 import AdminAdReports     from './pages/admin/AdminAdReports';
@@ -77,6 +78,7 @@ export default function AdminRoutes() {
         <Route path="site-changes" element={<AdminSiteChanges />} />
         <Route path="links" element={<AdminLinks />} />
         <Route path="stock-feed" element={<AdminStockFeed />} />
+        <Route path="old-prices" element={<AdminOldPrices />} />
         <Route path="stock-links" element={<AdminStockLinks />} />
         <Route path="sort" element={<AdminSort />} />
         <Route path="ads" element={<AdminAdReports />} />

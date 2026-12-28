@@ -26,6 +26,7 @@ import TubesPdfButton from './TubesPdfButton';
 import './AdminSets.css';
 import { canEditCatalog, canExportLalafo } from '../../constants/roles';
 import LalafoExportButton from './LalafoExportButton';
+import OldPrice, { useOldPrices } from '../../components/OldPrice';
 import { useLazyItems } from '../../hooks/useLazyItems';
 import { cloudinaryOpt } from '../../utils/drive';
 import { variantKey, sizeModelKey, variantLabel, variantTitle, variantParts, coverOf } from '../../utils/variantKey';
@@ -1269,6 +1270,11 @@ function getPrice(product, mode) {
   if (mode === 'dealer')    return product.priceDealer;
   return null;
 }
+// Пустая цена: владельцу на её месте старая, остальным прочерк. Казахстан со своими ценами, там старых нет
+function Price({ product, mode, country, short }) {
+  const price = getPrice(product, mode);
+  return price > 0 || country === 'KZ' ? fmtPrice(price, country) : <OldPrice id={product._id} type={mode} short={short} otherwise="—" />;
+}
 function getPriceLabel(mode) {
   return PRICE_MODES.find(m => m.key === mode)?.label || '';
 }
@@ -1340,7 +1346,7 @@ function VariantRows({ variants, country, accent, showPrice, priceMode, onOpen }
             </span>
             {showPrice && (
               <span style={{ fontWeight: 700, color: accent, whiteSpace: 'nowrap' }}>
-                {v.priceUndefined ? '—' : fmtPrice(getPrice(v, priceMode), country)}
+                {v.priceUndefined ? '—' : <Price product={v} mode={priceMode} country={country} short />}
               </span>
             )}
             <span style={{ fontSize: 10, fontWeight: 700, padding: '1px 6px', borderRadius: 4, whiteSpace: 'nowrap',
@@ -1426,6 +1432,7 @@ function SetCatalogPanel({ brandKey, setSlug, onClose, accentOverride, titleOver
   const accent      = accentOverride || BRAND_META[brandKey]?.accent || '#555';
   const defaultMode = RETAIL_BRANDS.has(brandKey) ? 'retail' : 'retail';
   const [priceMode, setPriceMode]         = useState(defaultMode);
+  const oldPrices = useOldPrices();   // пусто у всех, кроме владельца
   const [products,  setProducts]          = useState([]);
   // Производитель ставится всем вариантам карточки сразу — значок у них общий.
   // Выбранное запоминаем: снимок из памяти вкладки и дозагрузка сета, ушедшая
@@ -2622,7 +2629,6 @@ function SetCatalogPanel({ brandKey, setSlug, onClose, accentOverride, titleOver
                           const primary = variants[0];
                           const size = byTubeSize ? tubeSizeOf(primary) : '';
                           const sizeHead = size && size !== (itemIdx > 0 ? tubeSizeOf(items[itemIdx - 1][1][0]) : null);
-                          const price = getPrice(primary, priceMode);
                           const stockInfo = getStockInfo(primary, country);
                           const hasStock = stockInfo.hasStock;
                           const stockLabel = stockInfo.label;
@@ -2676,7 +2682,7 @@ function SetCatalogPanel({ brandKey, setSlug, onClose, accentOverride, titleOver
                                   fontStyle: primary.priceUndefined ? 'italic' : 'normal'
                                 }}
                               >
-                                {primary.priceUndefined ? 'Цена не определена' : fmtPrice(price, country)}
+                                {primary.priceUndefined ? 'Цена не определена' : <Price product={primary} mode={priceMode} country={country} />}
                               </div>
                               {editMode && (
                                 <button
@@ -2706,7 +2712,6 @@ function SetCatalogPanel({ brandKey, setSlug, onClose, accentOverride, titleOver
             <div style={{ border: '1px solid #eee', borderRadius: 8, overflow: 'hidden' }}>
               {visible.map(([name, variants]) => {
                 const primary  = variants[0];
-                const price    = getPrice(primary, priceMode);
                 const stockInfo = getStockInfo(primary, country);
                 const stockLabel = stockInfo.label;
                 return (
@@ -2725,7 +2730,7 @@ function SetCatalogPanel({ brandKey, setSlug, onClose, accentOverride, titleOver
                       {primary.sku && <div style={{ fontSize: 10, color: '#ccc' }}>{primary.sku}</div>}
                     </div>
                     <div style={{ fontSize: 13, fontWeight: 800, color: primary.priceUndefined ? '#888' : accent, flexShrink: 0, fontStyle: primary.priceUndefined ? 'italic' : 'normal' }}>
-                      {primary.priceUndefined ? 'Цена не определена' : fmtPrice(price, country)}
+                      {primary.priceUndefined ? 'Цена не определена' : <Price product={primary} mode={priceMode} country={country} />}
                     </div>
                     <div style={{ fontSize: 10, fontWeight: 700, padding: '3px 7px', borderRadius: 5, flexShrink: 0,
                       background: stockInfo.bg, color: stockInfo.color }}>
@@ -2804,7 +2809,6 @@ function SetCatalogPanel({ brandKey, setSlug, onClose, accentOverride, titleOver
                       const primary    = variants[0];
                       const size       = byTubeSize ? tubeSizeOf(primary) : '';
                       const sizeHead   = size && size !== (idx > 0 ? tubeSizeOf(items[idx - 1][1][0]) : null);
-                      const price      = getPrice(primary, priceMode);
                       const stockInfo  = getStockInfo(primary, country);
                       const stockLabel = stockInfo.label;
                       const showBadge  = STATUS_BADGE[primary.productStatus];
@@ -2819,7 +2823,7 @@ function SetCatalogPanel({ brandKey, setSlug, onClose, accentOverride, titleOver
                       const available = mergesVariants ? variants.filter(v => isProductAvailable(v, country)) : [];
                       const inStockVariants = available.length ? available : variants;
                       const variantRows = mergesVariants && inStockVariants.length > 1;
-                      const prices = variantRows ? inStockVariants.map(v => getPrice(v, priceMode) || 0) : [];
+                      const prices = variantRows ? inStockVariants.map(v => getPrice(v, priceMode) || (oldPrices[v._id]?.[priceMode] ? `old${oldPrices[v._id][priceMode]}` : 0)) : [];
                       const samePrice = !variantRows || prices.every(x => x === prices[0]);
                       const catHead = isTailGroup ? outCatHead(items, idx) : null;
                       return (
@@ -2934,7 +2938,7 @@ function SetCatalogPanel({ brandKey, setSlug, onClose, accentOverride, titleOver
                                   <>
                                     <div style={{ fontSize: 9, color: '#aaa', fontWeight: 500, lineHeight: 1 }}>{priceLabel}</div>
                                     <div style={{ fontSize: 14, fontWeight: 800, color: accent, lineHeight: 1.2 }}>
-                                      {fmtPrice(price, country)}
+                                      <Price product={primary} mode={priceMode} country={country} />
                                     </div>
                                   </>
                                 )}
@@ -2968,7 +2972,6 @@ function SetCatalogPanel({ brandKey, setSlug, onClose, accentOverride, titleOver
             }}>
               {visible.map(([name, variants]) => {
                 const primary    = variants[0];
-                const price      = getPrice(primary, priceMode);
                 const stockInfo  = getStockInfo(primary, country);
                 const stockLabel = stockInfo.label;
                 const showBadge  = STATUS_BADGE[primary.productStatus];
@@ -3026,7 +3029,7 @@ function SetCatalogPanel({ brandKey, setSlug, onClose, accentOverride, titleOver
                             <>
                               <div style={{ fontSize: 9, color: '#aaa', fontWeight: 500, lineHeight: 1 }}>{priceLabel}</div>
                               <div style={{ fontSize: 14, fontWeight: 800, color: accent, lineHeight: 1.2 }}>
-                                {fmtPrice(price, country)}
+                                <Price product={primary} mode={priceMode} country={country} />
                               </div>
                             </>
                           )}
@@ -3069,7 +3072,6 @@ function SetCatalogPanel({ brandKey, setSlug, onClose, accentOverride, titleOver
               }}>
                 {outOfStockModels.map(([name, variants]) => {
                   const primary    = variants[0];
-                  const price      = getPrice(primary, priceMode);
                   const showBadge  = STATUS_BADGE[primary.productStatus];
                   const cover      = coverOf(variants);
                   const hasColorOnly = isSwatch(primary.color) && !cover.images?.[0];
@@ -3122,7 +3124,7 @@ function SetCatalogPanel({ brandKey, setSlug, onClose, accentOverride, titleOver
                               <>
                                 <div style={{ fontSize: 9, color: '#aaa', fontWeight: 500, lineHeight: 1 }}>{priceLabel}</div>
                                 <div style={{ fontSize: 14, fontWeight: 800, color: accent, lineHeight: 1.2 }}>
-                                  {fmtPrice(price, country)}
+                                  <Price product={primary} mode={priceMode} country={country} />
                                 </div>
                               </>
                             )}

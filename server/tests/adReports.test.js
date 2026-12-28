@@ -67,44 +67,35 @@ test('сумма продаж: ноль, часть без суммы и сов�
   assert.match(w('from,deals,closed,open,sold,sold_som,sold_nosum\n№1 Лейка,3,1,1,1,500,1'), /сумма продаж не сходится/);
 });
 
-test('любой период складывается из дней, всё время совпадает с общим итогом', async () => {
-  const { readPeriod, writePeriod, countPeriod, daysOf } = await import('../../client/src/pages/admin/adReportPeriod.mjs');
-  const v = view(), at = (text, today = '2020-03-03') => countPeriod(v, readPeriod(text, today));
-  const all = at('all'), { sold, ...total } = v.total;
-  assert.deepEqual(all.total, total); assert.deepEqual(all.sales, v.sales);
-  for (const side of ['on', 'off']) { const { sales, ...s } = all.split[side]; assert.deepEqual(s, v.split[side]); }
-  assert.deepEqual([all.split.unknown, all.split.from], [v.split.unknown, v.split.from]);
-  assert.deepEqual(all.ads.map(x => [x.n.people, x.n.spent, x.n.cost, x.n.deals, x.n.sales]), v.ads.map(a => [a.people, a.spent, a.cost, a.deals, a.sales]));
-  // Сумма дней равна общему, день продажи без рекламы не теряется
-  assert.deepEqual(all.days.map(d => d.date), ['2020-03-04', '2020-03-03', '2020-03-02', '2020-03-01']);
-  for (const k of ['spent', 'people', 'deals']) assert.equal(+all.days.reduce((s, d) => s + d[k], 0).toFixed(2), v.total[k]);
-  assert.equal(all.days.reduce((s, d) => s + d.sales.som, 0), 1500);
-  const one = at('2020-03-01');
-  assert.deepEqual(one.total, { spent: 3.5, people: 4, cost: 0.88, deals: 2, sales: { sold: 0, som: 0, noSum: 0 }, reach: 140, clicks: 9 });
-  assert.deepEqual([one.ads.map(x => x.a.ad), one.ads[1].n.deals], [['№1 Лейка', '№2 Ведро'], null], '«не видно» остаётся и за день');
-  assert.deepEqual([at('today').total.people, at('yesterday').total.people, at('today').days[0].open], [2, 1, true]);
-  assert.deepEqual(at('2020-03-04').ads.map(x => [x.n.people, x.n.cost, x.n.sales.som]), [[0, null, 1500]]);
-  assert.equal(at('today', '2020-03-09').empty, true, 'сегодня — настоящее сегодня, а не последний день в файле');
-  assert.deepEqual([readPeriod('2020-03-05_2020-03-01', ''), readPeriod('чушь', '').key, readPeriod('2020-13-45', '').key], [{ key: 'days', from: '2020-03-01', to: '2020-03-05' }, 'all', 'all']);
-  assert.deepEqual([writePeriod('2020-03-05', '2020-03-01'), writePeriod('2020-03-05'), daysOf(v).length], ['2020-03-01_2020-03-05', '2020-03-05', 4]);
-  // Продажи по дням не загружены: общая сумма есть, за день её не выдумываем
-  const old = view({ sales: undefined }), day = countPeriod(old, readPeriod('2020-03-01', ''));
-  assert.deepEqual([old.salesByDay, countPeriod(old, readPeriod('', '')).total.sales.som, day.total.sales, day.sales], [false, 1500, null, []]);
-  assert.ok(countPeriod(old, readPeriod('', '')).days.every(d => d.sales === null), 'общую сумму в каждый день не пишем');
+test('дни складываются в месяц, ролики в день — до сома; лиды без ролика отдельной строкой', async () => {
+  const leads = 'date,from,deals,fresh,closed,open,sold,sold_som,sold_nosum\n2020-03-01,№1 Лейка,2,0,1,0,1,1500,0\n2020-03-01,"№1 или №2, не видно какой",3,1,0,2,1,0,1\n2020-03-04,№3 Грабли,2,1,0,2,0,0,0\n';
+  const v = view({ leads, months: 'month,rate,rate_date\n2020-03,"70,33",2020-03-03\n' }), m = v.months[0], add = (rows, k) => rows.reduce((s, r) => s + (r[k] || 0), 0);
+  assert.deepEqual(m.days.map(d => d.date), ['2020-03-04', '2020-03-03', '2020-03-02', '2020-03-01'], 'свежие сверху; день без расхода тоже виден');
+  for (const k of ['spent', 'leads', 'worked', 'sold', 'som', 'noSum']) {
+    assert.equal(add(m.days, k), m[k], `дни → месяц: ${k}`);
+    for (const d of m.days) assert.equal(add(d.ads, k), d[k], `ролики → день ${d.date}: ${k}`);
+  }
+  const [late, now, , first] = m.days;
+  assert.deepEqual([late.spent, late.cost, now.leads, now.cost, now.open, first.open], [0, null, 0, null, true, false], 'нет расхода или лидов — цены нет');
+  assert.deepEqual(first.ads.map(a => [a.ad, a.leads, a.worked, a.sold, a.noSum]), [['№1 Лейка', 2, 2, 1, 0], ['№2 Ведро', 0, 0, 0, 0], [null, 3, 2, 1, 1]]);
+  assert.deepEqual([first.cost, first.ads[2].spent, first.ads[2].cost], [Math.round(first.spent / 5), null, null]);
+  const old = view().months[0].days[0]; assert.deepEqual([old.spent, old.leads, old.cost, old.sold, old.som], [null, null, null, null, null], 'нет таблиц — неизвестно, а не ноль');
+});
+
+test('на страницу уходит только то, что на ней есть', async () => {
+  const { reelKey } = await import('../../client/src/pages/admin/adReportPeriod.mjs');
+  const p = lib.forPage(view({ won: 'date,sold,sold_som,sold_nosum,note\n2020-03-04,3,2000,1,Крупная\n' }));
+  assert.deepEqual([Object.keys(p), Object.keys(p.ads[0]), p.won], [['months', 'ads', 'won'], ['ad', 'title', 'url', 'cover', 'gone'], [{ date: '2020-03-04', sold: 3, som: 2000, noSum: 1 }]]);
+  assert.equal(lib.forPage(null), null);
+  assert.deepEqual(['https://www.instagram.com/x/reel/Ab_1-c/', 'https://www.instagram.com/p/Ab/', 'https://www.instagram.com/x/', 'https://evil.com/p/Ab/', ''].map(reelKey), ['Ab_1-c', 'Ab', null, null, null]);
+  const w = lib.warnings(lib.read(JSON.stringify(FILE({ won: 'date,sold,sold_som,sold_nosum\n2020-03-04,1,10,0\n' }))).data).join();
+  assert.match(w, /2020-03-04: с рекламы продано больше, чем всего/);
   assert.match(lib.warnings(lib.read(JSON.stringify(FILE({ sales: 'date,from,sold,sold_som\n2020-03-04,№1 Лейка,1,900\n' }))).data).join(), /№1 Лейка: продажи по дням не складываются/);
 });
 
-test('все продажи: любой период, автоповтор отдельно, после дня съёмки — не ноль', async () => {
-  const { readPeriod, countWon, daysOf } = await import('../../client/src/pages/admin/adReportPeriod.mjs');
-  const won = 'date,sold,sold_som,sold_nosum,repeat,repeat_som,note\n2020-03-01,2,700.5,1,1,500,Крупная\n2020-03-02,1,500,0,1,500\n2020-03-04,3,2000,0,,\n';
-  const v = view({ won, wonNote: 'Пояснение' }), at = (t, vv = v) => countWon(vv, readPeriod(t, '2020-03-04'), '2020-03-04');
-  assert.deepEqual([at('all').sold, at('all').som, at('all').noSum, at('all').repeat, at('all').repeatSom, at('all').note], [6, 3200.5, 1, 2, 1000, 'Пояснение Крупная']);
-  assert.equal(at('today').note, 'Пояснение', 'пояснение к дню видно только с этим днём');
-  assert.deepEqual([at('today').som, at('yesterday').sold, at('2020-03-01_2020-03-02').days.map(d => d.date)], [2000, 0, ['2020-03-02', '2020-03-01']]);
-  assert.equal(at('2020-03-05'), null); assert.equal(at('all', view()), null, 'старый файл без всех продаж');
-  assert.ok(daysOf(view({ won: 'date,sold,sold_som,sold_nosum\n2020-03-09,1,1,0\n' })).includes('2020-03-09'));
-  const w = lib.warnings(lib.read(JSON.stringify(FILE({ won: 'date,sold,sold_som,sold_nosum\n2020-03-04,1,10,0\n' }))).data).join();
-  assert.match(w, /2020-03-04: с рекламы продано больше, чем всего/);
+test('удалённое видео остаётся удалённым, пока не дадут новую ссылку', () => {
+  const ad = (o = {}) => ({ ad: 'а', title: 'а', url: '', cover: '', ...o });
+  assert.deepEqual([lib.keepAds([ad()], [ad({ gone: true })])[0].gone, lib.keepAds([ad({ url: 'https://www.instagram.com/p/Ab/' })], [ad({ gone: true })])[0].gone], [true, false]);
 });
 
 test('месяц: шесть цифр в сомах, путь клиента сходится, без данных — не ноль', async () => {
@@ -208,8 +199,8 @@ test('автообновление: дизайнер видит свежесть
   assert.deepEqual([(await ask('owner', 'POST', '?dryRun=1', RULES)).json.ads, auto.rules], [1, null]);
   assert.equal((await ask('owner', 'POST', '', { ...RULES, since: 'x' })).status, 400); await ask('owner', 'POST', '', RULES);
   assert.deepEqual([auto.rules.since, saved.length], ['2020-03-01', 1], 'правила — не отчёт, цифры на месте');
-  auto.on = true; auto.views = new Map([['shaar', { at: '2020-03-09T00:00:00Z', view: { auto: 1 } }]]);
-  const r = (await ask('designer', 'GET')).json[0]; assert.deepEqual([r.auto, r.asOf, r.view], [true, '2020-03-09T00:00:00Z', { auto: 1 }]);
+  auto.on = true; auto.views = new Map([['shaar', { at: '2020-03-09T00:00:00Z', view: { months: [], ads: [], won: null, лишнее: 1 } }]]);
+  const r = (await ask('designer', 'GET')).json[0]; assert.deepEqual([r.auto, r.asOf, r.view], [true, '2020-03-09T00:00:00Z', { months: [], ads: [], won: null }]);
   auto.on = false; assert.equal((await ask('designer', 'GET')).json[0].auto, undefined);
 });
 

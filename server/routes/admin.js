@@ -39,7 +39,8 @@ const stockFeed    = require('../lib/stockFeed');
 const stockReview  = require('../lib/stockReview');
 const productDrafts = require('../lib/productDrafts');
 const { openDrafts, withHidden } = require('../lib/drafts');
-const { excelClears, findPrice, priceUpdate } = require('../lib/prices');
+const { excelClears, findPrice, priceUpdate, showcaseField } = require('../lib/prices');
+const oldPrices = require('../lib/oldPrices');
 const { setMatch, viewForSet, SET_VIEW_FIELDS } = require('../lib/setView');
 const { attachUrnVolume } = require('../lib/urnVolume');
 const { BRIEF_FIELDS, attachKitPrices } = require('../lib/productBrief');
@@ -719,6 +720,7 @@ router.post('/stock-code', editor, openDrafts, async (req, res) => {
 router.post('/products', editor, async (req, res) => {
   try {
     delete req.body.codeByBase;   // код 1С — только загрузкой и POST /stock-code
+    delete req.body.offSite;
     delete req.body.mergedInto;   // прячет вторую карточку только раздел «Связи с 1С»
     keepCost(req.body);
     const p = await Product.create(req.body);
@@ -814,7 +816,7 @@ router.patch('/products/:id', editor, async (req, res) => {
     delete req.body.maker;
     dropBases(req.body, req.user);
     // Код 1С форма не правит: устаревшая вкладка затёрла бы связь, записанную загрузкой
-    delete req.body.mergedInto; delete req.body.mergedAt;
+    delete req.body.mergedInto; delete req.body.mergedAt; delete req.body.offSite;
     delete req.body.codeByBase;
     // Пустая единица («») не входит в список и валила сохранение всей карточки —
     // так не сохранялась «Услуга порошковой покраски». Пусто = не трогаем поле.
@@ -2320,7 +2322,10 @@ router.post('/upload-prices', editor, upload.single('file'), openDrafts, async (
       }
       if (newPrice > 0) matched++;
     }
+    // Пропавшая цена переходит в старые, пришедшая старую убирает (lib/oldPrices.js)
+    await oldPrices.keep(clear.map(p => ({ id: String(p._id), type, base: baseKey, price: Number(p[field]), last: Number(p.pricesByBase?.[baseKey]?.[type]) || 0, pricesByBase: p.toObject().pricesByBase })));
     if (ops.length) await Product.bulkWrite(ops, { ordered: false });
+    await oldPrices.drop(products.filter(p => found.get(String(p._id)) > 0 && showcaseField(p, baseKey, type)).map(p => ({ id: String(p._id), type })));
 
     // Upload Excel to Cloudinary and attach URL to log entries
     let sourceUrl = '';
@@ -2686,6 +2691,8 @@ router.get('/price-log', editor, async (req, res) => {
       if (dateFrom) filter.createdAt.$gte = new Date(dateFrom);
       if (dateTo)   filter.createdAt.$lte = new Date(new Date(dateTo).setHours(23, 59, 59, 999));
     }
+    // Старые цены видит только владелец, и журнал не должен их выдавать
+    if (!isOwner(req.user)) Object.assign(filter, await oldPrices.hideFromLog());
     const skip = (Number(page) - 1) * Number(limit);
     const [logs, total] = await Promise.all([
       PriceLog.find(filter).sort({ createdAt: -1 }).skip(skip).limit(Number(limit)).lean(),

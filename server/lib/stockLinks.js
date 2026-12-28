@@ -33,7 +33,7 @@ const NOT_YET  = new Set(['kit_part', 'test_sale', 'planned', 'in_development'])
 const MIN = 0.6, MIN_SECOND = 0.75;      // порог похожести в главной базе и во второй
 const HISTORY = 100;
 
-const FIELDS = 'fullName name sku brand set category unit productStatus isKit isDraft images driveImages specs stock bufferStock mergedInto mergedAt '
+const FIELDS = 'fullName name sku brand set category unit productStatus isKit isDraft images driveImages specs stock bufferStock mergedInto mergedAt offSite '
   + 'stockByBase codeByBase nameByBase nameAckByBase inBase bufferByBase';
 const BY_BASE = ['stockByBase', 'codeByBase', 'nameByBase', 'nameAckByBase', 'inBase', 'bufferByBase'];
 
@@ -45,6 +45,8 @@ const isId     = id => /^[a-f\d]{24}$/i.test(String(id || ''));
 const isCopy   = p => /копия/i.test(cardName(p));
 // Без кода карточку находят по названию: остаток у неё живой, хотя связь и не записана
 const byNameAt = (p, base) => !codeAt(p, base) && !!p.inBase?.[base] && (p.stockByBase?.[base] || 0) > 0;
+// В каких базах 1С товар есть. Казахстан тоже считается: такую карточку с сайта не снимаем
+const inBases  = p => BASE_KEYS.filter(b => codeAt(p, b) || byNameAt(p, b));
 const photos   = p => (p.images || []).length + (p.driveImages || []).length;
 
 // ── Что лежит в 1С ──────────────────────────────────────────────────────────
@@ -82,7 +84,7 @@ const partsOf = (byBase, inBase) => STOCK_SUM_BASES.filter(b => byBase?.[b] > 0)
 
 const cardView = (p, extra) => ({
   id: String(p._id), name: cardName(p), sku: p.sku || '', img: p.images?.[0] || '', photos: photos(p), brand: p.brand, stock: p.stock || 0, of: partsOf(p.stockByBase, p.inBase || {}), unit: p.unit || 'шт',
-  draft: !!p.isDraft, ...(extra ? { parts: pieces(cardName(p), extra) } : {}),
+  draft: !!p.isDraft || !!p.offSite, ...(p.offSite ? { off: true } : {}), ...(extra ? { parts: pieces(cardName(p), extra) } : {}),
 });
 const rowView = (base, r, extra) => ({
   base, baseLabel: BASES[base].label, code: r.code, name: r.name, stock: r.stock, unit: r.unit || 'шт', ...(extra ? { parts: pieces(r.name, extra) } : {}),
@@ -105,18 +107,39 @@ function askText(hits) {
   return 'Названия отличаются. Это один товар?';
 }
 
+// Товары, которых в 1С искать незачем: у комплекта там только части, у услуги строки нет вовсе
+const KINDS = { kit: 'Комплекты', part: 'Части комплектов', planned: 'Запланированы', in_development: 'В разработке', test_sale: 'Пробная продажа', discontinued: 'Сняты с производства' };
+function kindOf(p) {
+  if (p.isKit) return 'kit';
+  if (p.category === 'kit-part' || p.productStatus === 'kit_part') return 'part';
+  if (!HOMES[p.brand]) return `brand:${String(p.brand || '').replace(/^matkasym-/, '').toUpperCase()}`;
+  if (NOT_YET.has(p.productStatus)) return p.productStatus;
+  return p.productStatus === 'discontinued' && !p.stock ? 'discontinued' : '';
+}
+/** → [{ kind, label, names }] — видны на сайте, в 1С их нет и быть не должно. Решает по ним человек, раздел только показывает */
+function asideOf(cards) {
+  const by = new Map();
+  for (const p of cards) {
+    const kind = !p.isDraft && !inBases(p).length && kindOf(p);
+    if (!kind) continue;
+    if (!by.has(kind)) by.set(kind, []);
+    by.get(kind).push(cardName(p));
+  }
+  return [...by].map(([kind, names]) => ({ kind, label: KINDS[kind] || kind.slice(6) || 'Без направления', names: names.sort() })).sort((a, b) => b.names.length - a.names.length);
+}
+
 const vague = t => (t.kind === 'word' ? !t.color && !t.latin : /^ip\d/.test(t.key));
 
 /**
- * → { pairs, dups, asks, none }: уверенные пары, две карточки одного товара, вопросы, нет в 1С.
- * decided — ключи решений, которые помним.
+ * → { pairs, dups, asks, none, ... }: уверенные пары, две карточки одного товара, вопросы, нет в 1С; ещё
+ * one — есть в другой базе, todo — внесут в 1С, off — сняты с сайта, aside — в 1С их не бывает.
+ * decided — решения, которые помним: ключ → { id, by, at }.
  */
 function build(cards, dirs, decided) {
-  const live = cards.filter(p => !p.mergedInto);
-  const pairs = [], dups = [], asks = [], none = [];
+  const all = cards.filter(p => !p.mergedInto), live = all.filter(p => !p.offSite), gone = all.filter(p => p.offSite);
+  const pairs = [], dups = [], asks = [], none = [], one = [], todo = [];
   const seen = new Set();                                  // пара карточек показывается один раз
-  const shown = live.filter(p => !p.isKit && !p.isDraft && p.category !== 'kit-part' && !NOT_YET.has(p.productStatus) && HOMES[p.brand]
-    && !(p.productStatus === 'discontinued' && !p.stock));
+  const shown = live.filter(p => !p.isDraft && !kindOf(p));
   const twins = twinsOf(live.filter(p => !p.isKit && p.category !== 'kit-part'));
 
   const addDup = (a, b, kind, base, row, cmp) => {
@@ -126,7 +149,7 @@ function build(cards, dirs, decided) {
     seen.add(key);
     const c = cmp || compare(tokens(cardName(a)), tokens(cardName(b)));
     // Советуем ту, что с фото: её видел покупатель. Фото у обеих — ту, где остаток
-    const best = [a, b].sort((x, y) => !!x.isDraft - !!y.isDraft || !!photos(y) - !!photos(x) || (y.stock || 0) - (x.stock || 0) || !!codeAt(y, base) - !!codeAt(x, base))[0];
+    const best = [a, b].sort((x, y) => !!(x.isDraft || x.offSite) - !!(y.isDraft || y.offSite) || !!photos(y) - !!photos(x) || (y.stock || 0) - (x.stock || 0) || !!codeAt(y, base) - !!codeAt(x, base))[0];
     dups.push({ key, kind, base, row: row ? { code: row.code, name: row.name } : null, best: String(best._id),
       a: cardView(a, c.extraA), b: cardView(b, c.extraB), ...sumOf(a, b, row && !codeAt(a, base) && !codeAt(b, base) ? { base, row } : null) });
     return true;
@@ -134,7 +157,7 @@ function build(cards, dirs, decided) {
 
   for (const base of LINK_BASES) {
     const { index } = dirs[base];
-    const owners = new Map(live.filter(p => codeAt(p, base)).map(p => [codeAt(p, base), p]));
+    const owners = new Map(all.filter(p => codeAt(p, base)).map(p => [codeAt(p, base), p]));
     const ownerOf = r => (r.code ? owners.get(r.code) : null);
     const claims = new Map();
 
@@ -169,9 +192,18 @@ function build(cards, dirs, decided) {
         continue;
       }
       if (main && !decided.has(`ack|${base}|${id}`)) {
-        none.push({ key: `${base}|${id}`, base, baseLabel: BASES[base].label, card: cardView(p),
-          linked: LINK_BASES.filter(b => codeAt(p, b)).map(b => BASES[b].label).join(', ') });
+        const linked = inBases(p).map(b => BASES[b].label).join(', '), later = decided.get(`todo|${id}`);
+        // Есть хотя бы в одной базе — товар из 1С, снимать его с сайта незачем
+        (linked ? one : later ? todo : none).push({ key: `${base}|${id}`, base, baseLabel: BASES[base].label, card: cardView(p), linked, ...(linked ? {} : later) });
       }
+    }
+
+    // Снятый с сайта появился в 1С: сам не возвращается, спрашиваем
+    for (const p of gone) {
+      const id = String(p._id);
+      if (HOMES[p.brand]?.[0] !== base || inBases(p).length) continue;
+      const h = index.find(cardName(p), MIN, true).find(x => x.sure && !x.otherColor && !ownerOf(x.item) && !claims.has(rowKey(x.item)) && !decided.has(`no|${base}|${id}|${rowKey(x.item)}`));
+      if (h) asks.push({ key: `${base}|${id}`, base, question: 'Товар скрыт с сайта, а в 1С появился. Это он? Тогда вернём на сайт.', card: cardView(p, h.extraA), rows: [withAfter(p, base, rowView(base, h.item, h.extraB))] });
     }
 
     for (const list of claims.values()) {
@@ -194,8 +226,12 @@ function build(cards, dirs, decided) {
   pairs.sort((x, y) => big(y) - big(x) || y.card.stock - x.card.stock);
   dups.sort((x, y) => y.sum - x.sum);
   ask.sort((x, y) => Math.max(...y.rows.map(r => r.stock)) - Math.max(...x.rows.map(r => r.stock)) || y.card.stock - x.card.stock);
-  none.sort((x, y) => y.card.stock - x.card.stock);
-  return { pairs, dups, asks: ask, none };
+  // Есть вопрос про ту же карточку — сначала он
+  const open = new Set([...twice, ...[...pairs, ...ask].map(x => x.card.id)]);
+  const rest = l => l.filter(x => !open.has(x.card.id)).sort((x, y) => y.card.stock - x.card.stock);
+  const off = gone.map(p => ({ key: `off|${p._id}`, card: cardView(p), back: inBases(p).map(b => BASES[b].label).join(', '), ...decided.get(`hide|${p._id}`) }))
+    .filter(x => !open.has(x.card.id)).sort((x, y) => !!y.back - !!x.back || new Date(y.at || 0) - new Date(x.at || 0));
+  return { pairs, dups, asks: ask, none: rest(none), one: rest(one), todo: rest(todo), off, aside: asideOf(live) };
 }
 
 /** { sum, of } — остаток, который будет у оставшейся карточки, и из чего он. free — товар 1С, который она заодно получит */
@@ -206,8 +242,8 @@ function sumOf(keep, hide, free) {
 }
 
 async function decisions() {
-  const list = await StockLinkAction.find({ undoneAt: null, type: { $in: ['no', 'apart', 'ack'] } }, 'keys').lean();
-  return new Set(list.flatMap(a => a.keys));
+  const list = await StockLinkAction.find({ undoneAt: null, type: { $in: ['no', 'apart', 'ack', 'hide', 'todo'] } }, 'keys by createdAt').lean();
+  return new Map(list.flatMap(a => a.keys.map(k => [k, { id: String(a._id), by: a.by, at: a.createdAt }])));
 }
 
 async function lists() {
@@ -216,11 +252,12 @@ async function lists() {
   return { ...build(cards, dirs, decided), dirs };
 }
 
+const leftOf = l => l.pairs.length + l.dups.length + l.asks.length + l.none.length + l.off.filter(x => x.back).length;
 async function overview() {
   const { dirs, ...l } = await lists();
-  return { ...l, left: l.pairs.length + l.dups.length + l.asks.length, partial: LINK_BASES.filter(b => dirs[b].partial).map(b => BASES[b].label), last: (await history(1))[0] || null };
+  return { ...l, left: leftOf(l), partial: LINK_BASES.filter(b => dirs[b].partial).map(b => BASES[b].label), last: (await history(1))[0] || null };
 }
-const count = async () => { const l = await lists(); return l.pairs.length + l.dups.length + l.asks.length; };
+const count = async () => leftOf(await lists());
 
 // ── Поиск руками ────────────────────────────────────────────────────────────
 
@@ -313,6 +350,7 @@ const withRow = (next, base, r) => {
   next.nameByBase[base] = r.name; next.nameAckByBase[base] = r.name;
   return next;
 };
+const shownChange = shown => ({ field: 'На сайте', from: shown ? 'скрыта' : 'видна', to: shown ? 'видна' : 'скрыта, в 1С нет' });
 const linkChange = (base, was, code, name) => [{ field: `Связь с 1С (${BASES[base].label})`, from: was, to: code || name }];
 
 async function linkOne({ base, card, code, name }, user) {
@@ -322,11 +360,11 @@ async function linkOne({ base, card, code, name }, user) {
   if (codeAt(p, base)) throw new Error(`Карточка «${cardName(p)}» уже связана. Обновите страницу.`);
   await mustFree(base, r.code, [p._id]);
   const before = bases(p), next = withRow(bases(p), base, r);
-  const stock = await writeCard(p, next);
-  await writeLogs(p, stock, base, `связана с 1С: «${r.name}»`, linkChange(base, '', r.code, r.name), user);
+  const stock = await writeCard(p, next, p.offSite ? { offSite: null } : {});
+  await writeLogs(p, stock, base, `связана с 1С: «${r.name}»`, [...linkChange(base, '', r.code, r.name), ...(p.offSite ? [shownChange(true)] : [])], user);
   await reviewed(stockReview.nameDone(base, p._id));
   await reviewed(stockReview.rowsDone(base, [r]));
-  return { card: String(p._id), name: cardName(p), base, code: r.code, row: r.name, before: pickBase(before, base), from: p.stock || 0, to: stock };
+  return { card: String(p._id), name: cardName(p), base, code: r.code, row: r.name, before: pickBase(before, base), ...(p.offSite ? { off: p.offSite } : {}), from: p.stock || 0, to: stock };
 }
 const pickBase = (o, base) => Object.fromEntries(BY_BASE.map(f => [f, o[f][base]]));
 
@@ -383,6 +421,7 @@ async function twoCards(keep, hide) {
   const k = mustLive(await fullCard(keep)), h = mustLive(await fullCard(hide));
   if (String(k._id) === String(h._id)) throw new Error('Это одна и та же карточка');
   if (k.isDraft && !h.isDraft) throw new Error(`«${cardName(k)}» ещё не на сайте. Оставьте другую карточку.`);
+  if (k.offSite) throw new Error(`«${cardName(k)}» скрыта с сайта. Оставьте другую карточку или сначала верните эту.`);
   if (k.isKit || h.isKit) throw new Error('Комплект так скрыть нельзя.');
   if (await Product.findOne({ 'kitParts.product': h._id, isKit: true }, '_id').lean()) throw new Error(`«${cardName(h)}» входит в комплект. Оставьте её или сначала уберите из комплекта.`);
   const clash = conflict(k, h);
@@ -463,6 +502,35 @@ async function ack({ base, card }, user) {
   return { id: String(r._id) };
 }
 
+/** «Скрыть с сайта»: в 1С такого товара нет. Карточка и всё, что на ней, остаются, вернуть можно отменой */
+async function hide({ card }, user) {
+  return hidden(async () => {
+    const p = mustLive(await cardById(card));
+    if (p.offSite) throw new Error('Эта карточка уже скрыта. Обновите страницу.');
+    if (inBases(p).length) throw new Error(`«${cardName(p)}» есть в 1С (${inBases(p).map(b => BASES[b].label).join(', ')}), скрывать её не нужно. Обновите страницу.`);
+    if (p.isKit) throw new Error('Комплект так скрыть нельзя.');
+    if (await Product.findOne({ 'kitParts.product': p._id, isKit: true }, '_id').lean()) throw new Error(`«${cardName(p)}» входит в комплект. Сначала уберите её из комплекта.`);
+    await Product.updateOne({ _id: p._id }, { $set: { offSite: new Date() } });
+    await writeLogs(p, p.stock || 0, '', '', [shownChange(false)], user);
+    const r = await record('hide', user, { title: cardName(p), items: [{ card: String(p._id), name: cardName(p) }], keys: [`hide|${p._id}`] });
+    return { id: String(r._id) };
+  });
+}
+/** «Оставить, внесу в 1С»: карточка на сайте, а сама встаёт в список на внесение. Появится в 1С — уйдёт в пары */
+async function todo({ card }, user) {
+  const p = mustLive(await cardById(card));
+  if (p.offSite) throw new Error('Эта карточка скрыта с сайта. Сначала верните её.');
+  const r = await record('todo', user, { title: cardName(p), items: [{ card: String(p._id), name: cardName(p) }], keys: [`todo|${p._id}`] });
+  return { id: String(r._id) };
+}
+
+async function unhide(i, user) {
+  const p = await cardById(i.card);
+  if (!p.offSite || p.mergedInto) throw new Error(LATER);
+  await Product.updateOne({ _id: p._id }, { $set: { offSite: null } });
+  await writeLogs(p, p.stock || 0, '', '', [shownChange(true)], user);
+}
+
 // ── Отмена и история ────────────────────────────────────────────────────────
 
 const LATER = 'Эту карточку после этого уже меняли. Отмените сначала более новое действие.';
@@ -472,8 +540,8 @@ async function unlink(i, user) {
   if (p.mergedInto || (i.code ? codeAt(p, i.base) !== i.code : normName(p.nameByBase?.[i.base] || '') !== normName(i.row))) throw new Error(LATER);
   const next = bases(p);
   BY_BASE.forEach(f => { next[f][i.base] = i.before[f]; });
-  const stock = await writeCard(p, next);
-  await writeLogs(p, stock, i.base, 'связь с 1С отменена', linkChange(i.base, i.code || i.row, ''), user);
+  const stock = await writeCard(p, next, i.off ? { offSite: i.off } : {});
+  await writeLogs(p, stock, i.base, 'связь с 1С отменена', [...linkChange(i.base, i.code || i.row, ''), ...(i.off ? [shownChange(false)] : [])], user);
 }
 
 async function unmerge(i, user) {
@@ -517,6 +585,7 @@ async function undo(id, user) {
     if (!a || a.undoneAt) throw new Error('Это действие уже отменили. Обновите страницу.');
     let skipped = 0;
     if (a.type === 'merge') await unmerge(a.items[0], user);
+    if (a.type === 'hide') await unhide(a.items[0], user);
     if (a.type === 'link') {
       for (const i of a.items) {
         try { await unlink(i, user); } catch (e) { if (a.items.length === 1) throw e; skipped++; }
@@ -536,4 +605,4 @@ async function history(limit = HISTORY) {
   }));
 }
 
-module.exports = { overview, count, searchRows, searchCards, link, mergePlan, merge, notPair, apart, ack, undo, history, build, mergedBases };
+module.exports = { overview, count, searchRows, searchCards, link, mergePlan, merge, notPair, apart, ack, hide, todo, undo, history, build, mergedBases };

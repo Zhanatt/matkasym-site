@@ -149,8 +149,12 @@ function tables({ rules, picks, units, days, deals, stages = {}, names = {}, rat
     const live = new Set(units.filter(u => u.status === 'ACTIVE').map(u => sort.ads.get(u._id))), was = new Map((file.crm || []).map(c => [c.ad, c]));
     const roll = group(spend, r => r.ad, r => ({ name: r.ad, days: [] }), (z, r) => z.days.push(r));
     const crm = roll.map(a => verdict({ ...a, today, active: live.has(`${L}|${a.name}`), sale: (r => r && { sold: r.sold, som: r.sold_som })(total.find(t => t.from === a.name)), text: rules.about[`${L}|${a.name}`] || was.get(a.name)?.about }));
-    const seen = new Set((file.ads || []).map(a => a.ad)), pics = [];
-    for (const [id, ad] of sort.ads) { const u = sort.unit.get(id), name = ad.slice(2); if (ad[0] === L && u && (u.cover || u.url) && !seen.has(name)) { seen.add(name); pics.push({ ad: name, title: name, url: /^https:\/\/(www\.)?instagram\.com\/[\w./-]+$/.test(u.url) ? u.url : '', cover: u.cover || '' }); } }
+    const pics = new Map((file.ads || []).map(a => [a.ad, { ...a }]));   // ссылку и обложку, которых нет в файле, берём из Meta
+    for (const [id, ad] of sort.ads) {
+      const u = sort.unit.get(id), name = ad.slice(2); if (ad[0] !== L || !u || !(u.cover || u.url)) continue;
+      const a = pics.get(name) || { ad: name, title: name, url: '', cover: '' }, url = /^https:\/\/(www\.)?instagram\.com\/[\w./-]+$/.test(u.url) ? u.url : '';
+      pics.set(name, { ...a, url: a.gone ? a.url : a.url || url, cover: a.cover || u.cover || '' });
+    }
     const sales = won.filter(d => funnel.won.includes(d.cat));
     brands[brand] = {
       days: spend, crm, bitrixads: [...table.map(r => ({ date: r.date, kind: /не видно/.test(r.from) ? 'реклама, ролик не виден' : 'реклама', from: r.from, deals: r.deals })), ...other].sort(byDay),
@@ -163,7 +167,7 @@ function tables({ rules, picks, units, days, deals, stages = {}, names = {}, rat
         if (d.sum >= 1e6) z.note = `${dayName(z.date)} ${int(d.sum)} сом это одна сделка.`;
       }).sort((a, b) => (a.date < b.date ? -1 : 1)),
       wonNote: '', months: months.filter(m => rates[m]).map(m => ({ month: m, rate: rates[m].rate, rate_date: rates[m].date, note: rules.monthNotes[brand]?.[m] || '' })),
-      notes: file.notes || [], ads: [...(file.ads || []), ...pics],
+      notes: file.notes || [], ads: [...pics.values()],
     };
   }
   return { brands, fresh: sort.fresh };
