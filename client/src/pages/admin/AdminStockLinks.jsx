@@ -153,7 +153,7 @@ function Page() {
           </Row>}
         </Group>
         {data.aside.map(a => (
-          <Group key={a.kind} title={a.label} hint="Обычно в 1С их отдельной строкой нет, поэтому раздел их не трогает." list={a.names}>
+          <Group key={a.kind} title={a.label} hint="Показаны на сайте, а с 1С не связаны. Этот раздел их не меняет, список здесь для сведения." list={a.names}>
             {(n, i) => <div key={i} className="lk-line">{n}</div>}
           </Group>
         ))}
