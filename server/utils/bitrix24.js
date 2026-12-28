@@ -1,8 +1,8 @@
 const axios = require('axios');
 
-// Ключ живёт в переменной BITRIX_WEBHOOK на Render. Строка справа — прежний вебхук, чтобы заявки не встали,
-// пока переменной нет. Как только новый ключ проверен, строку удалить, а старый вебхук отключить в Битриксе.
-const BITRIX_WEBHOOK = require('../lib/bitrixHook').hookFrom('BITRIX_WEBHOOK') || 'https://matkasymov.bitrix24.kz/rest/153247/5hrd2zm94b22y94p/';
+// Ключ живёт только в переменной BITRIX_WEBHOOK на Render: репозиторий открыт всем.
+const BITRIX_WEBHOOK = require('../lib/bitrixHook').hookFrom('BITRIX_WEBHOOK');
+const needKey = () => { if (!BITRIX_WEBHOOK) throw new Error('Bitrix24: не задана переменная BITRIX_WEBHOOK'); };
 const CATALOG_ID = '15';
 
 // Оригиналы в Cloudinary бывают по 5 МБ; в base64 это ~7 МБ, и Битрикс не успевает
@@ -33,6 +33,7 @@ const bitrix = axios.create({
 });
 
 async function call(method, params = {}) {
+  needKey();
   let data;
   try {
     ({ data } = await bitrix.post(method, params));
@@ -53,6 +54,7 @@ async function call(method, params = {}) {
  * просим одну страницу с единственным полем ID и берём его.
  */
 async function count(method, filter = {}) {
+  needKey();
   const { data } = await bitrix.post(method, { filter, select: ['ID'], start: 0 });
   if (data.error) throw new Error(`Bitrix24 ${method}: ${data.error_description || data.error}`);
   return Number(data.total || 0);

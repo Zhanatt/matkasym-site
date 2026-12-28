@@ -58,6 +58,7 @@ const axios = {
     const method = url.split('/').pop(); world.calls.push(method);
     if (world.fail) throw world.fail;
     if (method === 'scope.json') return { data: { result: world.scopes } };
+    if (method === 'profile.json') return { data: { result: { ID: '1', ADMIN: !world.simple, NAME: 'Имя' } } };
     const result = {}, result_total = {}, result_error = {};
     assert.ok(Object.keys(body.cmd).length <= 50, 'в пакете не больше 50 команд');
     for (const [k, cmd] of Object.entries(body.cmd)) { const [m, q] = cmd.split('?'), p = parse(q); if (world.denied === m) { result_error[k] = { error: 'ACCESS_DENIED' }; continue; } const r = METHODS[m](p); result[k] = r.data; if (r.total !== undefined) result_total[k] = r.total; }
@@ -208,6 +209,7 @@ test('владелец видит, какой ключ принят, ещё до
   assert.deepEqual(await of(), ['true Ключ принят', 'false Ключ принят, но не хватает прав: Открытые линии', 'true Ключ принят, рекламных аккаунтов: 1']);
   world.scopes.push('imopenlines'); world.metaRight = 'declined';
   assert.deepEqual((await of()).slice(1), ['true Ключ принят', 'false Ключ принят, но у него нет разрешения ads_read']);
+  world.simple = true; assert.match((await of())[1], /^false Ключ принят, но создал его не администратор/); world.simple = false;
   world.metaRight = null; world.fail = Object.assign(new Error('x'), { response: { status: 401, data: { error: 'INVALID_CREDENTIALS' } } });
   assert.match((await of())[0], /не принял.*INVALID_CREDENTIALS/); assert.ok(!/sekret|vydumannyj/.test(JSON.stringify(await sync.status(true))));
   delete process.env.BITRIX_WEBHOOK; world.fail = null;

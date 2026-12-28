@@ -70,7 +70,7 @@ function connect({ hook = hookFrom('BITRIX_ADS_WEBHOOK'), post = (url, body) => 
     if (bad) throw new Error(`Битрикс: ${bad.error}`);
     return [first, ...rest].flatMap(r => r.data || []);
   }
-  return { batch, one, list, all, scopes: async () => (await send('scope', {})).result || [] };
+  return { batch, one, list, all, scopes: async () => (await send('scope', {})).result || [], admin: async () => (await send('profile', {})).result?.ADMIN === true };
 }
 
 const FIELDS = ['ID', 'DATE_CREATE', 'DATE_MODIFY', 'SOURCE_ID', 'STAGE_ID', 'STAGE_SEMANTIC_ID', 'CATEGORY_ID', 'CONTACT_ID', 'OPPORTUNITY', 'MOVED_TIME'];

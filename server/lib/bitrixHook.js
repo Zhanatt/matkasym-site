@@ -18,4 +18,8 @@ function hookFrom(name) {
   return hook;
 }
 
-module.exports = { cleanHook, hookFrom };
+// Отпечаток прежнего ключа: он лежал в открытом репозитории, и вписать его на Render ещё раз нельзя
+const LEAKED = 'fc2bc3772f4affc3';
+const isLeaked = hook => require('crypto').createHash('sha256').update(cleanHook(hook).split('/').at(-2) || '').digest('hex').slice(0, 16) === LEAKED;
+
+module.exports = { cleanHook, hookFrom, isLeaked };

@@ -50,7 +50,7 @@ export function Sources({ live, children }) {
           {row('Meta, расход', k?.spend, work(live.meta, s.meta))}
           {s.rate && <tr><td><i className={`ads-dot${s.rate.error ? '' : ' is-ok'}`} />Курс доллара</td><td>{s.rate.rate ? `${String(s.rate.rate).replace('.', ',')} сом на ${day(s.rate.date)}` : s.rate.error}</td></tr>}
         </tbody></table>
-        {k && !k.site.ok && <p className="ads-muted">Пока ключа «Заявки сайта» нет, заявки уходят в Битрикс по прежнему ключу. Удалять его рано.</p>}
+        {k && !k.site.ok && <p className="ads-muted">Без ключа «Заявки сайта» заявки с сайта не попадают в Битрикс.</p>}
         {k && <p className="ads-muted">Ключи проверены {time(k.at)}. Сами значения здесь не показываются.</p>}
         {[...s.bitrix.notes, ...s.meta.notes].map(n => <p key={n} className="ads-muted">{n}</p>)}
         {children}
