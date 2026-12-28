@@ -13,8 +13,7 @@ const userSchema = new mongoose.Schema({
   },
   favorites:  [{ type: mongoose.Schema.Types.ObjectId, ref: 'Product' }],
   // purchaser — Закупщик: обрабатывает заявки на заказ товара, ставит цену закупки и дату поставки
-  // designer  — Дизайнер: публикует и редактирует товары, видит все вкладки; сеты за ним закреплены
-  //             отдельными карточками на странице «Фронтмены и дизайнеры» (Frontman с kind='designer')
+  // designer  — Дизайнер: публикует и редактирует товары, видит все вкладки. Права даёт только эта роль
   // konstruktor — Конструктор: в Продакт матрице видит «Каталог» (на чтение) и «Чертежи»
   //             (свои + чужие через список конструкторов). Чертежи, кроме конструкторов,
   //             видит только владелец.
@@ -26,7 +25,7 @@ const userSchema = new mongoose.Schema({
   telegramChatId: { type: String, default: '' },
   canViewUsers: { type: Boolean, default: false },
   canSetBufferStock: { type: Boolean, default: false }, // может менять буферный запас
-  canOrderProducts: { type: Boolean, default: false }, // видит инбокс заявок фронтменов на заказ товаров
+  canOrderProducts: { type: Boolean, default: false }, // прежний инбокс заявок на заказ товаров; страницы больше нет
   // Ведёт запуск нового товара: контент → дизайн → публикация → результат поста (Зайнагуль)
   canManageContent: { type: Boolean, default: false },
   // Таргетолог: получает задачу на рекламу тестового товара и заполняет её результат (Байэл)

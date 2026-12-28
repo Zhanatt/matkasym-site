@@ -1,7 +1,6 @@
 import { useState, useEffect, useRef } from 'react';
 import { NavLink, Outlet, useNavigate, useLocation, Navigate } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
-import { FrontmenProvider } from '../../context/FrontmenContext';
 import { adminStats, adminGetNewsUnread, adminGetTelegramLink, adminUnlinkTelegram, adminGetReceiveAlertsCount, adminGetTechRequestCount, adminStockFeedWaiting } from '../../api';
 import { canEnterAdmin, KONSTRUKTOR, DRAWING_ROLES, STOCK_FEED_ROLES, SORT_ROLES, AD_REPORT_ROLES, canOpenStockFeed, konstruktorCanOpen, supplyHome } from '../../constants/roles';
 import './Admin.css';
@@ -127,7 +126,6 @@ export default function AdminLayout() {
   const close = () => setSidebarOpen(false);
 
   return (
-    <FrontmenProvider>
     <div className="admin-shell">
 
       {/* Mobile top bar */}
@@ -260,6 +258,5 @@ export default function AdminLayout() {
         </div>
       </main>
     </div>
-    </FrontmenProvider>
   );
 }

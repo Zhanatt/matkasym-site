@@ -1,6 +1,7 @@
 const { Schema, model } = require('mongoose');
 
 const FrontmanSchema = new Schema({
+  // На сайте с 28.12.2026 не показывается и прав не даёт, записи хранятся.
   // Одна коллекция на две роли: фронтмены (снимают контент) и дизайнеры
   // (ведут сеты). Различаются только kind — сеты, бренд и цвет общие.
   kind:      { type: String, enum: ['frontman', 'designer'], default: 'frontman' },

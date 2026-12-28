@@ -3,7 +3,6 @@ import { createPortal } from 'react-dom';
 import { isTubes, pipesLabel } from '../../utils/tubes';
 import { useSearchParams } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
-import { useFrontmen } from '../../context/FrontmenContext';
 import AdminProductModal from './AdminProductModal';
 import {
   adminGetFacets, adminGetProducts,
@@ -188,10 +187,6 @@ const SET_SUB_ITEMS = {
   'onuguu-set':  ['Лазер', 'Гибка', 'Сварка', 'Труборез', 'Покраска'],
   'dayar-tutuk': ['Трубопрокат'],
 };
-
-// Фронтмены и дизайнеры ведут сеты направления — раскладывать их по каналам
-// продаж больше не нужно: кто это, видно по привязанному аккаунту.
-const FRONTMAN_COLOR = '#3463A3';
 
 
 // Порядок карточек внутри конкретной категории. Обычный (без записи здесь) —
@@ -634,7 +629,7 @@ function slugify(name) {
     .replace(/-+/g, '-');
 }
 
-function BrandSection({ brandKey, sets, accent, subItems = {}, autoOpenSet, onOpenCatalog, onCloseCatalog, frontmen, productCount = 0, stockStats = null }) {
+function BrandSection({ brandKey, sets, accent, subItems = {}, autoOpenSet, onOpenCatalog, onCloseCatalog, productCount = 0, stockStats = null }) {
   const country = useCountry();
   const switchCountry = useCountrySwitch();
   const [editing, setEditing]     = useState(false);
@@ -722,17 +717,6 @@ function BrandSection({ brandKey, sets, accent, subItems = {}, autoOpenSet, onOp
         .filter(s => !mine.has(s.key))
         .map(s => ({ brandKey: b.key, key: s.key, label: s.label || toTitle(s.key) })));
   }, [allBrands, customSets, brandKey]);
-
-  const getFrontmenForSet = slug =>
-    frontmen.filter(f =>
-      (f.kind || 'frontman') === 'frontman' &&
-      f.brand === brandKey && f.sets?.includes(slug)
-    );
-
-  // Дизайнеры ведут сеты без привязки к каналу продаж — отдельная колонка справа
-  const getDesignersForSet = slug =>
-    frontmen.filter(f => f.kind === 'designer' && f.brand === brandKey && f.sets?.includes(slug));
-  const DESIGNER_COLOR = '#be185d';
 
   // Sets come from DB (customSets), sorted by order field
   const allSets = useMemo(() => {
@@ -1020,25 +1004,6 @@ function BrandSection({ brandKey, sets, accent, subItems = {}, autoOpenSet, onOp
         </div>
       )}
 
-      {/* Заголовки колонок */}
-      {!isMobile && (
-        <div style={{ display: 'flex', alignItems: 'center', marginBottom: 8, paddingLeft: 200 }}>
-          {[{ label: 'Фронтмены', color: FRONTMAN_COLOR }, { label: 'Дизайнеры', color: DESIGNER_COLOR }].map(col => (
-            <div key={col.label} style={{
-              flex: 1,
-              textAlign: 'center',
-              fontSize: 10,
-              fontWeight: 700,
-              color: col.color,
-              textTransform: 'uppercase',
-              letterSpacing: 0.5,
-            }}>
-              {col.label}
-            </div>
-          ))}
-        </div>
-      )}
-
       {/* Sets list */}
       <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
         {displaySets.map((slug, i) => {
@@ -1183,47 +1148,6 @@ function BrandSection({ brandKey, sets, accent, subItems = {}, autoOpenSet, onOp
                 </>
               )}
 
-              {/* Колонки: кто ведёт сет */}
-              {!isMobile && !editing && (
-                <div style={{ display: 'flex', flex: 1, marginLeft: 8 }}>
-                  <div style={{ flex: 1, display: 'flex', flexWrap: 'wrap', gap: 4, justifyContent: 'center', minHeight: 20 }}>
-                    {getFrontmenForSet(slug).map(f => (
-                      <span key={f._id} style={{
-                        fontSize: 10,
-                        fontWeight: 600,
-                        color: f.color || FRONTMAN_COLOR,
-                        background: `${f.color || FRONTMAN_COLOR}15`,
-                        padding: '2px 6px',
-                        borderRadius: 4,
-                        whiteSpace: 'nowrap',
-                      }}>
-                        {f.name}
-                      </span>
-                    ))}
-                    {getFrontmenForSet(slug).length === 0 && (
-                      <span style={{ fontSize: 10, color: '#ddd' }}>—</span>
-                    )}
-                  </div>
-
-                  {/* Дизайнеры сета */}
-                  <div style={{ flex: 1, display: 'flex', flexWrap: 'wrap', gap: 4, justifyContent: 'center', minHeight: 20 }}>
-                    {getDesignersForSet(slug).map(d => (
-                      <span key={d._id} style={{
-                        fontSize: 10,
-                        fontWeight: 600,
-                        color: d.color || DESIGNER_COLOR,
-                        background: `${d.color || DESIGNER_COLOR}15`,
-                        padding: '2px 6px',
-                        borderRadius: 4,
-                        whiteSpace: 'nowrap',
-                      }}>{d.name}</span>
-                    ))}
-                    {getDesignersForSet(slug).length === 0 && (
-                      <span style={{ fontSize: 10, color: '#ddd' }}>—</span>
-                    )}
-                  </div>
-                </div>
-              )}
             </div>
 
             {subsFor(slug) && (
@@ -3401,7 +3325,6 @@ export default function AdminSets() {
   const [sets, setSets]     = useState({});
   const [loading, setLoad]  = useState(true);
   const [searchParams, setSearchParams] = useSearchParams();
-  const { frontmen } = useFrontmen();
   const [country, setCountry] = useState(() => localStorage.getItem('adminSetsCountry') || 'KG');
 
   useEffect(() => { localStorage.setItem('adminSetsCountry', country); }, [country]);
@@ -3499,7 +3422,6 @@ export default function AdminSets() {
                     autoOpenSet={urlBrand === key ? urlSet : null}
                     onOpenCatalog={handleOpenCatalog}
                     onCloseCatalog={handleCloseCatalog}
-                    frontmen={frontmen}
                     productCount={brandCounts[key] || 0}
                     stockStats={brandStats[key] || null}
                   />

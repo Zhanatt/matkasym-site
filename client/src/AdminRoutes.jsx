@@ -14,7 +14,6 @@ import AdminProductView   from './pages/admin/AdminProductView';
 import AdminSets          from './pages/admin/AdminSets';
 import AdminDrawings      from './pages/admin/AdminDrawings';
 import AdminSiteChanges   from './pages/admin/AdminSiteChanges';
-import AdminFrontmen      from './pages/admin/AdminFrontmen';
 import AdminSuppliers     from './pages/admin/AdminSuppliers';
 import AdminOutOfStock    from './pages/admin/AdminOutOfStock';
 import AdminBufferStock   from './pages/admin/AdminBufferStock';
@@ -63,13 +62,13 @@ export default function AdminRoutes() {
             для 1С. Обёртка без своего пути — адреса страниц не меняются. */}
         <Route element={<AdminCatalogLayout />}>
           <Route path="sets" element={<AdminSets />} />
-          <Route path="sets/frontmen" element={<AdminFrontmen />} />
           <Route path="all-catalog"  element={<AdminAllCatalog />} />
           <Route path="nomenclature" element={<AdminNomenclature />} />
           <Route path="no-set"       element={<AdminNoSet />} />
         </Route>
-        {/* Прежний адрес живёт: на него есть ссылки и закладки. */}
-        <Route path="frontmen" element={<Navigate to="/admin/sets/frontmen" replace />} />
+        {/* Страницы «Фронтмены и дизайнеры» больше нет: старые ссылки и закладки ведут в каталог. */}
+        <Route path="sets/frontmen" element={<Navigate to="/admin/sets" replace />} />
+        <Route path="frontmen" element={<Navigate to="/admin/sets" replace />} />
 
 
         <Route path="users" element={<AdminUsers />} />

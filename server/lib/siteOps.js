@@ -222,7 +222,8 @@ async function productLink(ids) {
 async function normalizeViewPath(path) {
   const v = String(path || '').trim();
   const m = v.match(/^\/admin\/sets\/([^/?#]+)\/?(?:[?#].*)?$/);
-  if (!m || m[1] === 'frontmen') return v;
+  if (!m) return v;
+  if (m[1] === 'frontmen') return '/admin/sets';   // такой страницы больше нет
   const set = decodeURIComponent(m[1]);
   const b = await Brand.findOne({ 'sets.key': set }, { key: 1 }).lean();
   const p = b ? null : await Product.findOne({ set }, { brand: 1 }).lean();

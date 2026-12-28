@@ -9,11 +9,9 @@ const StockLog     = require('../models/StockLog');
 const PriceLog     = require('../models/PriceLog');
 const ProductLog   = require('../models/ProductLog');
 const CategorySpec = require('../models/CategorySpec');
-const Frontman     = require('../models/Frontman');
 const Supplier     = require('../models/Supplier');
 const PhotoLog     = require('../models/PhotoLog');
 const ReceiveAlert = require('../models/ReceiveAlert');
-const Feedback     = require('../models/Feedback');
 const TechRequest  = require('../models/TechRequest');
 const { COMPANY_REQUIRED } = require('../models/TechRequest');
 const LoginLog     = require('../models/LoginLog');
@@ -249,7 +247,7 @@ router.get('/stats', async (req, res) => {
     // banned — бывшие сотрудники админки, их тоже считаем в общем списке пользователей
     const adminRoles = [...ADMIN_ROLES, 'banned'];
 
-    const [products, outOfStock, brands, users, usersOnline, pending, discontinued, illiquid, frontmen, noSet, noCat, unsorted] = await Promise.all([
+    const [products, outOfStock, brands, users, usersOnline, pending, discontinued, illiquid, noSet, noCat, unsorted] = await Promise.all([
       Product.countDocuments(),
       Product.countDocuments({ inStock: false }),
       Brand.countDocuments(),
@@ -258,7 +256,6 @@ router.get('/stats', async (req, res) => {
       User.countDocuments({ isPending: true }),
       Product.countDocuments({ productStatus: 'discontinued' }),
       Product.countDocuments({ category: 'Неликвид' }),
-      Frontman.countDocuments(),
       // Товары без сета: в каталог по сетам они не попадают, поэтому их не видно
       // и о них забывают. Считаем, чтобы вывести предупреждение на дашборд.
       Product.countDocuments(NO_SET_FILTER),
@@ -268,7 +265,7 @@ router.get('/stats', async (req, res) => {
       Product.countDocuments(NO_CAT_FILTER),
       Product.countDocuments(UNSORTED_FILTER),
     ]);
-    res.json({ products, outOfStock, brands, users, usersOnline, pending, discontinued, illiquid, frontmen, noSet, noCat, unsorted });
+    res.json({ products, outOfStock, brands, users, usersOnline, pending, discontinued, illiquid, noSet, noCat, unsorted });
   } catch (e) {
     res.status(500).json({ error: mongoErr(e) });
   }
@@ -1357,42 +1354,6 @@ router.delete('/category-specs/:category/:key', protect, editor, async (req, res
       { new: true }
     );
     res.json(doc?.customSpecs || []);
-  } catch (e) { res.status(500).json({ error: mongoErr(e) }); }
-});
-
-// ── Frontmen ──────────────────────────────────────────────────────────────────
-
-// GET /api/admin/frontmen?brand=xxx
-router.get('/frontmen', protect, viewer, async (req, res) => {
-  try {
-    const q = req.query.brand ? { brand: req.query.brand } : {};
-    const list = await Frontman.find(q).populate('userId', 'name email').sort({ order: 1, createdAt: 1 });
-    res.json(list);
-  } catch (e) { res.status(500).json({ error: mongoErr(e) }); }
-});
-
-// POST /api/admin/frontmen
-router.post('/frontmen', protect, editor, async (req, res) => {
-  try {
-    const fm = await Frontman.create(req.body);
-    res.status(201).json(fm);
-  } catch (e) { res.status(400).json({ error: mongoErr(e) }); }
-});
-
-// PATCH /api/admin/frontmen/:id
-router.patch('/frontmen/:id', protect, editor, async (req, res) => {
-  try {
-    const fm = await Frontman.findByIdAndUpdate(req.params.id, req.body, { new: true });
-    if (!fm) return res.status(404).json({ error: 'Не найден' });
-    res.json(fm);
-  } catch (e) { res.status(400).json({ error: mongoErr(e) }); }
-});
-
-// DELETE /api/admin/frontmen/:id
-router.delete('/frontmen/:id', protect, editor, async (req, res) => {
-  try {
-    await Frontman.findByIdAndDelete(req.params.id);
-    res.json({ ok: true });
   } catch (e) { res.status(500).json({ error: mongoErr(e) }); }
 });
 
@@ -3639,210 +3600,6 @@ router.delete('/news/:id', editor, async (req, res) => {
     await News.findByIdAndDelete(req.params.id);
     res.json({ ok: true });
   } catch (e) { res.status(500).json({ message: e.message }); }
-});
-
-// ══════════════════════════════════════════════════════════════════════════════
-// FEEDBACK — обратная связь от фронтменов
-// ══════════════════════════════════════════════════════════════════════════════
-
-// GET /api/admin/feedback — список всех заявок
-router.get('/feedback', async (req, res) => {
-  try {
-    const { status, priority, frontman, product, limit = 50, skip = 0 } = req.query;
-    const filter = {};
-    if (status) filter.status = status;
-    if (priority) filter.priority = priority;
-    if (frontman) filter.frontman = frontman;
-    if (product) filter.product = product;
-
-    const [feedbacks, total, newCount] = await Promise.all([
-      Feedback.find(filter)
-        .populate('product', 'name fullName sku images')
-        .populate('frontman', 'name phone channel')
-        .populate('assignedTo', 'name email')
-        .sort({ createdAt: -1 })
-        .skip(Number(skip))
-        .limit(Number(limit)),
-      Feedback.countDocuments(filter),
-      Feedback.countDocuments({ status: 'new' })
-    ]);
-
-    res.json({ feedbacks, total, newCount });
-  } catch (e) { res.status(500).json({ error: e.message }); }
-});
-
-// GET /api/admin/feedback/count — счётчик новых заявок (для бейджа в меню)
-router.get('/feedback/count', async (req, res) => {
-  try {
-    const newCount = await Feedback.countDocuments({ status: 'new' });
-    const inProgressCount = await Feedback.countDocuments({ status: 'in_progress' });
-    res.json({ newCount, inProgressCount, total: newCount + inProgressCount });
-  } catch (e) { res.status(500).json({ error: e.message }); }
-});
-
-// GET /api/admin/feedback/:id — одна заявка
-router.get('/feedback/:id', async (req, res) => {
-  try {
-    const feedback = await Feedback.findById(req.params.id)
-      .populate('product', 'name fullName sku images productStatus improvementHistory')
-      .populate('frontman', 'name phone channel sets brand')
-      .populate('assignedTo', 'name email')
-      .populate('comments.author', 'name email')
-      .populate('resolution.resolvedBy', 'name email');
-
-    if (!feedback) return res.status(404).json({ error: 'Заявка не найдена' });
-    res.json(feedback);
-  } catch (e) { res.status(500).json({ error: e.message }); }
-});
-
-// POST /api/admin/feedback — создать заявку (от фронтмена)
-router.post('/feedback', async (req, res) => {
-  try {
-    const { productId, frontmanId, type, priority, problem, alternatives } = req.body;
-
-    if (!productId || !frontmanId || !type || !problem?.description) {
-      return res.status(400).json({ error: 'Не все обязательные поля заполнены' });
-    }
-
-    const feedback = await Feedback.create({
-      product: productId,
-      frontman: frontmanId,
-      type,
-      priority: priority || 'medium',
-      problem: {
-        description: problem.description,
-        media: problem.media || []
-      },
-      alternatives: {
-        description: alternatives?.description || '',
-        media: alternatives?.media || []
-      },
-      statusHistory: [{ from: null, to: 'new', changedBy: req.user._id }]
-    });
-
-    const populated = await Feedback.findById(feedback._id)
-      .populate('product', 'name fullName sku images')
-      .populate('frontman', 'name phone channel');
-
-    res.status(201).json(populated);
-  } catch (e) { res.status(500).json({ error: e.message }); }
-});
-
-// PATCH /api/admin/feedback/:id — обновить заявку (статус, решение, комментарий)
-router.patch('/feedback/:id', editor, async (req, res) => {
-  try {
-    const feedback = await Feedback.findById(req.params.id);
-    if (!feedback) return res.status(404).json({ error: 'Заявка не найдена' });
-
-    const { status, resolution, comment, assignedTo, deadline, startedAt, improvementSpec } = req.body;
-    const oldStatus = feedback.status;
-
-    // Обновляем assignedTo
-    if (assignedTo !== undefined) {
-      feedback.assignedTo = assignedTo || null;
-    }
-
-    // Обновляем deadline
-    if (deadline !== undefined) {
-      feedback.deadline = deadline || null;
-    }
-
-    // Обновляем startedAt
-    if (startedAt !== undefined) {
-      feedback.startedAt = startedAt || null;
-    }
-
-    // Обновляем техлист
-    if (improvementSpec) {
-      feedback.improvementSpec = {
-        description: improvementSpec.description || '',
-        media: improvementSpec.media || [],
-        createdAt: new Date(),
-        createdBy: req.user._id,
-      };
-    }
-
-    // Добавляем комментарий
-    if (comment) {
-      feedback.comments.push({
-        author: req.user._id,
-        authorName: req.user.name,
-        text: comment
-      });
-    }
-
-    // Меняем статус
-    if (status && status !== oldStatus) {
-      feedback.status = status;
-      feedback.statusHistory.push({
-        from: oldStatus,
-        to: status,
-        changedBy: req.user._id
-      });
-
-      // Если статус "в работе" — записываем startedAt
-      if (status === 'in_progress' && !feedback.startedAt) {
-        feedback.startedAt = new Date();
-      }
-
-      // Если статус "на улучшении" — проверяем наличие техлиста
-      if (status === 'improvement') {
-        const hasSpec = feedback.improvementSpec?.description || improvementSpec?.description;
-        if (!hasSpec) {
-          return res.status(400).json({ error: 'Нельзя отправить на улучшение без техлиста' });
-        }
-        await Product.findByIdAndUpdate(feedback.product, {
-          productStatus: 'improvement'
-        });
-      }
-
-      // Если статус "решена" — сохраняем решение и добавляем в историю улучшений
-      if (status === 'resolved' && resolution) {
-        feedback.resolution = {
-          description: resolution.description || '',
-          media: resolution.media || [],
-          resolvedAt: new Date(),
-          resolvedBy: req.user._id
-        };
-
-        // Возвращаем продукту статус "for_sale" и добавляем в историю
-        const product = await Product.findById(feedback.product);
-        if (product) {
-          product.productStatus = 'for_sale';
-          product.improvementHistory = product.improvementHistory || [];
-          product.improvementHistory.push({
-            feedbackId: feedback._id,
-            date: new Date(),
-            resolvedBy: req.user._id,
-            resolvedByName: req.user.name,
-            problem: feedback.problem.description,
-            solution: resolution.description || '',
-            beforeMedia: feedback.problem.media || [],
-            afterMedia: resolution.media || []
-          });
-          await product.save();
-        }
-      }
-    }
-
-    await feedback.save();
-
-    const populated = await Feedback.findById(feedback._id)
-      .populate('product', 'name fullName sku images productStatus')
-      .populate('frontman', 'name phone channel')
-      .populate('assignedTo', 'name email')
-      .populate('comments.author', 'name email');
-
-    res.json(populated);
-  } catch (e) { res.status(500).json({ error: e.message }); }
-});
-
-// DELETE /api/admin/feedback/:id — удалить заявку
-router.delete('/feedback/:id', admin, async (req, res) => {
-  try {
-    await Feedback.findByIdAndDelete(req.params.id);
-    res.json({ ok: true });
-  } catch (e) { res.status(500).json({ error: e.message }); }
 });
 
 // ══════════════════════════════════════════════════════════════════════════════
