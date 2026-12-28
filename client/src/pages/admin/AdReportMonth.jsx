@@ -5,7 +5,7 @@ const title = m => `${TITLES[+m.slice(5) - 1]} ${m.slice(0, 4)}`;
 const kgs = v => (v == null ? '—' : <>{int(Math.round(v))}&nbsp;<i>сом</i></>);
 
 /** Главное на странице: месяц, цена лида и ещё пять цифр. Всё только по клиентам с рекламы. */
-export default function AdReportMonth({ label, asOf, months, m, onPick }) {
+export default function AdReportMonth({ label, asOf, auto, months, m, onPick }) {
   const at = months.indexOf(m), go = i => onPick(months[i].month);
   const now = bishkek(asOf).slice(0, 7) === m.month, wait = m.leads == null ? null : m.leads - m.worked, none = m.sold > 0 && m.noSum >= m.sold;
   return (
@@ -15,7 +15,7 @@ export default function AdReportMonth({ label, asOf, months, m, onPick }) {
         <h2>{title(m.month)}</h2>
         <button aria-label="Следующий месяц" disabled={at >= months.length - 1} onClick={() => go(at + 1)}>›</button>
       </div>
-      <p className="ads-muted ads-month-note">{now ? `Цифры сняты ${stamp(asOf)}. Месяц ещё идёт.` : `Весь месяц. Данные на ${stamp(asOf)}.`} {m.note}</p>
+      <p className="ads-muted ads-month-note">{!now ? `Весь месяц. Данные на ${stamp(asOf)}.` : auto ? 'Месяц ещё идёт.' : `Цифры сняты ${stamp(asOf)}. Месяц ещё идёт.`} {m.note}</p>
       <div className="ads-card ads-price">
         <span>Цена одного лида</span>
         <b>{kgs(m.cost)}</b>

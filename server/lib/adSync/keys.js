@@ -1,0 +1,37 @@
+/**
+ * Какие ключи приняты, а каких не хватает. Владелец видит это на странице «Реклама»: ключи он вписывает на Render
+ * сам, а сами значения сервер никому не показывает.
+ */
+const { cleanHook } = require('../bitrixHook');
+const bitrix = require('./bitrix');
+const meta = require('./meta');
+
+const RIGHTS = { crm: 'CRM', imopenlines: 'Открытые линии' };
+
+async function hook(name, need) {
+  if (!process.env[name]) return { ok: false, text: 'Ключ не добавлен' };
+  const url = cleanHook(process.env[name]);
+  if (!url) return { ok: false, text: 'Это не адрес вебхука. Он начинается с https:// и содержит /rest/' };
+  try {
+    const has = (await bitrix.connect({ hook: url }).scopes()).map(String), missing = need.filter(s => !has.includes(s));
+    return missing.length ? { ok: false, text: `Ключ принят, но не хватает прав: ${missing.map(s => RIGHTS[s]).join(', ')}` } : { ok: true, text: 'Ключ принят' };
+  } catch (e) { return { ok: false, text: e instanceof bitrix.Busy ? 'Битрикс просит подождать, проверю позже' : `Битрикс ключ не принял. ${e.message}` }; }
+}
+
+async function ads(accounts) {
+  const api = meta.connect(); if (!api) return { ok: false, text: 'Ключ не добавлен' };
+  try {
+    const { rights, accounts: seen } = await api.access();
+    if (!rights.includes('ads_read')) return { ok: false, text: 'Ключ принят, но у него нет разрешения ads_read' };
+    const lost = accounts.filter(a => !seen.includes(a));
+    if (!seen.length) return { ok: false, text: 'Ключ принят, но системному пользователю не назначен ни один рекламный аккаунт' };
+    return lost.length ? { ok: false, text: `Ключ принят, но не назначены аккаунты: ${lost.map(a => `…${a.slice(-4)}`).join(', ')}` } : { ok: true, text: `Ключ принят, рекламных аккаунтов: ${seen.length}` };
+  } catch (e) { return { ok: false, text: `Meta ключ не приняла. ${e.message}` }; }
+}
+
+async function checkKeys(accounts = []) {
+  const [site, deals, spend] = [await hook('BITRIX_WEBHOOK', ['crm']), await hook('BITRIX_ADS_WEBHOOK', ['crm', 'imopenlines']), await ads(accounts)];
+  return { site, deals, spend, at: new Date() };
+}
+
+module.exports = { checkKeys };

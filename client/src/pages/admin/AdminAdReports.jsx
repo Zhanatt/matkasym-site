@@ -2,16 +2,19 @@ import { useState, useEffect, useCallback, useRef } from 'react';
 import { Navigate, useSearchParams } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
 import { AD_REPORT_ROLES, canSendAdReport } from '../../constants/roles';
-import { adminAdReports, adminAdReportSend } from '../../api';
+import { adminAdReports, adminAdReportSend, adminAdReportLive } from '../../api';
 import AdReportChart, { colorOf } from './AdReportChart';
 import AdReportPeriod from './AdReportPeriod';
 import AdReportMonth from './AdReportMonth';
+import { Fresh, NewAds, Sources } from './AdReportLive';
 import { readPeriod, countPeriod, countWon, pickMonth } from './adReportPeriod.mjs';
 import { usd, int, som, dm, day, stamp, bishkek } from './adReportFormat';
 import './AdReports.css';
 
 // «Реклама»: отчёты SHAAR, KYZMAT и HOME. Видят владелец и дизайнер, загружает только владелец: это проверяет сервер.
-// Цифр в коде нет: они приходят файлом через «Обновить цифры», считает их server/lib/adReports.js.
+// Цифр в коде нет. Сайт сам берёт их из Битрикса и Meta (server/lib/adSync), а пока это не включено, показывает
+// последний загруженный файл. Считает в обоих случаях server/lib/adReports.js.
+const ASK = 45e3;   // раз в столько спрашиваем, нет ли новых цифр
 
 export default function AdminAdReports() {
   const { user } = useAuth();
@@ -22,34 +25,57 @@ export default function AdminAdReports() {
 function Page({ canSend }) {
   const [list, setList]   = useState(null);
   const [error, setError] = useState('');
+  const [live, setLive]   = useState(null);
   const [params, setParams] = useSearchParams();
+  const shown = useRef('');                          // какие цифры сейчас на экране
 
   const load = useCallback(() => adminAdReports()
     .then(r => { setList(r.data); setError(''); })
     .catch(() => setError('Не удалось загрузить отчёты. Обновите страницу.')), []);
-  useEffect(() => { load(); }, [load]);
+  // Свежие цифры подтягиваем сами. Пока вкладка не на экране, не спрашиваем: вернулись — спросим сразу
+  const ask = useCallback(() => {
+    if (document.hidden) return;
+    adminAdReportLive().then(({ data }) => {
+      setLive(data);
+      const v = `${data.on} ${JSON.stringify(data.v)}`;
+      if (shown.current && shown.current !== v) load();
+      shown.current = v;
+    }).catch(() => {});                               // сеть моргнула — на экране остаются прошлые цифры и их время
+  }, [load]);
+  useEffect(() => {
+    load(); ask();
+    const t = setInterval(ask, ASK);
+    document.addEventListener('visibilitychange', ask);
+    return () => { clearInterval(t); document.removeEventListener('visibilitychange', ask); };
+  }, [load, ask]);
 
   const now = list?.find(r => r.brand === params.get('report')) || list?.[0];
   // Выбранная дата остаётся при переходе между вкладками
   const go = change => setParams(was => { const p = new URLSearchParams(was); for (const [k, x] of Object.entries(change)) x === 'all' ? p.delete(k) : p.set(k, x); return p; }, { replace: true });
   const pick = brand => go({ report: brand });
+  const upload = <Upload onDone={brand => { if (brand) pick(brand); load(); ask(); }} />;
+  // Цифры не менялись, а проверены только что: время показываем последнее
+  const asOf = r => (r.auto && live?.on ? [live.bitrix.at, live.meta.at].filter(Boolean).sort()[0] || r.asOf : r.asOf);
   const today = bishkek(Date.now()).slice(0, 10), period = readPeriod(params.get('period'), today);
 
   return (
     <div className="ads-page">
       <div className="ads-top">
         <h1 className="admin-page-title">Реклама</h1>
-        {canSend && <Upload onDone={brand => { pick(brand); load(); }} />}
+        {canSend && !live?.on && upload}
       </div>
+      {live?.on && <Fresh live={live} />}
+      {canSend && live?.setup?.fresh.length > 0 && <NewAds list={live.setup.fresh} onDone={data => { setLive(data); load(); }} />}
       {error && <div className="ads-error">{error}</div>}
       {!list && !error && <p className="ads-muted">Загружаю…</p>}
       {list && <>
         <div className="ads-tabs" role="tablist">
           {list.map(r => <button key={r.brand} role="tab" aria-selected={r === now} onClick={() => pick(r.brand)}>{r.label}</button>)}
         </div>
-        {now.view ? <Brand key={now.brand} r={now} asked={params.get('month')} today={today} period={period} open={params.has('period')} go={go} />
+        {now.view ? <Brand key={now.brand} r={{ ...now, asOf: asOf(now) }} asked={params.get('month')} today={today} period={period} open={params.has('period')} go={go} />
           : <div className="ads-card ads-empty"><b>Отчёт {now.label} готовится</b><span>Он появится здесь, когда загрузят цифры.</span></div>}
       </>}
+      {canSend && live?.setup && <Sources live={live}>{live.on && upload}</Sources>}
     </div>
   );
 }
@@ -58,10 +84,10 @@ function Page({ canSend }) {
 function Brand({ r, asked, today, period, open, go }) {
   const months = r.view.months, m = pickMonth(months, asked, today);
   return <>
-    {m && <AdReportMonth label={r.label} asOf={r.asOf} months={months} m={m} onPick={month => go({ month })} />}
+    {m && <AdReportMonth label={r.label} asOf={r.asOf} auto={r.auto} months={months} m={m} onPick={month => go({ month })} />}
     <details className="ads-all" open={open || !m}>
       <summary>Подробнее: по дням, ролики, все продажи</summary>
-      <Report label={r.label} asOf={r.asOf} v={r.view} period={period} onPeriod={x => go({ period: x })} />
+      <Report label={r.label} asOf={r.asOf} auto={r.auto} v={r.view} period={period} onPeriod={x => go({ period: x })} />
     </details>
   </>;
 }
@@ -84,12 +110,22 @@ function Upload({ onDone }) {
   const choose = async e => { const f = e.target.files?.[0]; e.target.value = ''; if (f) { setFile(null); send(await f.text(), true); } };
 
   const c = file?.check;
-  const rows = c && [['Потратили', 'spent', usd], ['Написали', 'people', int], ['Попал в Битрикс', 'deals', int]];
+  const rows = c && !c.rules && [['Потратили', 'spent', usd], ['Написали', 'people', int], ['Попал в Битрикс', 'deals', int]];
   return <>
     <button className="ads-btn" disabled={busy} onClick={() => input.current.click()}>{busy ? 'Проверяю…' : 'Обновить цифры'}</button>
     <input ref={input} type="file" accept=".json,application/json" hidden onChange={choose} />
     {error && <div className="ads-error ads-wide">{error}</div>}
-    {c && (
+    {c?.rules && (
+      <div className="ads-card ads-wide">
+        <h2>Правила рекламы</h2>
+        <p>Считать с {day(c.since)}. Объявлений: {c.ads}, постов: {c.posts}, фраз: {c.texts}. {c.live ? 'Автообновление включится.' : 'Страница пока останется на загруженных цифрах.'}</p>
+        <div className="ads-row">
+          <button className="ads-btn ads-btn--main" disabled={busy} onClick={() => send(file.text, false)}>Сохранить</button>
+          <button className="ads-btn" disabled={busy} onClick={() => setFile(null)}>Отмена</button>
+        </div>
+      </div>
+    )}
+    {c && !c.rules && (
       <div className="ads-card ads-wide">
         <h2>{c.label}: данные на {stamp(c.now.asOf)}</h2>
         <table className="ads-table">
@@ -106,7 +142,7 @@ function Upload({ onDone }) {
   </>;
 }
 
-function Report({ label, asOf, v, period, onPeriod }) {
+function Report({ label, asOf, auto, v, period, onPeriod }) {
   const now = countPeriod(v, period), t = now.total, all = period.key === 'all', whole = v.total;
   const on = now.ads.filter(x => x.a.active), off = now.ads.filter(x => !x.a.active);
   const won = countWon(v, period, bishkek(asOf).slice(0, 10));
@@ -150,6 +186,7 @@ function Report({ label, asOf, v, period, onPeriod }) {
     {v.note && (
       <section className="ads-card ads-ask">
         <h2>Что нужно от вас{tag}</h2>
+        {auto && <p className="ads-muted">Записано {day(v.note.date)}, само не обновляется.</p>}
         <ol className="ads-list">{v.note.ask.map(s => <li key={s}>{s}</li>)}</ol>
         <Fold title="Что делаем"><ul className="ads-list">{v.note.doing.map(s => <li key={s}>{s}</li>)}</ul></Fold>
       </section>

@@ -86,6 +86,8 @@ app.get(['/api/cron/tick', '/api/telegram-queue/tick'], async (req, res) => {
     console.error('[stockBot] reminder failed:', e.message);
     return null;
   });
+  // «Реклама» догоняет то, что пропустила, пока сайт спал. Ответа не ждём: проход бывает дольше таймаута пинга
+  require('./lib/adSync').ping().catch(e => console.error('[adSync] ping failed:', e.message));
   res.json({ ok: true, shopReplies, feedSilence, stockReminder });
 });
 
@@ -260,6 +262,9 @@ mongoose
     // Меню команд бота: общее (вход в регистрацию конструктора) и меню чертежей владельцам
     require('./lib/drawingBot').setDefaultCommands()
       .catch(e => console.error('[drawingBot] setDefaultCommands:', e.message));
+
+    // «Реклама»: сделки из Битрикса, расход из Meta, курс (lib/adSync)
+    require('./lib/adSync').run();
 
     // Внутренний тик каждую минуту (пока сервис не спит).
     // Дублируется внешним cron-пингом /api/cron/tick для надёжности на Render free.

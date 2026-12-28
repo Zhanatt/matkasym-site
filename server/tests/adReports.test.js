@@ -17,7 +17,10 @@ const AdReport = {
   create: async d => { saved.push(JSON.parse(JSON.stringify({ ...d, _id: 'r' + saved.length }))); },
   deleteMany: async f => { saved = saved.filter(r => !f._id.$in.includes(r._id)); },
 };
-const models = { '../models/User': { findById: id => ({ select: async () => (id === 'нет' ? null : { _id: id, role: id, name: id }) }) }, '../models/AdReport': AdReport };
+// Автообновление проверяет adSync.test.js, здесь — только доступ и выбор между ним и файлом
+const auto = { on: false, views: new Map(), rules: null, picked: [] };
+const sync = { status: async owner => ({ on: auto.on, v: {}, ...(owner ? { setup: { keys: 'подробности' } } : {}) }), views: async () => auto.views, tick() {}, setRules: async r => { auto.rules = r; }, pick: async (...a) => { auto.picked.push(a); } };
+const models = { '../lib/adSync': sync, '../models/User': { findById: id => ({ select: async () => (id === 'нет' ? null : { _id: id, role: id, name: id }) }) }, '../models/AdReport': AdReport };
 const load = Module._load;
 Module._load = (id, parent, main) => (id in models ? models[id] : load(id, parent, main));
 const lib = require('../lib/adReports');
@@ -193,6 +196,21 @@ test('отчёты смотрят владелец и дизайнер, загр
   assert.equal(saved.length, 1);
   const ok = await ask('owner', 'GET');
   assert.deepEqual([ok.status, ok.cache, ok.json.map(r => [r.label, !!r.view])], [200, 'private, no-store', [['SHAAR', true], ['KYZMAT', false], ['HOME', false]]]);
+});
+
+test('автообновление: дизайнер видит свежесть без подробностей о ключах, решает и сравнивает только владелец', async () => {
+  saved = []; await ask('owner', 'POST', '', FILE());
+  assert.deepEqual([(await ask('designer', 'GET', '/live')).json.setup, (await ask('owner', 'GET', '/live')).json.setup.keys], [undefined, 'подробности']);
+  for (const role of ['editor', 'warehouse', 'user']) assert.equal((await ask(role, 'GET', '/live')).status, 403);
+  assert.deepEqual([(await ask('designer', 'GET', '/check')).status, (await ask('owner', 'GET', '/check')).status], [403, 200]);
+  const RULES = { kind: 'ad-rules', since: '2020-03-01', accounts: ['1'], ads: { 5: 'S|№1 Лейка' } };
+  assert.equal((await ask('designer', 'POST', '', RULES)).status, 403);
+  assert.deepEqual([(await ask('owner', 'POST', '?dryRun=1', RULES)).json.ads, auto.rules], [1, null]);
+  assert.equal((await ask('owner', 'POST', '', { ...RULES, since: 'x' })).status, 400); await ask('owner', 'POST', '', RULES);
+  assert.deepEqual([auto.rules.since, saved.length], ['2020-03-01', 1], 'правила — не отчёт, цифры на месте');
+  auto.on = true; auto.views = new Map([['shaar', { at: '2020-03-09T00:00:00Z', view: { auto: 1 } }]]);
+  const r = (await ask('designer', 'GET')).json[0]; assert.deepEqual([r.auto, r.asOf, r.view], [true, '2020-03-09T00:00:00Z', { auto: 1 }]);
+  auto.on = false; assert.equal((await ask('designer', 'GET')).json[0].auto, undefined);
 });
 
 test('проверка ничего не пишет; запись хранит прошлые обложки и не даёт откатиться назад', async () => {
