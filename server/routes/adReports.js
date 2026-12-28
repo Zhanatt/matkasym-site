@@ -20,9 +20,9 @@ router.get('/', async (req, res) => {
   try {
     const auto = (await sync.status()).on ? await sync.views() : new Map();
     res.json(await Promise.all(Object.entries(reports.BRANDS).map(async ([brand, label]) => {
-      const own = auto.get(brand); if (own) return { brand, label, asOf: own.at, view: own.view, auto: true };
+      const own = auto.get(brand); if (own) return { brand, label, asOf: own.at, view: reports.forPage(own.view), auto: true };
       const r = await latest(brand);
-      return { brand, label, ...(r ? pack(r) : { view: null }) };
+      return { brand, label, ...(r ? { asOf: r.asOf, view: reports.forPage(pack(r).view) } : { view: null }) };
     })));
   } catch (e) { console.error('[adReports]', e); res.status(500).json({ error: 'Не удалось загрузить отчёты' }); }
 });
