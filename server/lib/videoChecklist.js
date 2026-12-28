@@ -2,8 +2,9 @@
  * Видео (/admin/video): таблица «товар × день». Слева товары Маткасыма по сетам, справа дни месяца, галочка — в этот день сняли видео.
  * Ничего не считаем и не планируем: галочки смотрят сами. Отмечают все, кому открыта админка.
  *
- * Галочка — запись VideoDay (товар + день по Бишкеку, кто поставил). Снять галочку — удалить запись.
- * Product.hasVideo («видео есть») держим в ладу: есть хоть одна галочка или прежняя отметка — true. Второго признака не заводить:
+ * Знак в ячейке — запись VideoDay (товар + день по Бишкеку, кто поставил): галочка «сняли» (kind 'shot') или кружок «план» (kind 'plan').
+ * В ячейке один знак: галочка поверх кружка его заменяет. План можно и на будущие дни, галочку — нет. Убрать знак — удалить запись.
+ * Product.hasVideo («видео есть») держим в ладу (кружки не в счёт): есть хоть одна галочка или прежняя отметка — true. Второго признака не заводить:
  * его переносит слияние дублей (lib/cardMerge.js). Прежние отметки (VideoMark до 28.12.2026 и выполненные VideoSchedule)
  * видны в своих днях как «старые»: их не снимают.
  * Цен и остатков числом здесь нет: список открыт всем ролям.
@@ -79,12 +80,12 @@ async function oldOf(ids) {
   return out;
 }
 
-/** Галочки месяца: { товар: { 'ГГГГ-ММ-ДД': { by, mine, old } } } */
+/** Знаки месяца: { товар: { 'ГГГГ-ММ-ДД': { by, mine, old, plan } } } */
 async function days(month, user) {
   if (!MONTH.test(String(month))) throw new Error('Неверный месяц');
   const from = `${month}-01`, to = `${month}-31`;
   const [ticks, old, home, products] = await Promise.all([
-    VideoDay.find({ day: { $gte: from, $lte: to } }, 'product day by byId').lean(),
+    VideoDay.find({ day: { $gte: from, $lte: to } }, 'product day kind by byId').lean(),
     oldOf(),
     twinsOf(),
     ownProducts({}, '_id maker isSupplied productStatus stock inStock isKit kitType'),
@@ -92,32 +93,42 @@ async function days(month, user) {
   const ok = new Set(products.map(p => String(p._id)));
   const out = {};
   const put = (id, day, x) => { if (!ok.has(id)) return; (out[id] = out[id] || {})[day] = out[id][day] || x; };
-  ticks.forEach(t => put(home.get(String(t.product)) || String(t.product), t.day, { by: t.by || '', mine: !!t.byId && t.byId === String(user?._id) }));
+  ticks.forEach(t => put(home.get(String(t.product)) || String(t.product), t.day, { by: t.by || '', mine: !!t.byId && t.byId === String(user?._id), ...(t.kind === 'plan' ? { plan: true } : {}) }));
   old.forEach((list, id) => list.forEach(o => o.day >= from && o.day <= to && put(id, o.day, { by: o.by, old: true })));
   return out;
 }
 
-/** Поставить или снять галочку. Ставит нужное значение, а не «наоборот»: двое нажали разом — останется одна галочка */
+const SHOT = { $ne: 'plan' };   // у старых записей поля нет — это галочки
+const view = (x, user) => (x ? { by: x.by || '', mine: x.byId === String(user._id), ...(x.kind === 'plan' ? { plan: true } : {}) } : null);
+
+/**
+ * Поставить или убрать знак: kind 'shot' — галочка, 'plan' — кружок. Ставит нужное значение, а не «наоборот»:
+ * двое нажали разом — останется один знак, первого. Убрать — только знак этого вида.
+ */
 async function tick(body, user) {
   const { id, day, done } = body || {};
-  if (!ID.test(String(id)) || !DAY.test(String(day)) || typeof done !== 'boolean') throw new Error('Неверная ячейка');
+  const kind = body?.kind ?? 'shot';
+  if (!ID.test(String(id)) || !DAY.test(String(day)) || typeof done !== 'boolean' || !['shot', 'plan'].includes(kind)) throw new Error('Неверная ячейка');
   if (Number.isNaN(Date.parse(day)) || dayOf(Date.parse(day)) !== day) throw new Error('Неверный день');
-  if (day > dayOf(Date.now())) throw new Error('Этот день ещё не наступил');
+  if (kind === 'shot' && done && day > dayOf(Date.now())) throw new Error('Этот день ещё не наступил — сюда можно поставить только план');
   const [p] = await ownProducts({ _id: id }, '_id hasVideo maker isSupplied productStatus stock inStock isKit kitType');
   if (!p) throw new Error('Этого товара уже нет в списке. Обновите страницу.');
+  const who = { by: user.name || user.email || '', byId: String(user._id) };
   if (done) {
-    try {
-      await VideoDay.updateOne({ product: p._id, day }, { $setOnInsert: { by: user.name || user.email || '', byId: String(user._id) } }, { upsert: true });
-    } catch (e) { if (e.code !== 11000) throw e; }   // второй нажал одновременно — галочка уже стоит
-    // timestamps: false — карточку не правили, «изменён» у неё не сдвигаем
-    await Product.updateOne({ _id: p._id, hasVideo: { $ne: true } }, { $set: { hasVideo: true } }, { timestamps: false });
+    // В ячейке был другой знак — меняем его на этот
+    const r = await VideoDay.updateOne({ product: p._id, day, kind: kind === 'plan' ? SHOT : 'plan' }, { $set: { kind, ...who } });
+    if (!r?.modifiedCount) {
+      try {
+        await VideoDay.updateOne({ product: p._id, day }, { $setOnInsert: { kind, ...who } }, { upsert: true });
+      } catch (e) { if (e.code !== 11000) throw e; }   // второй нажал одновременно — знак уже стоит
+    }
   } else {
-    await VideoDay.deleteOne({ product: p._id, day });
-    const left = await VideoDay.countDocuments({ product: p._id }) || (await oldOf([p._id])).size;
-    if (!left) await Product.updateOne({ _id: p._id, hasVideo: true }, { $set: { hasVideo: false } }, { timestamps: false });
+    await VideoDay.deleteOne({ product: p._id, day, kind: kind === 'plan' ? 'plan' : SHOT });
   }
-  const x = await VideoDay.findOne({ product: p._id, day }, 'by byId').lean();
-  return { id: String(p._id), day, tick: x ? { by: x.by || '', mine: x.byId === String(user._id) } : null };
+  // timestamps: false — карточку не правили, «изменён» у неё не сдвигаем
+  const shot = await VideoDay.countDocuments({ product: p._id, kind: SHOT }) || (await oldOf([p._id])).size;
+  await Product.updateOne({ _id: p._id, hasVideo: shot ? { $ne: true } : true }, { $set: { hasVideo: !!shot } }, { timestamps: false });
+  return { id: String(p._id), day, tick: view(await VideoDay.findOne({ product: p._id, day }, 'kind by byId').lean(), user) };
 }
 
 module.exports = { list, days, tick, isOwn, dayOf };

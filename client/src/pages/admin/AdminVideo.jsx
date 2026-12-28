@@ -4,7 +4,8 @@ import { errorText } from './stockUpload';
 import './SortPage.css';
 import './VideoPage.css';
 
-// Видео: таблица. Слева товары Маткасыма по сетам, справа дни месяца, в ячейке галочка — в этот день сняли видео.
+// Видео: таблица. Слева товары Маткасыма по сетам, справа дни месяца. В ячейке галочка — в этот день сняли видео,
+// или кружок — план снять в этот день. Что ставить, выбирают переключателем сверху.
 // Ничего не считаем: галочки смотрят сами. Открыт всем ролям админки, цен здесь нет. Правила — server/lib/videoChecklist.js.
 
 const SAVED = 'video_filters';
@@ -18,7 +19,8 @@ const shift = (month, by) => { const [y, m] = month.split('-').map(Number), d = 
 const monthName = month => { const [y, m] = month.split('-').map(Number); const s = new Date(Date.UTC(y, m - 1, 1)).toLocaleDateString('ru', { month: 'long', year: 'numeric', timeZone: 'UTC' }); return s[0].toUpperCase() + s.slice(1).replace(' г.', ''); };
 const daysIn = month => { const [y, m] = month.split('-').map(Number), n = new Date(Date.UTC(y, m, 0)).getUTCDate();
   return Array.from({ length: n }, (_, i) => { const day = `${month}-${pad(i + 1)}`; return { day, n: i + 1, w: new Date(`${day}T00:00:00Z`).getUTCDay() }; }); };
-const saved = () => { try { return { brand: '', ...JSON.parse(localStorage.getItem(SAVED)) }; } catch { return { brand: '' }; } };
+const saved = () => { try { return { brand: '', mode: 'shot', ...JSON.parse(localStorage.getItem(SAVED)) }; } catch { return { brand: '', mode: 'shot' }; } };
+const date = day => day.split('-').reverse().join('.');
 
 export default function AdminVideo() {
   const [data, setData]   = useState(null);     // { today, brands, products }
@@ -91,18 +93,20 @@ export default function AdminVideo() {
     if (el && wrap.current) wrap.current.scrollLeft = Math.max(0, el.offsetLeft - wrap.current.clientWidth / 2);
   }, [month, data]);
 
-  const toggle = useCallback(async (p, day, was) => {
+  const toggle = useCallback(async (p, day, was, kind) => {
     const key = `${p.id}|${day}`;
     if (was?.old) return;
-    const done = !was;
-    if (was && !was.mine && !window.confirm(`Снять галочку?\n${p.name}\n${day.split('-').reverse().join('.')}${was.by ? `, поставил(а): ${was.by}` : ''}`)) return;
+    const same = !!was && !!was.plan === (kind === 'plan');
+    const done = !same;
+    const what = was?.plan ? 'план' : 'галочку';
+    if (was && !was.mine && !window.confirm(`${same ? 'Убрать' : 'Заменить'} ${what}?\n${p.name}\n${date(day)}${was.by ? `, поставил(а): ${was.by}` : ''}`)) return;
     writing.current++;
     setBad('');
     setBusy(s => new Set(s).add(key));
     const put = v => setTicks(t => { const row = { ...(t[p.id] || {}) }; if (v) row[day] = v; else delete row[day]; return { ...t, [p.id]: row }; });
-    put(done ? { by: '', mine: true } : null);
+    put(done ? { by: '', mine: true, ...(kind === 'plan' ? { plan: true } : {}) } : null);
     try {
-      const { data: r } = await adminVideoTick(p.id, day, done);
+      const { data: r } = await adminVideoTick(p.id, day, kind, done);
       put(r.tick);
     } catch (e) {
       put(was || null);
@@ -129,9 +133,19 @@ export default function AdminVideo() {
         <div className="vt-month">
           <button type="button" aria-label="Прошлый месяц" onClick={() => setMonth(m => shift(m, -1))}>‹</button>
           <b>{month && monthName(month)}</b>
-          <button type="button" aria-label="Следующий месяц" disabled={!month || month >= today.slice(0, 7)} onClick={() => setMonth(m => shift(m, 1))}>›</button>
+          <button type="button" aria-label="Следующий месяц" disabled={!month || month >= shift(today.slice(0, 7), 12)} onClick={() => setMonth(m => shift(m, 1))}>›</button>
+        </div>
+        <div className="vt-mode" role="radiogroup" aria-label="Что ставить в ячейку">
+          {[['shot', 'Снято', 'Галочка: в этот день сняли видео'], ['plan', 'План', 'Кружок: в этот день планируем снять']].map(([k, text, hint]) => (
+            <button key={k} type="button" role="radio" aria-checked={f.mode === k} title={hint} className={f.mode === k ? 'is-on' : ''} onClick={() => change({ mode: k })}>
+              <i className={`vt-mark vt-mark-${k}`} aria-hidden="true">{k === 'shot' && <svg viewBox="0 0 24 24"><path d="M5 12.5l4.6 4.6L19 7.5" /></svg>}</i>{text}
+            </button>
+          ))}
         </div>
         <input className="sort-search vt-search" type="search" value={search} onChange={e => setSearch(e.target.value)} placeholder="Название или артикул" aria-label="Поиск по названию или артикулу" />
+      </div>
+      <div className="vt-legend">
+        {f.mode === 'plan' ? 'Ставите кружки «План» — можно и на будущие дни.' : 'Ставите галочки «Снято».'} Нажмите на свой знак ещё раз, чтобы убрать. Светлая галочка — прежняя отметка.
       </div>
       {bad && <div className="vt-bad" role="alert">{bad}</div>}
 
@@ -155,7 +169,7 @@ export default function AdminVideo() {
                     <th className="vt-name">{g.label}{!brand && <i> · {brandName(g.brand)}</i>}</th>
                     <td colSpan={cols.length} />
                   </tr>
-                  {g.list.map(p => <Row key={p.id} p={p} cols={cols} today={today} row={ticks[p.id]} busy={busy} onTick={toggle} />)}
+                  {g.list.map(p => <Row key={p.id} p={p} cols={cols} today={today} mode={f.mode} row={ticks[p.id]} busy={busy} onTick={toggle} />)}
                 </Fragment>
               ))}
             </tbody>
@@ -166,7 +180,7 @@ export default function AdminVideo() {
   );
 }
 
-const Row = memo(function Row({ p, cols, today, row, busy, onTick }) {
+const Row = memo(function Row({ p, cols, today, mode, row, busy, onTick }) {
   return (
     <tr>
       <th className="vt-name" title={p.name}>
@@ -174,20 +188,21 @@ const Row = memo(function Row({ p, cols, today, row, busy, onTick }) {
         {p.sku && <small>{p.sku}</small>}
       </th>
       {cols.map(c => {
-        const x = row?.[c.day], wait = busy.has(`${p.id}|${c.day}`), later = c.day > today;
+        const x = row?.[c.day], wait = busy.has(`${p.id}|${c.day}`), later = c.day > today && mode !== 'plan';
         return (
           <td key={c.day} className={`${c.day === today ? 'is-today' : ''} ${c.w === 0 || c.w === 6 ? 'is-off' : ''}`}>
-            <button type="button" role="checkbox" aria-checked={!!x} disabled={later || wait || x?.old}
-              className={x ? (x.old ? 'is-old' : 'is-on') : ''}
-              aria-label={`${p.name}, ${c.n}`}
-              title={x ? (x.old ? `Прежняя отметка${x.by ? `: ${x.by}` : ''}` : x.by || 'Вы') : later ? '' : 'Отметить: снято в этот день'}
-              onClick={() => onTick(p, c.day, x)}>
-              {x && <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5l4.6 4.6L19 7.5" /></svg>}
+            <button type="button" role="checkbox" aria-checked={!!x && !!x.plan === (mode === 'plan')} disabled={later || wait || x?.old}
+              className={x ? (x.old ? 'is-old' : x.plan ? 'is-plan' : 'is-on') : ''}
+              aria-label={`${p.name}, ${c.n}: ${x ? (x.plan ? 'план' : 'снято') : 'пусто'}`}
+              title={x ? `${x.old ? 'Прежняя отметка' : x.plan ? 'План' : 'Снято'}${x.by ? `: ${x.by}` : x.old ? '' : ': вы'}` : later ? 'День ещё не наступил — сюда можно поставить только план' : mode === 'plan' ? 'Запланировать на этот день' : 'Отметить: снято в этот день'}
+              onClick={() => onTick(p, c.day, x, mode)}>
+              {x && !x.plan && <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5l4.6 4.6L19 7.5" /></svg>}
+              {x?.plan && <i className="vt-mark vt-mark-plan" aria-hidden="true" />}
             </button>
           </td>
         );
       })}
     </tr>
   );
-}, (a, b) => a.row === b.row && a.cols === b.cols && a.today === b.today && a.p === b.p && a.onTick === b.onTick
+}, (a, b) => a.row === b.row && a.cols === b.cols && a.today === b.today && a.mode === b.mode && a.p === b.p && a.onTick === b.onTick
   && a.cols.every(c => a.busy.has(`${a.p.id}|${c.day}`) === b.busy.has(`${b.p.id}|${c.day}`)));

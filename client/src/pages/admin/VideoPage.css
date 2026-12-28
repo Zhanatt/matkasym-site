@@ -43,3 +43,15 @@
 .vt td button.is-old { background: #b9dcc2; }
 .vt td button svg { width: 20px; height: 20px; fill: none; stroke: #fff; stroke-width: 3.4; stroke-linecap: round; stroke-linejoin: round; }
 .vt td button.is-old svg { stroke: #2d7a3a; }
+
+/* Что ставить: галочка «Снято» или кружок «План» */
+.vt-mode { display: flex; gap: 4px; padding: 4px; border-radius: 12px; background: #eef2f4; }
+.vt-mode button { display: flex; align-items: center; gap: 8px; min-height: 36px; padding: 0 12px; border: none; border-radius: 9px; background: none; font: inherit; font-size: 14px; font-weight: 700; color: #64748b; cursor: pointer; }
+.vt-mode button.is-on { background: #fff; color: #111; box-shadow: 0 1px 4px rgba(0,0,0,.08); }
+.vt-mark { display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0; }
+.vt-mark-shot { width: 20px; height: 20px; border-radius: 5px; background: #2d7a3a; }
+.vt-mark-shot svg { width: 15px; height: 15px; fill: none; stroke: #fff; stroke-width: 3.4; stroke-linecap: round; stroke-linejoin: round; }
+.vt-mark-plan { width: 18px; height: 18px; border-radius: 50%; border: 3px solid #2563eb; background: #fff; box-sizing: border-box; }
+.vt-legend { margin: -2px 0 8px; font-size: 12.5px; color: #64748b; }
+.vt td button.is-plan { background: #eff4ff; }
+.vt td button.is-plan .vt-mark-plan { width: 20px; height: 20px; }

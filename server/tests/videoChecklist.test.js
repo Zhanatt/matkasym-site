@@ -53,8 +53,10 @@ const models = {
     countDocuments: async f => days.filter(d => fits(d, f)).length,
     deleteOne: async f => { days = days.filter(d => !fits(d, f)); },
     updateOne: async (f, u, o) => {
+      if (u.$set) { const d = days.find(x => fits(x, f)); if (d) Object.assign(d, u.$set); return { modifiedCount: d ? 1 : 0 }; }
       assert.ok(o.upsert);
       if (!days.some(d => fits(d, f))) days.push({ product: String(f.product), day: f.day, ...u.$setOnInsert });
+      return { modifiedCount: 0 };
     },
   },
   '../models/VideoMark': { find: f => q(() => marks.filter(m => fits(m, f))) },
@@ -114,6 +116,7 @@ test('галочка в ячейке: ставится с именем, видн
 
 test('будущий день и чужой товар не отмечаются', async () => {
   await assert.rejects(video.tick({ id: id(1), day: '2999-01-01', done: true }, ann), /не наступил/);
+  await assert.rejects(video.tick({ id: id(1), day: '2026-12-01', kind: 'идея', done: true }, ann), /Неверная ячейка/);
   for (const n of [10, 13, 21, 23, 24]) await assert.rejects(video.tick({ id: id(n), day: '2026-12-01', done: true }, ann), /уже нет в списке/, String(n));
   assert.equal(days.length, 0);
 });
@@ -146,4 +149,26 @@ test('форма товара отметку не меняет, адрес ст�
   assert.equal(read('routes/admin.js').match(/delete req\.body\.hasVideo/g).length, 2);
   const src = read('index.js');
   assert.ok(src.indexOf("'/api/admin/video'") > 0 && src.indexOf("'/api/admin/video'") < src.indexOf("app.use('/api/admin',"));
+});
+
+test('кружок «план»: и на будущие дни, видео им не считается, галочка его заменяет', async () => {
+  shoots = [];
+  const d = today(), later = '2999-01-05';
+  assert.deepEqual((await video.tick({ id: id(1), day: later, kind: 'plan', done: true }, ann)).tick, { by: 'Анна', mine: true, plan: true });
+  await video.tick({ id: id(1), day: d, kind: 'plan', done: true }, ann);
+  assert.equal(db[0].hasVideo, undefined, 'план — не видео');
+  assert.deepEqual((await video.days(d.slice(0, 7), bek))[id(1)][d], { by: 'Анна', mine: false, plan: true });
+  // Сняли в запланированный день: галочка встаёт на место кружка
+  assert.deepEqual((await video.tick({ id: id(1), day: d, kind: 'shot', done: true }, bek)).tick, { by: 'Бек', mine: true });
+  assert.equal(days.filter(x => x.day === d).length, 1);
+  assert.equal(db[0].hasVideo, true);
+  // «Убрать план» галочку не трогает
+  await video.tick({ id: id(1), day: d, kind: 'plan', done: false }, ann);
+  assert.equal(days.filter(x => x.day === d).length, 1);
+  // Кружок поверх галочки — видео больше нет
+  await video.tick({ id: id(1), day: d, kind: 'plan', done: true }, ann);
+  assert.equal(db[0].hasVideo, false);
+  await video.tick({ id: id(1), day: later, kind: 'plan', done: false }, ann);
+  assert.ok(!days.some(x => x.day === later));
+  assert.ok((await video.days('2999-01', ann))[id(1)] === undefined);
 });
