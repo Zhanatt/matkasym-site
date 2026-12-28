@@ -41,7 +41,7 @@ const models = {
     findOne: f => { const x = { ...extra(f), ...f }; return q(() => db.find(p => fits(p, x)) || null); },
     updateOne: async (f, u, o) => { assert.equal(o?.timestamps, false); const p = db.find(x => fits(x, f)); if (p) Object.assign(p, u.$set); return { modifiedCount: p ? 1 : 0 }; },
   },
-  '../models/Brand': { find: () => q(() => [{ key: 'home', label: 'HOME', sets: [{ key: 'but', label: 'BUT', order: 1 }] }, { key: 'shaar', label: 'SHAAR', sets: [{ key: 'onoi', label: 'ONOI' }] }]) },
+  '../models/Brand': { find: () => q(() => [...['shaar', 'home'].map(k => ({ key: `matkasym-${k}`, sets: [] })), { key: 'home', label: 'HOME', sets: [{ key: 'but', label: 'BUT', order: 1 }] }, { key: 'shaar', label: 'SHAAR', sets: [{ key: 'onoi', label: 'ONOI' }] }, { key: 'matkasym-kyzmat', sets: [] }]) },
   '../models/VideoMark': {
     find: f => q(() => marks.filter(m => fits(m, f))),
     updateOne: async (f, u, o) => {
@@ -81,6 +81,7 @@ test('отмечают все роли админки, покупателям, �
 test('в списке только действующие товары, без цен и остатков числом', async () => {
   const r = await video.list(ann);
   assert.deepEqual(r.products.map(p => p.id), [1, 2, 3, 4, 20].map(id));
+  assert.deepEqual(r.brands.map(b => b.key), ['matkasym-home', 'matkasym-shaar', 'home', 'shaar', 'matkasym-kyzmat']);
   assert.deepEqual(r.products.map(p => p.stock), [true, false, true, true, true]);
   assert.deepEqual(r.products[3].sets, ['home::but', 'shaar::onoi'], 'товар виден и в чужом сете');
   assert.deepEqual(Object.keys(r.products[0]).sort(), ['brand', 'category', 'color', 'dimensions', 'id', 'image', 'name', 'sets', 'sku', 'stock', 'title']);
@@ -100,6 +101,14 @@ test('отметка пишет имя и время, снятие остаёт�
   assert.deepEqual([b.done, b.by], [false, 'Бек']);
   assert.deepEqual((await video.history(id(1))).map(x => [x.done, x.by]), [[false, 'Бек'], [true, 'Анна']]);
   assert.equal(db[0].hasVideo, false);
+});
+
+test('нажали не туда и сразу убрали: строка чистая, в истории видно', async () => {
+  await video.mark({ ids: [id(1)], done: true }, ann);
+  assert.equal((await video.mark({ ids: [id(1)], done: false }, ann)).marks[id(1)], null);
+  assert.equal((await video.history(id(1))).length, 2);
+  marks[0].log[0].at = '2026-12-01T00:00:00Z';
+  assert.equal((await video.marks(ann))[id(1)].by, 'Анна', 'старую отметку убрали — это уже видно');
 });
 
 test('двое отмечают сразу: остаётся отметка первого, вторая её не переписывает', async () => {

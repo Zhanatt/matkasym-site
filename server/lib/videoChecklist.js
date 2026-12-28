@@ -23,6 +23,10 @@ const LISTED = {
 const FIELDS = 'fullName name sku brand set alsoIn category color dimensions images stock inStock isKit kitType productStatus hasVideo';
 const available = p => p.stock > 0 || !!p.inStock || (!!p.isKit && p.kitType === 'independent');
 const isGone    = p => p.productStatus === 'discontinued' && !available(p);   // снят с производства, и на складе нет
+// Здесь порядок свой: на сайте первым стоит KYZMAT, и список открывался бы с десятков труб
+const FIRST = ['matkasym-home', 'matkasym-shaar'];
+const rank  = b => (FIRST.indexOf(b.key) + 1 || FIRST.length + 1);
+const SLIP  = 10 * 60 * 1000;
 const place = (brand, set) => `${brand}::${set}`;
 
 async function list(user) {
@@ -32,7 +36,7 @@ async function list(user) {
   ]);
   const shown = products.filter(p => !isGone(p));
   return {
-    brands: brands.map(b => ({ key: b.key, label: b.label, sets: [...(b.sets || [])].sort((x, y) => (x.order ?? 999) - (y.order ?? 999)).map(s => ({ key: place(b.key, s.key), label: s.label || s.key })) })),
+    brands: brands.sort((x, y) => rank(x) - rank(y)).map(b => ({ key: b.key, label: b.label, sets: [...(b.sets || [])].sort((x, y) => (x.order ?? 999) - (y.order ?? 999)).map(s => ({ key: place(b.key, s.key), label: s.label || s.key })) })),
     products: shown.map(p => ({
       id: String(p._id), name: p.fullName || p.name, title: p.name, sku: p.sku || '', brand: p.brand, category: p.category || '',
       color: p.color || '', dimensions: p.dimensions || '', image: p.images?.[0] || '', stock: available(p),
@@ -65,8 +69,10 @@ async function marksOf(products, user, ids) {
   const out = {};
   for (const p of products) {
     const id = String(p._id), done = !!p.hasVideo;
-    const x = (logs.get(id) || []).filter(l => l.done === done).pop();
-    if (done || x) out[id] = { done, by: x?.by || '', at: x?.at || null, mine: !!x?.byId && x.byId === String(user?._id) };
+    const log = logs.get(id) || [], at = log.findLastIndex(l => l.done === done), x = log[at], was = log[at - 1];
+    // Нажали не туда и сразу убрали: в истории это есть, а в списке такая строка лишняя
+    const slip = !done && was?.byId && was.byId === x?.byId && new Date(x.at) - new Date(was.at) < SLIP;
+    if (done || (x && !slip)) out[id] = { done, by: x?.by || '', at: x?.at || null, mine: !!x?.byId && x.byId === String(user?._id) };
   }
   return out;
 }
