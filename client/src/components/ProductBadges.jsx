@@ -128,6 +128,22 @@ export function homeSize(product) {
 // variants — все товары склеенной карточки: если размеры у них разные (коврики
 // 60*90, 50*80, 90*90), плашку не показываем — размеры и так видны строками снизу.
 const sizeKey = p => shelvingSize(p) || homeSize(p)?.text || '';
+
+// Размер варианта для строки под карточкой, когда плашку спрятали: у вариантов
+// размеры разные, а строки различаются только цветом (гладильные доски ECO —
+// белая 104×34×78, чёрная 103×31×80) — иначе размер не виден нигде.
+// Размер уже есть в подписи строки («60*90») — не дублируем.
+const HAS_SIZE = /\d\s*[xх×*]\s*\d/i;
+export function variantRowSize(product, variants, label) {
+  if (!variants || variants.length < 2 || new Set(variants.map(sizeKey)).size < 2) return '';
+  if (HAS_SIZE.test(String(label || ''))) return '';
+  const shelf = shelvingSize(product);
+  if (shelf) return `${shelf} см`;
+  const home = homeSize(product);
+  if (!home || !home.text) return '';
+  return home.cm ? `${home.text} см` : home.text;
+}
+
 export function SizeBadge({ product, variants = null }) {
   if (variants && variants.length > 1 && new Set(variants.map(sizeKey)).size > 1) return null;
   const size = shelvingSize(product);
