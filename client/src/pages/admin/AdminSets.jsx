@@ -29,7 +29,7 @@ import LalafoExportButton from './LalafoExportButton';
 import { useLazyItems } from '../../hooks/useLazyItems';
 import { cloudinaryOpt } from '../../utils/drive';
 import { variantKey, sizeModelKey, variantLabel, variantTitle, variantParts, coverOf } from '../../utils/variantKey';
-import { SupplierBadge, StatusBadge, SizeBadge, STATUS_BADGE, MakerPicker, MAKERS } from '../../components/ProductBadges';
+import { SupplierBadge, StatusBadge, SizeBadge, variantRowSize, STATUS_BADGE, MakerPicker, MAKERS } from '../../components/ProductBadges';
 
 // ── страна учёта ───────────────────────────────────────────────────────────────
 
@@ -1331,6 +1331,9 @@ function VariantRows({ variants, country, accent, showPrice, priceMode, onOpen }
             {swatch && <span style={{ width: 9, height: 9, borderRadius: '50%', background: swatch, border: '1px solid #ddd', flexShrink: 0 }} />}
             <span style={{ flex: 1, minWidth: 0, color: '#333', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
               {labelOf(v)}
+              {!/^трубы/i.test(v.category || '') && variantRowSize(v, variants, labelOf(v)) && (
+                <span style={{ color: '#6b7280' }}> · {variantRowSize(v, variants, labelOf(v))}</span>
+              )}
               {dup(labelOf(v)) && (
                 <span style={{ color: '#aaa', marginLeft: 5, fontSize: 10 }}>{v.sku || 'без артикула'}</span>
               )}
