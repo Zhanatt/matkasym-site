@@ -1,5 +1,6 @@
 import { useState, useEffect } from 'react';
 import { adminFeedPrices, adminApplyFeedPrices } from '../../api';
+import { refreshOldPrices } from '../../components/OldPrice';
 
 // Цены из 1С до записи: было → станет (server/lib/feedPrices.js). Видит только владелец.
 // Галочка — взять цену из 1С. Без неё останется цена сайта, и об этой паре больше не
@@ -9,8 +10,8 @@ const TYPE = { retail: 'розничная', wholesale: 'оптовая', dealer
 const SECTIONS = [
   ['hand',  'На сайте цена не из 1С', 'Её поставили на сайте, а в 1С записана другая. Галочки сняты: останется цена сайта.', '#c0392b', false],
   ['jump',  'Похоже на ошибку', 'Цена изменилась больше чем в полтора раза вверх или на треть вниз либо не вяжется с другими ценами этого товара. Проверьте, нет ли опечатки в 1С. Галочки сняты.', '#b45309', false],
-  ['clear', 'В 1С цены нет, на карточке станет пусто', 'Без розничной цены товар пропадёт из Telegram-магазина, пока цену не заведут в 1С.', '#c0392b', true],
-  ['lost',  'Карточка не связана с 1С', 'По коду и названию товар в этой базе не нашёлся. Сначала проверьте, нет ли его там под другим названием. С галочкой цена станет пустой. Галочки сняты.', '#b45309', false],
+  ['clear', 'В 1С цены нет', 'С сайта она уйдёт. Старая цена останется, её будете видеть только вы, пока не внесёте в 1С.', '#c0392b', true],
+  ['lost',  'Карточка не связана с 1С', 'По коду и названию товар в этой базе не нашёлся. Сначала проверьте, нет ли его там под другим названием. С галочкой цена уйдёт с сайта, старую будете видеть только вы. Галочки сняты.', '#b45309', false],
   ['new',   'На сайте цены не было', 'С розничной ценой товар, который есть в наличии, появится и в Telegram-магазине.', '#1d4ed8', true],
   ['usual', 'Остальные', '', '#444', true],
 ];
@@ -35,20 +36,23 @@ export default function FeedPriceList({ runId, onClose, onDone }) {
   const set = (keys, on) => setYes(old => { const n = new Set(old); keys.forEach(k => (on ? n.add(k) : n.delete(k))); return n; });
   const apply = async () => {
     setBusy(true); setError('');
-    try { onDone((await adminApplyFeedPrices(runId, [...yes])).data); }
+    try { const r = await adminApplyFeedPrices(runId, [...yes]); refreshOldPrices(); onDone(r.data); }
     catch (e) { setError(e?.response?.data?.error || 'Не получилось записать цены'); setBusy(false); }
   };
 
   const list = data?.list || [];
+  // Отмеченные товары, которые есть в наличии и сейчас продаются в Telegram-магазине
+  const leaves = list.filter(c => c.inShop && yes.has(keyOf(c))).length;
   return (
     <div style={{ position: 'fixed', top: 0, left: 0, right: 0, bottom: 0, background: 'rgba(0,0,0,.5)', zIndex: 9999, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 16 }}
       onClick={() => !busy && onClose()}>
       <div style={{ background: '#fff', borderRadius: 16, width: '100%', maxWidth: 720, maxHeight: '85vh', display: 'flex', flexDirection: 'column', padding: 22 }} onClick={e => e.stopPropagation()}>
         <div style={{ fontSize: 18, fontWeight: 800, color: '#111' }}>Цены из 1С: было и станет</div>
         <div style={{ fontSize: 12.5, color: '#888', margin: '6px 0 12px' }}>
-          Пока ничего не записано. Галочка: взять как в 1С. Если цены там нет, на карточке станет пусто.
+          Пока ничего не записано. Галочка: взять как в 1С. Если цены там нет, старая останется видна только вам.
           {data?.types && <> Типы в 1С: {data.types.map(t => `«${t.name}» (${t.count})`).join(', ')}.</>}
         </div>
+        {leaves > 0 && <div style={{ fontSize: 12.5, fontWeight: 700, color: '#c0392b', marginBottom: 8 }}>Из Telegram-магазина пропадёт товаров в наличии: {leaves}. Вернутся, когда внесёте розничную цену в 1С.</div>}
         {data?.reasons?.map(r => <div key={r} style={{ fontSize: 12.5, color: '#b45309', marginBottom: 6 }}>{r}</div>)}
 
         <div style={{ flex: 1, overflowY: 'auto', border: '1px solid #eee', borderRadius: 10 }}>
@@ -71,11 +75,12 @@ export default function FeedPriceList({ runId, onClose, onDone }) {
                     <span style={{ flex: 1, minWidth: 0 }}>
                       {c.name}
                       <span style={{ display: 'block', fontSize: 11.5, color: '#999' }}>
-                        {TYPE[c.type]}{c.odd && ', не вяжется с другими ценами товара'}{c.kit && ', комплект: нет цены у одной из деталей'}{c.manualAt && `, поставлена вручную ${new Date(c.manualAt).toLocaleDateString('ru')}`}
+                        {TYPE[c.type]}{c.odd && ', не вяжется с другими ценами товара'}{c.old > 0 && `, старая была ${money(c.old)}`}{c.inShop && ', есть в Telegram-магазине'}{c.kit && ', комплект: нет цены у одной из деталей'}{c.manualAt && `, поставлена вручную ${new Date(c.manualAt).toLocaleDateString('ru')}`}
                       </span>
                     </span>
                     <span style={{ whiteSpace: 'nowrap', fontWeight: 700 }}>
-                      <span style={{ color: '#999' }}>{c.from ? money(c.from) : 'нет'}</span> → <span style={{ color: c.to > c.from ? '#2d7a3a' : '#c0392b' }}>{c.to ? `${money(c.to)} сом` : 'пусто'}</span>
+                      {c.to ? <><span style={{ color: '#999' }}>{c.from ? money(c.from) : 'нет'}</span> → <span style={{ color: c.to > c.from ? '#2d7a3a' : '#c0392b' }}>{money(c.to)} сом</span></>
+                        : <><s style={{ color: '#999' }}>{money(c.from)}</s> <span style={{ color: '#64748b' }}>→ старая</span></>}
                     </span>
                   </label>
                 ))}

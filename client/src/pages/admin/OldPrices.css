@@ -1,0 +1,11 @@
+/* «Старые цены: внести в 1С» */
+.old-tools { display: flex; gap: 8px; margin: 4px 0 10px; }
+.old-tools input { flex: 1; min-width: 0; padding: 9px 12px; border-radius: 8px; border: 1.5px solid #e2e8f0; background: #fff; font: inherit; font-size: 16px; }
+.old-chips { margin-bottom: 8px; }
+.old-list { background: #fff; margin-top: 12px; }
+.old-list .feed-item { flex-wrap: nowrap; align-items: flex-start; }
+.old-name { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.old-name a { color: #111; font-weight: 600; text-decoration: none; }
+.old-name small { display: block; font-size: 12px; color: #64748b; margin-top: 2px; }
+.old-sum { color: #94a3b8; font-weight: 700; white-space: nowrap; }
+.old-more { width: 100%; margin-top: 10px; }

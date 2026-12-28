@@ -4,11 +4,12 @@ import { useAuth } from '../../context/AuthContext';
 import { canOpenStockFeed } from '../../constants/roles';
 import StockFeedPanel from './StockFeedPanel';
 import FeedPriceList from './FeedPriceList';
+import { refreshOldPrices } from '../../components/OldPrice';
 import { StockPreviewModal, UploadResult, NamesPanel } from './StockUploadParts';
 import { useStockPreview, undoLastUpload, errorText, countNames, when } from './stockUpload';
 import {
   adminStockFeed, adminStockFeedMode, adminStockFeedKey, adminStockFeedFile, adminFeedPriceMode, adminUndoFeedPrices,
-  adminStockFeedWaiting, adminStockReview, adminDrafts, adminStats, adminLinksCount,
+  adminStockFeedWaiting, adminStockReview, adminDrafts, adminStats, adminLinksCount, adminOldPricesCount,
 } from '../../api';
 
 // «Обмен с 1С»: посылки, которые 1С шлёт сама, и всё, что после них решает человек.
@@ -27,6 +28,7 @@ function Page({ owner }) {
   const [drafts, setDrafts] = useState(0);
   const [stats, setStats]   = useState(null);
   const [links, setLinks]   = useState(0);        // карточки, которые ждут связи с 1С
+  const [oldPrices, setOldPrices] = useState(0);  // старые цены, которых нет в 1С: видит только владелец
   const [result, setResult] = useState(null);     // итог последнего действия
   const [busy, setBusy]     = useState(false);
   const [key, setKey]       = useState(null);     // { base, key } — показываем один раз
@@ -40,9 +42,10 @@ function Page({ owner }) {
     } catch (err) { setFeeds(old => old || []); setResult({ ok: false, error: errorText(err, 'Не удалось загрузить обмен с 1С') }); }
     adminStats().then(r => setStats(r.data)).catch(() => {});
     adminLinksCount().then(r => setLinks(r.data.count || 0)).catch(() => {});
+    if (owner) adminOldPricesCount().then(r => setOldPrices(r.data.count || 0)).catch(() => {});
     adminDrafts().then(r => setDrafts(r.data.length)).catch(() => {});
     adminStockFeedWaiting().then(r => window.dispatchEvent(new CustomEvent('stock-feed-waiting', { detail: r.data.count }))).catch(() => {});
-  }, []);
+  }, [owner]);
   useEffect(() => { load(); }, [load]);
 
   const show = r => { setResult(r); window.scrollTo?.({ top: 0, behavior: 'smooth' }); };
@@ -72,6 +75,7 @@ function Page({ owner }) {
     if (!window.confirm('Вернуть цены, какими они были до этой записи? Карточки, которые вы правили после неё, не изменятся.')) return;
     act(async () => {
       const { data: r } = await adminUndoFeedPrices(run._id);
+      refreshOldPrices();
       show({ ok: true, msg: `Цены возвращены: ${r.restored}.${r.skipped ? ` Не тронуты, их правили позже: ${r.skipped}.` : ''} Сами цены больше не пишутся, пока вы не включите.` });
     });
   };
@@ -108,8 +112,9 @@ function Page({ owner }) {
       <UploadResult result={result} undoing={busy} onClose={() => setResult(null)}
         onUndo={base => undo(base, feeds.find(f => f.base === base)?.label || base)} />
 
-      {!rows.length && !fresh && !nameCount && !links && !stats?.unsorted && <div className="feed-card">✅ Всё разобрано</div>}
+      {!rows.length && !fresh && !nameCount && !links && !stats?.unsorted && !oldPrices && <div className="feed-card">✅ Всё разобрано</div>}
       {rows}
+      {oldPrices > 0 && <Row title="Старые цены" n={oldPrices} text="внести в 1С" button="Открыть" to="/admin/old-prices" />}
       {links > 0 && <Row title="Связи с 1С" n={links} button="Разобрать" to="/admin/stock-links" />}
       {fresh > 0 && <Row title="Новые товары" n={fresh} button="Разобрать" to="/admin/sort?tab=new" />}
       {nameCount > 0 && (
@@ -135,7 +140,7 @@ function Page({ owner }) {
       <StockPreviewModal {...stock} />
       {owner && priceRun && (
         <FeedPriceList runId={priceRun} onClose={() => { setPriceRun(null); load(); }}
-          onDone={r => { setPriceRun(null); load(); show({ ok: true, msg: `✅ Записано цен: ${r.written}${r.cleared ? `, стало пусто: ${r.cleared}` : ''}${r.kept ? `, осталась цена сайта: ${r.kept}` : ''}${r.skipped ? `. Пропущено, цену успели поменять: ${r.skipped}` : ''}` }); }} />
+          onDone={r => { setPriceRun(null); load(); show({ ok: true, msg: `✅ Записано цен: ${r.written}${r.cleared ? `, ушло в старые: ${r.cleared}` : ''}${r.kept ? `, осталась цена сайта: ${r.kept}` : ''}${r.skipped ? `. Пропущено, цену успели поменять: ${r.skipped}` : ''}` }); }} />
       )}
     </div>
   );
@@ -144,7 +149,7 @@ function Page({ owner }) {
 // Сколько цен исчезнет, видно до открытия списка; причины остановки — в самом списке
 const priceNote = p => {
   const gone = (p.clear || 0) + (p.lost || 0);
-  if (gone) return `станет пусто: ${gone}`;
+  if (gone) return `в 1С нет: ${gone}`;
   return p.changed ? '' : p.reasons?.length ? 'нужно проверить' : 'подтвердите';
 };
 

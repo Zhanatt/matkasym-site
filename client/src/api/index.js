@@ -133,6 +133,11 @@ export const adminUploadStock   = (file, base, onProgress, mode = 'preview', dec
     onUploadProgress: e => onProgress && onProgress(Math.round((e.loaded * 100) / e.total)),
   });
 };
+// Старые цены, которых нет в 1С: отдаются только владельцу
+export const adminOldPrices      = () => api.get('/admin/old-prices');
+export const adminOldPricesCount = () => api.get('/admin/old-prices/count');
+export const adminOldPricesBrief = () => api.get('/admin/old-prices/brief');
+export const adminOldPricesFile  = (params) => api.get('/admin/old-prices/file', { params, responseType: 'blob' });
 // Автообмен с 1С: посылки, которые сервер 1С шлёт сам
 export const adminStockFeed     = () => api.get('/admin/stock-feed');
 export const adminStockFeedMode = (base, mode) => api.post(`/admin/stock-feed/${base}/mode`, { mode });

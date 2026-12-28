@@ -7,6 +7,7 @@ import { adminDeleteProduct, adminCreateProduct, adminReceiveProduct, adminAddSt
 import { cloudinaryOpt } from '../../utils/drive';
 import { getImageFile, prefetchImageFile, saveImageFiles } from '../../utils/saveImage';
 import { signOf } from '../../utils/price';
+import OldPrice, { useOldPrices } from '../../components/OldPrice';
 import { dimensionLabel, dimensionAxes } from '../../utils/dimensions';
 import { isTubes, pipesLabel } from '../../utils/tubes';
 import TechSheetDownload from './TechSheetDownload';
@@ -483,11 +484,12 @@ export default function AdminProductModal({ product, onClose, onDeleted, onSaved
   // «Цена ещё не определена» — цифр не показываем вообще. В полях может лежать
   // прикидка или старое значение из 1С, но продавать по ним нельзя, а карточка
   // с числом читается как готовая цена.
+  const old = useOldPrices()[product._id] || {};       // пусто у всех, кроме владельца
   const prices = product.priceUndefined ? [] : [
-    { label: 'Розничная',     value: kitPrice('price') },
-    { label: 'Оптовая',       value: kitPrice('priceWholesale') },
-    { label: 'Дилерская',     value: kitPrice('priceDealer') },
-  ].filter(p => p.value > 0);
+    { label: 'Розничная',     type: 'retail',    value: kitPrice('price') },
+    { label: 'Оптовая',       type: 'wholesale', value: kitPrice('priceWholesale') },
+    { label: 'Дилерская',     type: 'dealer',    value: kitPrice('priceDealer') },
+  ].filter(p => p.value > 0 || old[p.type] > 0);
 
   const statusMeta = PRODUCT_STATUS_META[product.productStatus];
   const stockLabel = product.stock > 0 ? `${product.stock} ${unit}.` : (product.inStock ? 'Есть' : 'Нет');
@@ -1037,7 +1039,7 @@ export default function AdminProductModal({ product, onClose, onDeleted, onSaved
                         <div key={p.label} style={{ background: '#f8fafc', border: `1px solid ${UI.lineSoft}`, borderRadius: 12, padding: '10px 14px' }}>
                           <div style={{ fontSize: 11.5, color: UI.label, fontWeight: 700 }}>{p.label}</div>
                           <div style={{ fontSize: 17, fontWeight: 800, color: UI.ink, marginTop: 2 }}>
-                            {p.value.toLocaleString('ru')} {signOf(localProduct)}
+                            {p.value > 0 ? `${p.value.toLocaleString('ru')} ${signOf(localProduct)}` : <OldPrice id={product._id} type={p.type} />}
                           </div>
                         </div>
                       ))}

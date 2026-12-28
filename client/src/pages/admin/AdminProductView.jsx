@@ -7,6 +7,7 @@ import { cloudinaryOpt } from '../../utils/drive';
 import { fetchImageFile, getImageFile, prefetchImageFile, saveImageFiles } from '../../utils/saveImage';
 import { CRM_STAGES } from './AdminProductForm';
 import { signOf } from '../../utils/price';
+import OldPrice from '../../components/OldPrice';
 import { dimensionLabel, dimensionAxes } from '../../utils/dimensions';
 
 const PRODUCT_STATUS_META = {
@@ -372,9 +373,9 @@ export default function AdminProductView() {
               </div>
             ) : (
               <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, 1fr)', gap: 10 }}>
-                <PriceCard label="Розничная" value={product.price} product={product} />
-                <PriceCard label="Оптовая"   value={product.priceWholesale} product={product} />
-                <PriceCard label="Дилерская" value={product.priceDealer} product={product} />
+                <PriceCard label="Розничная" type="retail" value={product.price} product={product} />
+                <PriceCard label="Оптовая"   type="wholesale" value={product.priceWholesale} product={product} />
+                <PriceCard label="Дилерская" type="dealer" value={product.priceDealer} product={product} />
               </div>
             )}
           </div>
@@ -504,12 +505,14 @@ function Row({ label, value }) {
   );
 }
 
-function PriceCard({ label, value, product }) {
+function PriceCard({ label, type, value, product }) {
   if (!value && value !== 0) return null;
   return (
     <div style={{ background: '#f7f6f3', borderRadius: 8, padding: '10px 14px' }}>
       <div style={{ fontSize: 11, color: 'var(--slate)', fontWeight: 600, marginBottom: 2 }}>{label}</div>
-      <div style={{ fontSize: 16, fontWeight: 800 }}>{Number(value).toLocaleString('ru')} {signOf(product)}</div>
+      <div style={{ fontSize: 16, fontWeight: 800 }}>
+        {value > 0 ? `${Number(value).toLocaleString('ru')} ${signOf(product)}` : <OldPrice id={product._id} type={type} otherwise={`0 ${signOf(product)}`} />}
+      </div>
     </div>
   );
 }

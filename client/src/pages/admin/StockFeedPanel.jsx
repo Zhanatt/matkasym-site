@@ -27,7 +27,8 @@ function Run({ run: r, children }) {
       <span className="feed-run-date">{when(r.createdAt)}</span>
       <span style={{ color }}>{label}{['applied', 'undone'].includes(r.state) && r.summary ? ` · ${r.summary.changed}` : ''}</span>
       {r.appliedBy && <span className="feed-run-date">{r.appliedBy}</span>}
-      {p?.written > 0 && <span>цен {p.written}{p.cleared ? `, стало пусто ${p.cleared}` : ''}</span>}
+      {p?.written > 0 && <span>цен {p.written}{p.cleared ? `, в старые ${p.cleared}` : ''}</span>}
+      {p?.filled > 0 && <span>из 1С вместо старых {p.filled}</span>}
       {p?.status === 'failed' && <span style={{ color: '#c0392b' }}>цены не приняты: {p.reasons.join(' ')}</span>}
       {children}
     </div>

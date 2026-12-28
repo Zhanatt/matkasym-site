@@ -34,6 +34,7 @@ const stockFeed = require('./routes/stockFeed');       // остатки, кот
 app.use('/api/admin/stock-feed', stockFeed.admin);
 app.use('/api/admin/product-sort', require('./routes/productSort')); // товары по сетам и категориям — ДО /api/admin
 app.use('/api/admin/stock-links', require('./routes/stockLinks'));   // карточки и товары 1С — тоже ДО /api/admin
+app.use('/api/admin/old-prices', require('./routes/oldPrices'));     // старые цены, которых нет в 1С, только владелец — ДО /api/admin
 app.use('/api/admin/ad-reports', require('./routes/adReports'));     // отчёты по рекламе, владелец и дизайнер — ДО /api/admin
 app.use('/api/stock-feed', stockFeed.hook);            // сюда шлёт скрипт с сервера 1С, по ключу
 app.use('/api/site-changes', siteChanges.hook);       // отчёты воркфлоу, по секрету
@@ -262,6 +263,11 @@ mongoose
     // Меню команд бота: общее (вход в регистрацию конструктора) и меню чертежей владельцам
     require('./lib/drawingBot').setDefaultCommands()
       .catch(e => console.error('[drawingBot] setDefaultCommands:', e.message));
+
+    // Цены, ставшие пустыми до раздела «Старые цены», — туда же (lib/oldPrices.js)
+    require('./lib/oldPrices').backfill()
+      .then(n => { if (n) console.log(`✅ Старые цены: перенесено ${n}`); })
+      .catch(e => console.error('[oldPrices] backfill:', e.message));
 
     // «Реклама»: сделки из Битрикса, расход из Meta, курс (lib/adSync)
     require('./lib/adSync').run();

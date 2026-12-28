@@ -39,7 +39,8 @@ const stockFeed    = require('../lib/stockFeed');
 const stockReview  = require('../lib/stockReview');
 const productDrafts = require('../lib/productDrafts');
 const { openDrafts, withHidden } = require('../lib/drafts');
-const { excelClears, findPrice, priceUpdate } = require('../lib/prices');
+const { excelClears, findPrice, priceUpdate, showcaseField } = require('../lib/prices');
+const oldPrices = require('../lib/oldPrices');
 const { setMatch, viewForSet, SET_VIEW_FIELDS } = require('../lib/setView');
 const { attachUrnVolume } = require('../lib/urnVolume');
 const { BRIEF_FIELDS, attachKitPrices } = require('../lib/productBrief');
@@ -2320,7 +2321,10 @@ router.post('/upload-prices', editor, upload.single('file'), openDrafts, async (
       }
       if (newPrice > 0) matched++;
     }
+    // Пропавшая цена переходит в старые, пришедшая старую убирает (lib/oldPrices.js)
+    await oldPrices.keep(clear.map(p => ({ id: String(p._id), type, base: baseKey, price: Number(p[field]), last: Number(p.pricesByBase?.[baseKey]?.[type]) || 0, pricesByBase: p.toObject().pricesByBase })));
     if (ops.length) await Product.bulkWrite(ops, { ordered: false });
+    await oldPrices.drop(products.filter(p => found.get(String(p._id)) > 0 && showcaseField(p, baseKey, type)).map(p => ({ id: String(p._id), type })));
 
     // Upload Excel to Cloudinary and attach URL to log entries
     let sourceUrl = '';
@@ -2686,6 +2690,8 @@ router.get('/price-log', editor, async (req, res) => {
       if (dateFrom) filter.createdAt.$gte = new Date(dateFrom);
       if (dateTo)   filter.createdAt.$lte = new Date(new Date(dateTo).setHours(23, 59, 59, 999));
     }
+    // Старые цены видит только владелец, и журнал не должен их выдавать
+    if (!isOwner(req.user)) Object.assign(filter, await oldPrices.hideFromLog());
     const skip = (Number(page) - 1) * Number(limit);
     const [logs, total] = await Promise.all([
       PriceLog.find(filter).sort({ createdAt: -1 }).skip(skip).limit(Number(limit)).lean(),
