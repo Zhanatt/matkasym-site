@@ -33,6 +33,7 @@ app.use('/api/admin/links', shortLinks.admin);
 const stockFeed = require('./routes/stockFeed');       // остатки, которые 1С присылает сама — ДО /api/admin
 app.use('/api/admin/stock-feed', stockFeed.admin);
 app.use('/api/admin/product-sort', require('./routes/productSort')); // товары по сетам и категориям — ДО /api/admin
+app.use('/api/admin/stock-links', require('./routes/stockLinks'));   // карточки и товары 1С — тоже ДО /api/admin
 app.use('/api/admin/ad-reports', require('./routes/adReports'));     // отчёты по рекламе, владелец и дизайнер — ДО /api/admin
 app.use('/api/stock-feed', stockFeed.hook);            // сюда шлёт скрипт с сервера 1С, по ключу
 app.use('/api/site-changes', siteChanges.hook);       // отчёты воркфлоу, по секрету

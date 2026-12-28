@@ -18,6 +18,7 @@ const { withStockLock } = require('./stockLock');
 const { keyOfName } = require('./tubes');
 const { parsePrices, handlePrices, describePrices, dropOldUndo } = require('./feedPrices');
 const { withDrafts } = require('./drafts');
+const stockDirectory = require('./stockDirectory');
 const { StockFeed, StockFeedRun } = require('../models/StockFeed');
 const Product     = require('../models/Product');
 const StockBackup = require('../models/StockBackup');
@@ -238,6 +239,9 @@ async function handle(feed, raw, dryRun) {
   const batch = parseBatch(raw, base);
   // Посылка дошла и читается: отсчёт тишины заново. Ручная отправка расписание не отменяет
   if (!dryRun) await StockFeed.updateOne({ base }, { $set: { heardAt: new Date(), silentAt: null, ...(batch.every ? { everyHours: batch.every, runAt: batch.at, awaitBy: batch.awaitBy } : {}) } });
+
+  // Весь список товаров — разделу «Связи с 1С»: дальше строки с нулём отсеются. Остаткам его ошибка не мешает
+  if (!dryRun && BASES[base].matchBy !== 'tube') await stockDirectory.save(batch).catch(e => console.error('[stockDirectory]', e.message));
 
   const cards = await Product.find({ isKit: { $ne: true } }, '_id stockByBase codeByBase').lean();
   const owned = new Set(cards.map(p => String(p.codeByBase?.[base] || '').trim()).filter(Boolean));

@@ -7,6 +7,9 @@ const productSchema = new mongoose.Schema({
   sku:      { type: String, default: '' },
   // Товар из 1С, которому ещё не хватает фото или характеристик: на сайте его нет (lib/drafts.js)
   isDraft:  { type: Boolean, default: false },
+  // Вторая карточка того же товара: спрятана, а код 1С и остаток перешли к карточке с этим id (lib/stockLinks.js)
+  mergedInto: { type: mongoose.Schema.Types.ObjectId, ref: 'Product', default: null },
+  mergedAt:   { type: Date, default: null },
   // Развёрнутое название для номенклатуры 1С — описывает конструкцию товара,
   // а не серию: «Шкаф двухстворчатый с прозрачными стеклянными дверцами W052 H1850*W850*D400».
   // На сайте не показывается, нужно только для заведения позиции в 1С.

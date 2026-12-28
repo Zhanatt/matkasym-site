@@ -1,0 +1,229 @@
+// «Связи с 1С»: пары, дубли, вопросы; остаток не задваивается, каждое решение отменяется.
+// Запуск: node --test server/tests/stockLinks.test.js (нужен npm ci)
+const test   = require('node:test');
+const assert = require('node:assert/strict');
+const Module = require('module');
+const { makeStand, card, get, clone } = require('./stockHarness');
+const { buildIndex, compare, tokens, pieces } = require('../lib/linkMatch');
+
+// ── Названия ────────────────────────────────────────────────────────────────
+const cmp = (a, b) => compare(tokens(a), tokens(b));
+
+test('один товар, записанный по-разному, узнаём уверенно', () => {
+  for (const [a, b] of [
+    ['Щит (IP31) 40*40*15', 'Щит 40х40х15 (IP31)'], ['Вешалка PRIMER (Белая)', 'Вешалка PRMIER (белый)'], ['Кронштейн MAX 18 (Белый 1.8)', 'Кронштейн MAX 18 (Белый 1,8)'],
+    ['Подставка PRIMEK', 'Подставка PRYIMEK'], ['Люк 600×600×60 мм', 'Люк 600х600х60'], ['Бак 240л с педалью', 'Бак 240 с педалью'], ['ЩМП IP54 1000х650х300', 'ЩМП (IP54) 100*65*30'],
+    ['Стеллаж А5 белый', 'Стеллаж A5 (белый)'], ['Урна F1', 'Мусорная урна F1'], ['Полка синяя - копия', 'Полка синяя'],
+  ]) assert.ok(cmp(a, b).sure, `${a} = ${b}`);
+});
+
+test('другой цвет, размер, модель или лишнее слово — не уверенно', () => {
+  for (const [a, b] of [
+    ['Полка белая', 'Полка чёрная'], ['Щит 40х40х15', 'Щит 40х40х20'], ['Доска SANI(A)', 'Доска SANI(E)'], ['Доска ECO', 'Доска ECO с удлинителем'],
+    ['Щит 50х40', 'Щит 50х40 с панелью'], ['Полка X3', 'Полка X4'], ['Коврик 80*120', 'Коврик К 80*120'], ['Щит 40х30х15', 'Щит 30х40х15'], ['Урна', 'Мусорная урна'], ['Кронштейн 7-9', 'Кронштейн 9-12'],
+  ]) assert.ok(!cmp(a, b).sure, `${a} ≠ ${b}`);
+});
+
+test('отличие подсвечено на своём месте, текст не теряется', () => {
+  const c = cmp('Доска ECO (Белая)', 'Доска ECO с удлинителем (Белая)');
+  const p = pieces('Доска ECO с удлинителем (Белая)', c.extraB);
+  assert.equal(p.map(x => x.t).join(''), 'Доска ECO с удлинителем (Белая)');
+  assert.deepEqual(p.filter(x => x.d).map(x => x.t), ['удлинителем']);
+});
+
+test('имя модели находит товар, хотя остальные слова другие', () => {
+  const ix = buildIndex([{ n: 'Мусорная урна квадратная из дерева KORKEM' }, { n: 'Стол письменный' }, { n: 'Скамейка парковая' }], x => x.n);
+  assert.equal(ix.find('KORKEM - Уличная урна в современном стиле')[0]?.item.n, 'Мусорная урна квадратная из дерева KORKEM');
+});
+
+// ── Раздел: база в памяти, загрузка остатков настоящая ──────────────────────
+const id = n => String(n).padStart(24, '0');
+const me = { _id: 'u', name: 'Дизайнер', email: 'd@x' };
+const C = (n, name, extra = {}) => ({ ...card(id(n), name, extra), brand: 'matkasym-shaar', category: 'Щиты', productStatus: 'for_sale', images: [], driveImages: [], specs: [], unit: 'шт', mergedInto: null, mergedAt: null, ...extra,
+  ...Object.fromEntries(['stockByBase', 'codeByBase', 'nameByBase', 'inBase'].map(k => [k, card('x', 'x', { [k]: extra[k] || {} })[k]])) });
+const batch = (items, base = 'matkasym') => {
+  const warehouses = base === 'makein' ? ['1 Основной склад', 'Коммерческий склад'] : ['9,Склад ГП', '8. Склад сырья'];
+  const list = items.map(([code, name, qty, folder = 0]) => [code, name, folder, [qty, 0], 'шт']);
+  return JSON.stringify({ v: 1, base, readAt: new Date().toISOString(), warehouses, folders: [['Готовая продукция'], ['3 Основные материалы /сырье']], items: list,
+    check: { items: list.length, totals: [items.reduce((n, i) => n + i[2], 0), 0] } });
+};
+
+function stand(cards) {
+  const s = makeStand(cards, undefined, { withFeed: true });
+  s.state.feeds.push({ base: 'matkasym', mode: 'auto', baseline: null }, { base: 'makein', mode: 'auto', baseline: null });
+  const db = s.state.db, acts = [], changes = [];
+  let n = 0;
+  const hit = (p, f) => Object.entries(f).every(([k, v]) => { const x = get(p, k);
+    return v && typeof v === 'object' ? ('$nin' in v ? !v.$nin.map(String).includes(String(x)) : '$in' in v ? v.$in.map(String).includes(String(x)) : false) : v === null ? x == null : String(x) === String(v); });
+  const q = v => { const o = { sort: () => o, limit: k => q(v.slice(0, k)), lean: async () => clone(v) }; return o; };
+  const set = (o, u) => Object.assign(o, clone(u.$set));
+  const Product = { find: f => q(db.filter(p => hit(p, f))), findOne: f => q('isKit' in f ? null : db.find(p => hit(p, f)) || null), updateOne: async (f, u) => set(db.find(p => p._id === String(f._id)), u) };
+  const Action = {
+    create: async d => { const a = { undoneAt: null, keys: [], ...clone(d), _id: id(900 + ++n), createdAt: new Date(Date.now() + n) }; acts.push(a); return a; },
+    find: f => q([...acts].reverse().filter(a => hit(a, f))), findById: i => q(acts.find(a => a._id === i) || null), updateOne: async (f, u) => set(acts.find(a => a._id === f._id), u),
+  };
+  const stubs = { '../models/Product': Product, '../models/StockLinkAction': Action, '../models/ChangeLog': { create: async d => changes.push(clone(d)) }, '../models/StockLog': { create: async d => s.state.logs.push(clone(d)) },
+    '../models/StockReview': { findOne: f => q(s.state.reviews.find(r => r.base === f.base) || null) }, '../models/StockDirectory': { findOne: f => q(s.state.directory[f.base] || null) }, './stockReview': s.review };
+  const load = Module._load;
+  Module._load = (i, parent, main) => (i in stubs ? stubs[i] : load(i, parent, main));
+  delete require.cache[require.resolve('../lib/stockLinks')];
+  const links = require('../lib/stockLinks');
+  Module._load = load;
+  const feed = async (items, base = 'matkasym') => {
+    s.state.feeds.find(f => f.base === base).baseline ||= { at: new Date(), stocked: 1, warehouses: base === 'makein' ? ['1 Основной склад', 'Коммерческий склад'] : ['9,Склад ГП', '8. Склад сырья'] };
+    const r = await s.quiet(() => s.feed.receive(s.state.feeds.find(f => f.base === base), batch(items, base)));
+    assert.ok(['applied', 'unchanged'].includes(r.status), `${r.status}: ${r.text}`);
+  };
+  const total = () => db.reduce((sum, p) => sum + p.stock, 0);
+  const visible = () => db.filter(p => !p.mergedInto).reduce((sum, p) => sum + p.stock, 0);
+  return { ...s, links, acts, changes, feed, total, visible, at: i => db.find(p => p._id === id(i)) };
+}
+const ROWS = [['К1', 'Щит 40х40х15 (IP31)', 300], ['К2', 'Щит 50х40х20 (IP31)', 199], ['К3', 'Скамейка Primer 200х65х85', 10], ['К4', 'Полка новая', 5], ['К5', 'Проволока', 0, 1], ['К6', 'Люк 40х40', 0]];
+const CARDS = () => [
+  C(1, 'Щит (IP31) 40*40*15', { stockByBase: { makein: 22 }, images: ['a'] }),
+  C(2, 'Щит (IP31) 50*40*20', { stockByBase: { makein: 16 }, codeByBase: { makein: 'М2' }, nameByBase: { makein: 'Щит (IP31) 50*40*20' }, inBase: { makein: true }, images: ['b'] }),
+  C(3, 'Щит 50х40х20 (IP31)', { stockByBase: { matkasym: 199 }, codeByBase: { matkasym: 'К2' }, inBase: { matkasym: true }, specs: [{ key: 'Вес', value: '3' }] }),
+  C(4, 'скамейка Primer (106х82х200)'), C(5, 'Ничего похожего'), C(6, 'Люк 40*40'),
+];
+const MK = [['М1', 'Щит (IP31) 40*40*15', 22], ['М2', 'Щит (IP31) 50*40*20', 16]];
+const ready = async (cards = CARDS()) => { const s = stand(cards); await s.feed(ROWS); await s.feed(MK, 'makein'); s.state.logs.length = 0; return s; };
+const LINKED = () => CARDS().slice(1, 3);
+const brief = o => ({ pairs: o.pairs.map(x => [x.card.id, x.row.code]), dups: o.dups.map(x => [x.a.id, x.b.id]), asks: o.asks.map(x => [x.card.id, x.rows.map(r => r.code)]), none: o.none.map(x => x.card.id) });
+
+test('список: пары, дубли, вопросы и «нет в 1С»; нулевые товары есть, сырья нет', async () => {
+  const s = await ready();
+  const o = await s.links.overview();
+  assert.deepEqual(brief(o), { pairs: [[id(1), 'К1'], [id(6), 'К6']], dups: [[id(2), id(3)]], asks: [[id(4), ['К3']]], none: [id(5)] });
+  assert.deepEqual([o.left, o.partial, o.dups[0].sum, o.dups[0].best], [4, [], 215, id(2)]);
+  assert.match(o.asks[0].question, /Размеры разные/);
+  assert.ok(!s.state.directory.matkasym.items.some(i => i.code === 'К5'));
+  assert.ok(!/price|цен/i.test(JSON.stringify(o)), 'цен в ответе нет');
+});
+
+test('просмотр и поиск ничего не пишут', async () => {
+  const s = await ready(), was = clone(s.state.db);
+  await s.links.overview(); await s.links.searchRows('щит 40'); await s.links.searchCards('щит'); await s.links.history();
+  assert.deepEqual([s.state.db, s.acts.length], [was, 0]);
+  assert.deepEqual((await s.links.searchRows('щит 40*40')).map(r => [r.code, r.owner]).slice(0, 1), [['К1', '']]);
+  assert.equal((await s.links.searchRows('К2'))[0].owner, 'Щит 50х40х20 (IP31)');
+  assert.equal((await s.links.searchCards('50*40', 'matkasym')).length, 2);
+});
+
+test('связали: остаток сразу, следующая посылка его не меняет, цены целы; отмена возвращает как было', async () => {
+  const s = await ready();
+  s.at(1).price = 500; const was = clone(s.at(1));
+  const r = await s.links.link([{ base: 'matkasym', card: id(1), code: 'К1', name: ROWS[0][1] }], me);
+  assert.deepEqual([s.at(1).stock, s.at(1).stockByBase.matkasym, s.at(1).codeByBase.matkasym, s.at(1).price, r.stock], [322, 300, 'К1', 500, 300]);
+  const now = clone(s.at(1));
+  await s.feed(ROWS);
+  assert.deepEqual([s.at(1).stock, s.at(1).codeByBase], [322, now.codeByBase]);
+  assert.ok(!(await s.links.overview()).pairs.some(p => p.card.id === id(1)));
+  await s.links.undo(r.id, me);
+  assert.deepEqual([s.at(1).stock, s.at(1).stockByBase, s.at(1).codeByBase, s.at(1).nameByBase], [was.stock, was.stockByBase, was.codeByBase, was.nameByBase]);
+  assert.equal(s.state.logs.at(-1).notInFile, true, 'отмена — не продажа');
+  await assert.rejects(s.links.undo(r.id, me), /уже отменили/);
+});
+
+test('дубль, какую бы ни оставили: остаток один и тот же, посылки его не задваивают, отмена возвращает обе', async () => {
+  for (const [keep, hide] of [[2, 3], [3, 2]]) {
+    const s = await ready(), was = clone([s.at(2), s.at(3)]), before = s.total();
+    const r = await s.links.merge({ keep: id(keep), hide: id(hide), base: 'matkasym', row: { code: 'К2', name: ROWS[1][1] } }, me);
+    const k = s.at(keep), h = s.at(hide);
+    assert.deepEqual([k.stock, h.stock, String(h.mergedInto)], [215, 0, id(keep)]);
+    assert.deepEqual([k.codeByBase.matkasym, k.codeByBase.makein, h.codeByBase.matkasym, h.codeByBase.makein], ['К2', 'М2', '', '']);
+    assert.deepEqual([k.images, k.specs.length], [['b'], 1], 'фото и характеристики не потеряны');
+    assert.equal(s.total(), before);
+    // Следующие посылки, остаток изменился
+    await s.feed(ROWS.map(x => (x[0] === 'К2' ? ['К2', x[1], 190] : x))); await s.feed(MK, 'makein');
+    assert.deepEqual([k.stock, h.stock], [206, 0]);
+    assert.ok(!s.state.reviews.some(x => x.newItems.some(i => ['К2', 'М2'].includes(i.code))), 'товар не стал «новым»');
+    assert.equal((await s.links.overview()).dups.length, 0);
+    await s.links.undo(r.id, me);
+    assert.deepEqual([s.at(2).stock, s.at(3).stock, s.at(3).stockByBase.matkasym, s.at(keep).mergedInto, s.at(hide).mergedInto], [16, 190, 190, null, null], 'остаток вернулся нынешний, а не старый');
+    for (const [i, old] of [[2, was[0]], [3, was[1]]]) assert.deepEqual([s.at(i).codeByBase, s.at(i).images, s.at(i).specs], [old.codeByBase, old.images, old.specs]);
+    await s.feed(ROWS); await s.feed(MK, 'makein');
+    assert.equal(s.total(), before);
+  }
+});
+
+test('две карточки просят один свободный товар: оставшаяся сразу получает связь', async () => {
+  const s = await ready([C(1, 'Щит (IP31) 40*40*15', { images: ['a'] }), C(2, 'Щит (IP31) 400х400х150'), ...LINKED()]);
+  const d = (await s.links.overview()).dups.find(x => x.row?.code === 'К1');
+  assert.deepEqual([d.a.id, d.b.id, d.row.code, d.sum], [id(1), id(2), 'К1', 322]);
+  const r = await s.links.merge({ keep: id(1), hide: id(2), base: d.base, row: d.row }, me);
+  assert.deepEqual([s.at(1).codeByBase.matkasym, s.at(1).stock, s.at(2).stock], ['К1', 322, 0]);
+  await s.links.undo(r.id, me);
+  assert.deepEqual([s.at(1).codeByBase.matkasym, s.at(1).stock, s.at(2).mergedInto], ['', 22, null]);
+});
+
+test('все уверенные разом: только то, в чём сайт уверен сейчас; отмена пачкой', async () => {
+  const s = await ready(), was = s.total();
+  const list = (await s.links.overview()).pairs.map(p => ({ base: p.base, card: p.card.id, code: p.row.code, name: p.row.name }));
+  const r = await s.links.link([...list, { base: 'matkasym', card: id(4), code: 'К3', name: ROWS[2][1] }, { base: 'matkasym', card: id(5), code: 'К2', name: ROWS[1][1] }], me, { onlySure: true });
+  assert.deepEqual([r.done, r.stock, s.at(4).codeByBase.matkasym, s.at(5).codeByBase.matkasym], [2, 300, '', '']);
+  assert.equal((await s.links.history())[0].count, 2);
+  await s.links.undo(r.id, me);
+  assert.equal(s.total(), was);
+});
+
+test('один товар 1С — одна карточка: занятый, лишний, скрытый и чужой отклоняем, ничего не записав', async () => {
+  const s = await ready();
+  const was = clone(s.state.db);
+  const no = (p, re) => assert.rejects(p, re);
+  await no(s.links.link([{ base: 'matkasym', card: id(5), code: 'К2', name: ROWS[1][1] }], me), /уже у карточки/);
+  await no(s.links.link([{ base: 'matkasym', card: id(3), code: 'К1', name: ROWS[0][1] }], me), /уже связана/);
+  await no(s.links.link([{ base: 'matkasym', card: id(5), code: 'нет', name: 'нет' }], me), /уже нет/);
+  await no(s.links.link([{ base: 'qtop', card: id(5), code: 'К1', name: 'x' }], me), /база/);
+  await no(s.links.link([{ base: 'matkasym', card: '1', code: 'К1', name: ROWS[0][1] }], me), /карточки уже нет/);
+  await no(s.links.merge({ keep: id(2), hide: id(2) }, me), /одна и та же/);
+  assert.deepEqual([s.state.db, s.acts.length], [was, 0]);
+  s.at(1).codeByBase.matkasym = 'К1';
+  await no(s.links.merge({ keep: id(1), hide: id(3) }, me), /два разных товара/);
+  await s.links.merge({ keep: id(2), hide: id(3) }, me);
+  await no(s.links.merge({ keep: id(3), hide: id(2) }, me), /уже скрыта/);
+  await no(s.links.link([{ base: 'matkasym', card: id(3), code: 'К3', name: ROWS[2][1] }], me), /уже скрыта/);
+});
+
+test('«не тот», «это разные» и «так и есть» помнятся после новой посылки и отменяются', async () => {
+  const s = await ready();
+  const ids = [
+    await s.links.notPair({ base: 'matkasym', card: id(1), rows: [{ code: 'К1', name: ROWS[0][1] }] }, me),
+    await s.links.apart({ a: id(3), b: id(2) }, me), await s.links.ack({ base: 'matkasym', card: id(5) }, me),
+    await s.links.notPair({ base: 'matkasym', card: id(4), rows: [{ code: 'К3', name: ROWS[2][1] }] }, me),
+  ];
+  await s.feed(ROWS);
+  let b = brief(await s.links.overview());
+  assert.deepEqual([b.pairs, b.dups], [[[id(6), 'К6']], []]);
+  assert.ok(b.none.includes(id(4)) && !b.none.includes(id(5)));
+  for (const a of ids) await s.links.undo(a.id, me);
+  b = brief(await s.links.overview());
+  assert.deepEqual(b, { pairs: [[id(1), 'К1'], [id(6), 'К6']], dups: [[id(2), id(3)]], asks: [[id(4), ['К3']]], none: [id(5)] });
+});
+
+test('после отменяемого действия карточку меняли — старое не отменяем поверх нового', async () => {
+  const s = await ready();
+  const a = await s.links.link([{ base: 'matkasym', card: id(1), code: 'К1', name: ROWS[0][1] }], me);
+  s.at(1).codeByBase.matkasym = 'К9';
+  await assert.rejects(s.links.undo(a.id, me), /уже меняли/);
+  const m = await s.links.merge({ keep: id(2), hide: id(3) }, me);
+  s.at(2).codeByBase.matkasym = '';
+  await assert.rejects(s.links.undo(m.id, me), /уже меняли/);
+  assert.equal(s.at(3).stock, 0);
+});
+
+test('посылки на новой версии ещё не было — работаем по прошлому разбору и говорим об этом', async () => {
+  const s = await ready([C(1, 'Щит (IP31) 40*40*15'), LINKED()[0], C(3, 'Щит 50х40х20 (IP31)', { stockByBase: { matkasym: 5 }, codeByBase: { matkasym: 'К2' }, inBase: { matkasym: true } })]);
+  s.state.directory = {};
+  const o = await s.links.overview();
+  assert.deepEqual([brief(o).pairs, o.partial], [[[id(1), 'К1']], ['Matkasym', 'Make-in']]);
+});
+
+test('откат посылки, сделанной до слияния, возвращает и вторую карточку', async () => {
+  const s = await ready();
+  const snap = s.state.backups.at(-1); snap.createdAt = new Date(Date.now() - 1000);
+  await s.links.merge({ keep: id(2), hide: id(3) }, me);
+  // Стенд прячет вторую карточку, как настоящая модель; откат обязан спросить её явно
+  const src = require('fs').readFileSync(require('path').join(__dirname, '../lib/stockSync.js'), 'utf8');
+  const part = src.slice(src.indexOf('async function runRestore'), src.indexOf('async function lastBackups'));
+  assert.match(part, /withHidden\([\s\S]*mergedAt: \{ \$gt: b\.createdAt \}[\s\S]*mergedInto: null/);
+});

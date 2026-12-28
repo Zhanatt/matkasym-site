@@ -46,7 +46,7 @@ const StockBackup = require('../models/StockBackup');
 const stockFeed    = require('../lib/stockFeed');
 const stockReview  = require('../lib/stockReview');
 const productDrafts = require('../lib/productDrafts');
-const { openDrafts } = require('../lib/drafts');
+const { openDrafts, withHidden } = require('../lib/drafts');
 const { excelClears, findPrice, priceUpdate } = require('../lib/prices');
 const { setMatch, viewForSet, SET_VIEW_FIELDS } = require('../lib/setView');
 const { attachUrnVolume } = require('../lib/urnVolume');
@@ -728,6 +728,7 @@ router.post('/stock-code', editor, openDrafts, async (req, res) => {
 router.post('/products', editor, async (req, res) => {
   try {
     delete req.body.codeByBase;   // код 1С — только загрузкой и POST /stock-code
+    delete req.body.mergedInto;   // прячет вторую карточку только раздел «Связи с 1С»
     keepCost(req.body);
     const p = await Product.create(req.body);
     // createdAt при создании не ставится: поле isNew в схеме ломает timestamps.
@@ -782,7 +783,8 @@ async function dropUnusedImages(removed, productId) {
     const publicId = isR2 ? url : publicIdFromUrl(url);
     if (!publicId) continue;
     try {
-      const usedElsewhere = await Product.countDocuments({ _id: { $ne: productId }, images: url });
+      // Спрятанная вторая карточка показывает те же фото: вернут её — они должны быть на месте
+      const usedElsewhere = await withHidden(async () => Product.countDocuments({ _id: { $ne: productId }, images: url }));
       if (usedElsewhere) continue;
       if (isR2) await media.removeMedia(url);
       else await cloudinary.uploader.destroy(publicId);
@@ -821,6 +823,7 @@ router.patch('/products/:id', editor, async (req, res) => {
     delete req.body.maker;
     dropBases(req.body, req.user);
     // Код 1С форма не правит: устаревшая вкладка затёрла бы связь, записанную загрузкой
+    delete req.body.mergedInto; delete req.body.mergedAt;
     delete req.body.codeByBase;
     // Пустая единица («») не входит в список и валила сохранение всей карточки —
     // так не сохранялась «Услуга порошковой покраски». Пусто = не трогаем поле.

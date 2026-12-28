@@ -24,7 +24,7 @@ const { keyOfName } = require('./tubes');
 const { matchProducts, codeOf } = require('./stockMatch');
 const { withStockLock } = require('./stockLock');
 const stockReview = require('./stockReview');
-const { withDrafts } = require('./drafts');
+const { withDrafts, withHidden } = require('./drafts');
 
 // ── Make-in: старый формат выгрузки ─────────────────────────────────────────
 // Шапка ищется по строке, где в колонке A стоит «Товар»:
@@ -872,6 +872,10 @@ async function runRestore(backupId, user) {
     ...(it.nameAckByBase ? { nameAckByBase: it.nameAckByBase } : {}),
   } } } }));
   if (ops.length) await Product.bulkWrite(ops, { ordered: false });
+  // Карточку спрятали как вторую уже после снимка (lib/stockLinks.js): код и остаток к ней вернулись,
+  // значит, и сама она снова видна, иначе её остаток никто бы не увидел
+  const again = await withHidden(async () => await Product.find({ _id: { $in: b.items.map(it => it.p) }, mergedAt: { $gt: b.createdAt } }, '_id').lean());
+  if (again.length) await Product.bulkWrite(again.map(p => ({ updateOne: { filter: { _id: p._id }, update: { $set: { mergedInto: null, mergedAt: null } } } })), { ordered: false });
 
   let logsRemoved = 0;
   if (b.sourceUrl) {

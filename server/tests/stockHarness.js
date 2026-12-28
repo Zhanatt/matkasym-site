@@ -72,7 +72,7 @@ function makeStand(db, libDir = path.join(__dirname, '../lib'), { withFeed = fal
   const chain = v => { const q = { sort: () => q, skip: () => q, limit: () => q, lean: () => Promise.resolve(v), then: (a, b) => Promise.resolve(v).then(a, b) }; return q; };
   const Product = {
     find(f = {}) {
-      let r = state.db;
+      let r = state.db.filter(p => !p.mergedInto);      // вторые карточки прячет настоящая модель (lib/drafts.js)
       if (f.set) r = r.filter(p => p.set === f.set);
       if (f.$or) r = r.filter(p => f.$or.some(c => Object.entries(c).every(([k, v]) => v.$in.includes(get(p, k)))));
       if (f._id?.$in) { const s = new Set(f._id.$in.map(String)); r = r.filter(p => s.has(String(p._id))); }
@@ -115,6 +115,8 @@ function makeStand(db, libDir = path.join(__dirname, '../lib'), { withFeed = fal
   if (withFeed) {
     delete stubs.xlsx;
     stubs['../models/StockFeed'] = feedModels(state);
+    state.directory = {};
+    stubs['../models/StockDirectory'] = { updateOne: async (f, u) => { state.directory[f.base] = clone(u.$set); }, findOne: f => ({ lean: async () => clone(state.directory[f.base]) }) };
     state.priceLogs = [];
     stubs['../models/PriceLog'] = {
       insertMany: async d => state.priceLogs.push(...clone(d)),
@@ -134,6 +136,7 @@ function makeStand(db, libDir = path.join(__dirname, '../lib'), { withFeed = fal
   if (withFeed) delete require.cache[require.resolve(feedFile)];
   const pricesFile = path.join(libDir, 'feedPrices.js');
   if (withFeed) delete require.cache[require.resolve(pricesFile)];
+  if (withFeed) delete require.cache[require.resolve(path.join(libDir, 'stockDirectory.js'))];
   const feed = withFeed ? wrap(() => require(feedFile)) : null;
   const prices = withFeed ? wrap(() => require(pricesFile)) : null;
   const review = wrap(() => require(reviewFile));
