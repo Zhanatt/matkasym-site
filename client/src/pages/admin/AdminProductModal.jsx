@@ -6,7 +6,7 @@ import { canEditCatalog, canSeeBases } from '../../constants/roles';
 import { adminDeleteProduct, adminCreateProduct, adminReceiveProduct, adminAddStock, adminSetBufferStock, adminSetStockCode, adminGetProduct, adminGetBrands, adminGetFacets, adminUpdateProduct } from '../../api';
 import { cloudinaryOpt } from '../../utils/drive';
 import { getImageFile, prefetchImageFile, saveImageFiles } from '../../utils/saveImage';
-import { signOf, costSignOf } from '../../utils/price';
+import { signOf } from '../../utils/price';
 import { dimensionLabel, dimensionAxes } from '../../utils/dimensions';
 import { isTubes, pipesLabel } from '../../utils/tubes';
 import TechSheetDownload from './TechSheetDownload';
@@ -32,14 +32,14 @@ const selectStyle = {
 
 // Прайсы баз 1С (зеркалит server/lib/stockBases.js). Набор цен у баз разный.
 const PRICE_BASES = [
-  { key: 'makein',   label: 'Make-in',     icon: '📦', hint: 'Кыргызстан', priceTypes: ['retail', 'wholesale', 'dealer', 'cost'] },
-  { key: 'matkasym', label: 'Matkasym',    icon: '🏠', hint: 'Кыргызстан', priceTypes: ['retail', 'dealer', 'wholesale', 'cost', 'export'] },
-  { key: 'tubes',    label: 'Matkasym Трубы', icon: '🧱', hint: 'Склад трубопроката', priceTypes: ['cost'] },
-  { key: 'qtop',     label: 'Matkasym KZ', icon: '🇰🇿', hint: 'Казахстан',  priceTypes: ['retail', 'wholesale', 'cost'], kz: true },
+  { key: 'makein',   label: 'Make-in',     icon: '📦', hint: 'Кыргызстан', priceTypes: ['retail', 'wholesale', 'dealer'] },
+  { key: 'matkasym', label: 'Matkasym',    icon: '🏠', hint: 'Кыргызстан', priceTypes: ['retail', 'dealer', 'wholesale', 'export'] },
+  { key: 'tubes',    label: 'Matkasym Трубы', icon: '🧱', hint: 'Склад трубопроката', priceTypes: [] },
+  { key: 'qtop',     label: 'Matkasym KZ', icon: '🇰🇿', hint: 'Казахстан',  priceTypes: ['retail', 'wholesale'], kz: true },
 ];
-const PRICE_LABEL = { retail: 'розн.', wholesale: 'опт.', dealer: 'дилер.', cost: 'закуп.', export: 'экспорт' };
+const PRICE_LABEL = { retail: 'розн.', wholesale: 'опт.', dealer: 'дилер.', export: 'экспорт' };
 // Развёрнутые подписи — для карточек баз в новом макете
-const PRICE_FULL  = { retail: 'Розничная цена', wholesale: 'Оптовая цена', dealer: 'Дилерская цена', cost: 'Закупочная цена', export: 'Экспортная цена' };
+const PRICE_FULL  = { retail: 'Розничная цена', wholesale: 'Оптовая цена', dealer: 'Дилерская цена', export: 'Экспортная цена' };
 
 // Палитра карточки: светлый холст + белые панели, как в остальной админке
 const UI = {
@@ -88,9 +88,9 @@ const galleryArrow = side => ({
   boxShadow: '0 2px 8px rgba(15,23,42,.12)',
 });
 
-// Экспортный прайс всегда в долларах; Matkasym KZ закупается по нему же, а продаёт в тенге
+// Экспортный прайс всегда в долларах, Matkasym KZ продаёт в тенге
 const priceCurrency = (base, type) =>
-  type === 'export' ? '$' : base === 'qtop' ? (type === 'cost' ? '$' : '₸') : 'сом';
+  type === 'export' ? '$' : base === 'qtop' ? '₸' : 'сом';
 
 const PRODUCT_STATUS_META = {
   for_sale:       { label: 'В продаже',           color: '#2d7a3a', bg: '#e8f5e9', icon: '🛒' },
@@ -345,7 +345,6 @@ export default function AdminProductModal({ product, onClose, onDeleted, onSaved
         isSupplied:       src.isSupplied       || false,
         supplier:         src.supplier         || { company: '', contactName: '', sku: '' },
         inTransit:        src.inTransit        || false,
-        priceCost:        src.priceCost        || 0,
         priceWholesale:   src.priceWholesale   || 0,
         priceDealer:      src.priceDealer      || 0,
         price:            src.price            || 0,
@@ -488,10 +487,6 @@ export default function AdminProductModal({ product, onClose, onDeleted, onSaved
     { label: 'Розничная',     value: kitPrice('price') },
     { label: 'Оптовая',       value: kitPrice('priceWholesale') },
     { label: 'Дилерская',     value: kitPrice('priceDealer') },
-    // Себестоимость — только владельцу
-    ...(user?.role === 'owner'
-      ? [{ label: 'Себестоимость', value: product.priceCost, sign: costSignOf(product) }]
-      : []),
   ].filter(p => p.value > 0);
 
   const statusMeta = PRODUCT_STATUS_META[product.productStatus];
@@ -574,7 +569,6 @@ export default function AdminProductModal({ product, onClose, onDeleted, onSaved
   const baseCards = visibleBases.map(b => {
     const pr    = localProduct.pricesByBase?.[b.key] || {};
     const rows  = bufferOnly ? [] : b.priceTypes
-      .filter(t => t !== 'cost' || user?.role === 'owner')       // себестоимость — только владельцу
       .filter(t => Number(pr[t]) > 0)
       .map(t => ({ label: PRICE_FULL[t], value: `${Number(pr[t]).toLocaleString('ru-RU')} ${priceCurrency(b.key, t)}` }));
     const qty   = localProduct.stockByBase?.[b.key] || 0;
@@ -1043,7 +1037,7 @@ export default function AdminProductModal({ product, onClose, onDeleted, onSaved
                         <div key={p.label} style={{ background: '#f8fafc', border: `1px solid ${UI.lineSoft}`, borderRadius: 12, padding: '10px 14px' }}>
                           <div style={{ fontSize: 11.5, color: UI.label, fontWeight: 700 }}>{p.label}</div>
                           <div style={{ fontSize: 17, fontWeight: 800, color: UI.ink, marginTop: 2 }}>
-                            {p.value.toLocaleString('ru')} {p.sign || signOf(localProduct)}
+                            {p.value.toLocaleString('ru')} {signOf(localProduct)}
                           </div>
                         </div>
                       ))}

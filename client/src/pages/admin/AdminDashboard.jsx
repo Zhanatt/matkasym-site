@@ -18,24 +18,22 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = pdfWorkerUrl;
 // Набор цен у баз разный: в Казахстан Matkasym отгружает по экспортному
 // прайсу в долларах, у остальных баз экспортного прайса нет.
 const STOCK_BASES = [
-  { key: 'makein',   label: 'Make-in',     priceTypes: ['retail', 'wholesale', 'dealer', 'cost'] },
-  { key: 'matkasym', label: 'Matkasym',    priceTypes: ['retail', 'dealer', 'wholesale', 'cost', 'export'] },
-  // Трубы: отчёт другой («Оборотная ведомость по ТМЗ»), и остаток с ценой
-  // приходят одним файлом — отдельных кнопок прайса у базы нет.
+  { key: 'makein',   label: 'Make-in',     priceTypes: ['retail', 'wholesale', 'dealer'] },
+  { key: 'matkasym', label: 'Matkasym',    priceTypes: ['retail', 'dealer', 'wholesale', 'export'] },
+  // Трубы: отчёт другой («Оборотная ведомость по ТМЗ»), кнопок прайса у базы нет.
   { key: 'tubes',    label: 'Matkasym Трубы', priceTypes: [],
-    hint: 'Оборотная ведомость по ТМЗ: остаток берётся из сальдо на конец периода, в метрах; цена оттуда же идёт в закупочную' },
-  { key: 'qtop',     label: 'Matkasym KZ', priceTypes: ['retail', 'wholesale', 'cost'] },
+    hint: 'Оборотная ведомость по ТМЗ: остаток берётся из сальдо на конец периода, в метрах' },
+  { key: 'qtop',     label: 'Matkasym KZ', priceTypes: ['retail', 'wholesale'] },
 ];
 
 const PRICE_BTN = {
   retail:    { label: '💰 Розничные цены',  color: '#3b5bdb', bg: '#e8f0ff' },
   wholesale: { label: '💰 Оптовые цены',    color: '#c47a00', bg: '#fff8e1' },
   dealer:    { label: '💰 Дилерские цены',  color: '#0d9488', bg: '#e6fffa' },
-  cost:      { label: '💰 Закупочные цены', color: '#7c3aed', bg: '#f3e8ff' },
   export:    { label: '💵 Экспорт ($)',     color: '#166534', bg: '#dcfce7' },
 };
-// Экспортный прайс всегда в долларах; Matkasym KZ закупает по нему же
-const currencyOf = (base, type) => type === 'export' ? '$' : base === 'qtop' ? (type === 'cost' ? '$' : '₸') : 'сом';
+// Экспортный прайс всегда в долларах
+const currencyOf = (base, type) => type === 'export' ? '$' : base === 'qtop' ? '₸' : 'сом';
 
 function StatCard({ label, value, sub, red, green, to, icon }) {
   const navigate = useNavigate();

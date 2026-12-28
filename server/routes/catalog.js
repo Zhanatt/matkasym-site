@@ -7,6 +7,7 @@
  */
 const router  = require('express').Router();
 const Product = require('../models/Product');
+const { isCostSpec } = require('../lib/purchasePrice');
 
 // ── Категории (для читаемого вывода) ────────────────────────────────────────
 const CATEGORY_LABELS = {
@@ -88,7 +89,7 @@ function format(p) {
 
     // Характеристики
     dimensions: p.dimensions || null,
-    specs:      (p.specs || []).map(s => ({ [s.key]: s.value })),
+    specs:      (p.specs || []).filter(s => !isCostSpec(s)).map(s => ({ [s.key]: s.value })),
 
     // Описание и теги
     description: p.description || null,

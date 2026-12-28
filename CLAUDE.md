@@ -38,7 +38,7 @@ const MONGO_URI = require('./lib/atlas');   // из server/scripts — '../lib/a
   set: String,       // slug сета (например 'uzak-koldon')
   category: String,  // Категория товара
   price: Number,     // Цена (0 если priceUndefined: true)
-  priceCost: Number, // Себестоимость / цена поставщика
+  priceCost: Number, // Себестоимость / цена поставщика — на сайте скрыта, см. «Закупочная цена»
   stock: Number,     // Количество на складе
   images: [String],  // URL картинок в Cloudinary
   isSupplied: Boolean, // true = привозной товар
@@ -137,6 +137,13 @@ products.forEach(p => {
 - Остаются всем: остаток и цены Казахстана (`qtop`), на них стоит казахстанский каталог. С правом `canSetBufferStock` — ещё буфер.
 - `PATCH /products/:id` от остальных поля баз не принимает: форма шлёт карточку целиком и затёрла бы остатки урезанными.
 - Проверка: `node --test server/tests/baseFields.test.js`.
+
+## Закупочная цена
+- С 28.12.2026 на сайте её нет ни у одной роли, включая владельца. Значения в базе (`priceCost`, `pricesByBase.*.cost`, строки
+  характеристик вроде «Цена EXW») целы. Правила — `server/lib/purchasePrice.js`: `hideCost` вырезает её из каждого `res.json`
+  (`json replacer` в `server/index.js`), `keepCost` не принимает её на запись и не даёт сохранению карточки её стереть.
+- Прайс закупочных цен сайт не принимает. Цена в заявках закупщика (`ProductRequest`) — другой учёт, её правка не касается.
+- Проверка: `node --test server/tests/purchasePrice.test.js`.
 
 ## Отчёты по рекламе
 - `/admin/ads` («Реклама»): SHAAR, KYZMAT, HOME. Смотрят владелец и дизайнер (`AD_REPORT_ROLES` в `server/middleware/auth.js` и `client/src/constants/roles.js`), загружает цифры только владелец (`admin` на `POST`).

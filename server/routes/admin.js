@@ -53,6 +53,7 @@ const { attachUrnVolume } = require('../lib/urnVolume');
 const { BRIEF_FIELDS, attachKitPrices } = require('../lib/productBrief');
 const { resolveFile } = require('../lib/catalogFiles');
 const { canSeeBases, hideBases, dropBases } = require('../lib/baseFields');
+const { COST_LABEL, keepCost } = require('../lib/purchasePrice');
 
 // Товар считается неразобранным, если у него нет сета ИЛИ категория — свалка
 // («Прочее», 'other', пусто). И то и другое прячет карточку от людей: без сета
@@ -65,8 +66,6 @@ const NO_CAT_FILTER = { category: { $in: [...MISC_CATEGORIES, null] } };
 const UNSORTED_FILTER = { $or: [NO_SET_FILTER, NO_CAT_FILTER] };
 const { protect, admin, editor, viewer, warehouse, canReceiveStock, canViewBufferStock, ADMIN_ROLES, STOCK_FEED_ROLES } = require('../middleware/auth');
 
-// Себестоимость — цифра только для владельца: её не показывают в карточке товара,
-// не отдают в журнале цен и не дают править никому другому.
 const isOwner = u => u?.role === 'owner';
 
 // Код 1С на карточку. Один код базы — одна карточка: два хозяина у кода означают,
@@ -83,31 +82,13 @@ async function assignCode(p, base, code) {
   return '';
 }
 
-// Себестоимость видит только владелец. Интерфейс её и так прячет, но цифра
-// уезжала в ответе API — то есть была видна любому редактору через инструменты
-// разработчика. Поэтому вырезаем её из тела ответа, а не только из вёрстки.
-function stripCost(node, depth = 0) {
-  if (!node || typeof node !== 'object' || depth > 6) return node;
-  if (Array.isArray(node)) { node.forEach(x => stripCost(x, depth + 1)); return node; }
-  if ('priceCost' in node)    delete node.priceCost;
-  if ('costCurrency' in node) delete node.costCurrency;
-  if (node.pricesByBase && typeof node.pricesByBase === 'object') {
-    Object.values(node.pricesByBase).forEach(v => { if (v && typeof v === 'object') delete v.cost; });
-  }
-  for (const key of Object.keys(node)) {
-    const v = node[key];
-    if (v && typeof v === 'object') stripCost(v, depth + 1);
-  }
-  return node;
-}
-
 const FONTS_DIR = path.join(__dirname, '../fonts');
 
-const PRICE_FIELDS = { retail: 'price', wholesale: 'priceWholesale', dealer: 'priceDealer', cost: 'priceCost' };
+const PRICE_FIELDS = { retail: 'price', wholesale: 'priceWholesale', dealer: 'priceDealer' };
 const PRICE_FIELD_TO_TYPE = Object.fromEntries(Object.entries(PRICE_FIELDS).map(([t, f]) => [f, t]));
 
 const TRACKED_FIELDS = [
-  'name','fullName','sku','nomenclature1C','price','priceWholesale','priceDealer','priceCost',
+  'name','fullName','sku','nomenclature1C','price','priceWholesale','priceDealer',
   'inStock','stock','stockStatus','productStatus','description','dimensions',
   'category','set','color','isNew','developmentStage',
   'developmentTZ','improvementTZ','pauseNote',
@@ -117,7 +98,7 @@ const FIELD_LABELS = {
   name: 'Название', fullName: 'Полное название', sku: 'SKU',
   nomenclature1C: 'Название для 1С',
   price: 'Розничная цена', priceWholesale: 'Оптовая цена',
-  priceDealer: 'Дилерская цена', priceCost: 'Себестоимость',
+  priceDealer: 'Дилерская цена',
   inStock: 'В наличии', stock: 'Количество', stockStatus: 'Статус склада',
   productStatus: 'Статус продукта', description: 'Описание',
   dimensions: 'Габариты', category: 'Категория', set: 'Сет',
@@ -259,14 +240,12 @@ router.post('/sync-sales', async (req, res) => {
 router.use(protect, warehouse);
 
 // ── Dashboard stats ──────────────────────────────
-// Ответы админки чистим одним местом: обработчиков много, и забыть в одном
-// из них про себестоимость проще, чем кажется.
+// Поля баз 1С — только владельцу и дизайнеру (lib/baseFields.js). Чистим одним местом:
+// обработчиков много. Закупочную цену вырезает hideCost у всего сайта сразу (index.js).
 router.use((req, res, next) => {
-  if (isOwner(req.user)) return next();
+  if (canSeeBases(req.user)) return next();
   const send = res.json.bind(res);
-  // Поля баз 1С — только владельцу и дизайнеру (lib/baseFields.js)
-  const basesOpen = canSeeBases(req.user);
-  res.json = body => send(basesOpen ? stripCost(body) : hideBases(stripCost(body), req.user));
+  res.json = body => send(hideBases(body, req.user));
   next();
 });
 
@@ -749,6 +728,7 @@ router.post('/stock-code', editor, openDrafts, async (req, res) => {
 router.post('/products', editor, async (req, res) => {
   try {
     delete req.body.codeByBase;   // код 1С — только загрузкой и POST /stock-code
+    keepCost(req.body);
     const p = await Product.create(req.body);
     // createdAt при создании не ставится: поле isNew в схеме ломает timestamps.
     // Без даты карточка уходит в хвост сортировки {stock:-1, createdAt:-1} — пишем
@@ -836,10 +816,8 @@ router.patch('/products/:id', editor, async (req, res) => {
     const old = await Product.findById(req.params.id);
     if (!old) return res.status(404).json({ error: 'Не найден' });
 
-    // Поле себестоимости скрыто у всех, кроме владельца, — значит и менять его
-    // они не могут: молча оставляем прежнее значение, чтобы сохранение формы
-    // с пустым (скрытым) полем не обнулило цифру.
-    if (!isOwner(req.user)) delete req.body.priceCost;
+    // Закупочной цены в форме нет: оставляем записанную, иначе сохранение её стёрло бы
+    keepCost(req.body, old);
     delete req.body.maker;
     dropBases(req.body, req.user);
     // Код 1С форма не правит: устаревшая вкладка затёрла бы связь, записанную загрузкой
@@ -1143,6 +1121,7 @@ router.get('/changelog', admin, async (req, res) => {
     const filter = {};
     if (productId) filter.productId = productId;
     if (userId)    filter['changedBy.id'] = userId;
+    filter.changes = { $elemMatch: { field: { $ne: COST_LABEL } } };   // правки одной закупочной цены не показываем
     const logs = await ChangeLog.find(filter)
       .sort({ createdAt: -1 })
       .skip((page - 1) * limit)
@@ -2315,7 +2294,7 @@ router.post('/confirm-nomenclature', editor, openDrafts, async (req, res) => {
 });
 
 // ── UPLOAD PRICE LIST ────────────────────────────────────────────────────────
-// POST /api/admin/upload-prices?base=makein|matkasym|qtop&type=retail|wholesale|dealer|cost|export
+// POST /api/admin/upload-prices?base=makein|matkasym|qtop&type=retail|wholesale|dealer|export
 // У каждой базы свой прайс: пишем в pricesByBase[base][type]. Цена «своей» базы товара
 // дополнительно дублируется в price/priceWholesale/... — на них завязан остальной сайт:
 // карточки, каталог, PDF, посты и буферный запас читают старое поле, а не pricesByBase.
@@ -2750,11 +2729,8 @@ router.get('/stock-log', canReceiveStock, async (req, res) => {
 router.get('/price-log', editor, async (req, res) => {
   try {
     const { priceType, source, page = 1, limit = 50, dateFrom, dateTo, search } = req.query;
-    const filter = {};
-    if (priceType) filter.priceType = priceType;
-    // Себестоимость видит только владелец — остальным её строки не отдаём вовсе,
-    // иначе цифра утекает из журнала, даже если в карточке товара она спрятана.
-    if (!isOwner(req.user)) filter.priceType = priceType === 'cost' ? '__none__' : { $ne: 'cost' };
+    // Строки закупочной цены не отдаём никому (lib/purchasePrice.js)
+    const filter = { priceType: priceType === 'cost' ? '__none__' : priceType || { $ne: 'cost' } };
     if (source)    filter.source    = source;
     if (search)    filter.productName = { $regex: search, $options: 'i' };
     if (dateFrom || dateTo) {

@@ -12,6 +12,8 @@
  *                (техническая отгрузка) и утягивает «Итого» в минус.
  */
 
+// Закупочную (cost) сайт с 28.12.2026 не принимает и не показывает (lib/purchasePrice.js): ни у одной
+// базы её нет в priceTypes. Сам тип остался — на нём записанные значения и старые строки журнала.
 // Типы цен. Набор у баз разный: у Matkasym, например, нет закупочной цены в тенге —
 // в Казахстан он отгружает по экспортному прайсу в долларах.
 // legacyField — поле товара, куда цена Make-in пишется дополнительно: на неё завязан
@@ -36,7 +38,7 @@ const BASES = {
     label:   'Make-in',
     country: 'KG',
     currency: 'KGS',
-    priceTypes: ['retail', 'wholesale', 'dealer', 'cost'],
+    priceTypes: ['retail', 'wholesale', 'dealer'],
     // Разбирается старым detectStockColumns (lib/stockSync.js) — формат не трогаем
     legacyParser: true,
     // Для автообмена (lib/stockFeed.js): те же два склада, что detectStockColumns ищет в Excel
@@ -49,7 +51,7 @@ const BASES = {
     currency:   'KGS',
     // Дилерам и оптовикам — свои прайсы, розница — для продаж со склада,
     // а в KZ Matkasym отгружает по экспортному прайсу (USD)
-    priceTypes: ['retail', 'dealer', 'wholesale', 'cost', 'export'],
+    priceTypes: ['retail', 'dealer', 'wholesale', 'export'],
     headerCell: 'товар, ед.изм',
     trimUnit:   true,
     warehouses: [/склад\s+гп/i],   // «9,Склад ГП» + «11. Склад  ГП Маткасым Шаар»
@@ -92,8 +94,7 @@ const BASES = {
     label:      'Matkasym KZ',
     country:    'KZ',              // склад, остаток и учёт — в Казахстане
     currency:   'KZT',
-    // cost — закупка у Matkasym по экспортной цене, поэтому в долларах
-    priceTypes: ['retail', 'wholesale', 'cost'],
+    priceTypes: ['retail', 'wholesale'],
     headerCell: 'товар',
     trimUnit:   false,
     warehouses: [/^основной склад/i],

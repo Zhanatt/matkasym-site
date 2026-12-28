@@ -13,8 +13,8 @@ const StockBackup = require('../models/StockBackup');
 const StockLog = require('../models/StockLog');
 const { BASES, isBaseKey } = require('./stockBases');
 
-// Что Claude может задавать товару. Остаток (stock) приходит из 1С, себестоимость видит
-// только владелец, комплекты и значок производителя — отдельная логика: их нет в списке.
+// Что Claude может задавать товару. Остаток (stock) приходит из 1С, себестоимость на сайте
+// не показывается, комплекты и значок производителя — отдельная логика: их нет в списке.
 // Удаление товара — op 'delete', как и всё остальное, только после «Утвердить» владельцем.
 const FIELDS = ['name', 'fullName', 'sku', 'brand', 'set', 'category', 'color', 'price', 'priceUndefined',
   'priceWholesale', 'priceDealer', 'description', 'specs', 'dimensions', 'unit', 'images', 'productStatus',

@@ -10,6 +10,7 @@ const express  = require('express');
 const jwt      = require('jsonwebtoken');
 const mongoose = require('mongoose');
 const Product  = require('../models/Product');
+const { hideCost } = require('../lib/purchasePrice');
 
 const ID = 'a'.repeat(24);
 const by = (makein, matkasym, tubes, qtop) => ({ makein, matkasym, tubes, qtop });
@@ -41,7 +42,7 @@ const fakes = {
   '../models/User': { findById: id => ({ select: async () => ({ _id: id, name: id, role: id, ...users[id] }) }) },
   '../models/StockLog': { create: async () => {} }, '../models/ChangeLog': { create: async () => {} }, '../models/PriceLog': { insertMany: async () => {} },
 };
-const REAL = new Set(['express', 'mongoose', 'jsonwebtoken', 'path', 'fs', 'crypto', '../models/Product', '../middleware/auth', '../lib/baseFields',
+const REAL = new Set(['express', 'mongoose', 'jsonwebtoken', 'path', 'fs', 'crypto', '../models/Product', '../middleware/auth', '../lib/baseFields', '../lib/purchasePrice',
   '../lib/stockBases', '../lib/setView', '../lib/productBrief', '../lib/urnVolume']);
 const load = Module._load;
 Module._load = function (id, parent, main) {
@@ -55,7 +56,7 @@ Module._load = load;
 
 let url, server;
 test.before(async () => {
-  const app = express(); app.use(express.json()); app.use('/a', router);
+  const app = express(); app.set('json replacer', hideCost); app.use(express.json()); app.use('/a', router);
   server = app.listen(0); await new Promise(r => server.once('listening', r));
   url = `http://127.0.0.1:${server.address().port}/a`;
 });
@@ -68,13 +69,13 @@ const ask = async (who, method, p, body) => {
 const others = ADMIN_ROLES.filter(r => !BASE_BLOCK_ROLES.includes(r));
 const READS = [`/products/${ID}`, '/products', '/products?brief=1', '/products?brief=1&setView=1&set=taza', '/products?country=KZ'];
 
-test('владелец и дизайнер получают карточку с блоками баз, себестоимость только у владельца', async () => {
+test('владелец и дизайнер получают карточку с блоками баз, но без закупочной цены', async () => {
   for (const role of BASE_BLOCK_ROLES) {
     const { status, json: p } = await ask(role, 'GET', `/products/${ID}`);
     assert.equal(status, 200);
     assert.deepEqual([p.stockByBase, p.codeByBase, p.nameByBase, p.skuByBase, p.inBase, p.bufferByBase].map(x => x.makein), [70001, 'КОД1', 'ИМЯ1', 'АРТ1', true, 72001], role);
     assert.equal(p.pricesByBase.matkasym.dealer, 71002, role);
-    assert.equal(p.pricesByBase.matkasym.cost, role === 'owner' ? 71002 : undefined, role);
+    assert.equal(p.pricesByBase.matkasym.cost, undefined, role);
   }
 });
 

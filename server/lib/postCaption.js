@@ -6,6 +6,7 @@
 
 // Валюта подписи берётся у товара (Product.currency): сом или тенге.
 const { signOf } = require('./stockBases');
+const { isCostSpec } = require('./purchasePrice');
 // Язык поста: по умолчанию кыргызский, казахский — переключателем в /admin/publish.
 const { phrases, normLang, translateSpecKey, translateSpecValue, detectLang, DEFAULT_LANG } = require('./postLang');
 // Словарь названий товаров + название, вписанное руками в карточку.
@@ -323,7 +324,7 @@ function buildCaption(p, opts = {}) {
   const set   = setLabel(p.set);
   const desc  = withDescription ? String(p.description || '').trim() : '';
 
-  const own  = (p.specs || []).filter(s => s && s.key && String(s.value).trim());
+  const own  = (p.specs || []).filter(s => s && s.key && String(s.value).trim() && !isCostSpec(s));
   const have = new Set(own.map(s => String(s.key).trim().toLowerCase()));
   // Вытащенные из названия параметры идут первыми — они опознают товар лучше,
   // чем вес. Заполненную руками характеристику с тем же ключом не перебиваем.
