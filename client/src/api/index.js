@@ -116,25 +116,6 @@ export const adminCreateTechRequest   = (data)     => api.post('/admin/tech-requ
 export const adminUpdateTechRequest   = (id, data) => api.patch(`/admin/tech-requests/${id}`, data);
 export const adminDeleteTechRequest   = (id)       => api.delete(`/admin/tech-requests/${id}`);
 
-// Тестовая продажа нового товара: контент → дизайн → пост → заявки клиентов → заказ партии
-export const adminGetProductLaunches    = (params)   => api.get('/admin/product-launches', { params });
-export const adminGetProductLaunchCount = ()         => api.get('/admin/product-launches/count');
-// Дешёвый «отпечаток» доски — по нему видно, что кто-то её изменил (см. ProductLaunchBoard)
-export const adminGetProductLaunchRev   = ()         => api.get('/admin/product-launches/rev');
-export const adminCreateProductLaunch   = (data)     => api.post('/admin/product-launches', data);
-export const adminUpdateProductLaunch   = (id, data) => api.patch(`/admin/product-launches/${id}`, data);
-export const adminDeleteProductLaunch   = (id)       => api.delete(`/admin/product-launches/${id}`);
-export const adminCreateLaunchOrderRequest = (id, data) => api.post(`/admin/product-launches/${id}/order-request`, data);
-export const adminCreateLaunchProduct      = (id)       => api.post(`/admin/product-launches/${id}/product`);
-export const adminGetLaunchDesigners       = ()         => api.get('/admin/product-launches/designers');
-
-// Product requests (фронтмен → заказ товара, инбокс закупщика)
-export const adminCreateProductRequest = (data)     => api.post('/admin/product-requests', data);
-export const adminGetMyProductRequests = ()         => api.get('/admin/product-requests/mine');
-export const adminGetProductRequests   = (params)   => api.get('/admin/product-requests', { params });
-export const adminGetProductRequestCount= ()        => api.get('/admin/product-requests/count');
-export const adminUpdateProductRequest = (id, data) => api.patch(`/admin/product-requests/${id}`, data);
-export const adminDeleteProductRequest = (id)       => api.delete(`/admin/product-requests/${id}`);
 export const adminGetProductImprovements = (id)     => api.get(`/admin/products/${id}/improvements`);
 export const adminUploadPrices  = (file, type, base, onProgress)  => {
   const fd = new FormData();
@@ -260,7 +241,6 @@ export const adminDeleteSupplier   = (id)          => api.delete(`/admin/supplie
 export const adminGetInTransit     = ()            => api.get('/admin/products/in-transit');
 export const adminReceiveProduct   = (id, data)    => api.post(`/admin/products/${id}/receive`, data);
 export const adminAddStock         = (id, data)    => api.post(`/admin/products/${id}/add-stock`, data);
-export const adminGetPendingReceiveCount = ()      => api.get('/admin/products/pending-receive-count');
 
 // Receive Alerts (уведомления о приёме)
 export const adminGetReceiveAlerts      = (status) => api.get('/admin/receive-alerts', { params: { status } });

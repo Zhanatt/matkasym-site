@@ -28,10 +28,9 @@ import AdminNewsCreate   from './pages/admin/AdminNewsCreate';
 import AdminCatalogLayout from './pages/admin/AdminCatalogLayout';
 import AdminNoSet from './pages/admin/AdminNoSet';
 import AdminSalesLayout from './pages/admin/AdminSalesLayout';
-import AdminSupplyLayout from './pages/admin/AdminSupplyLayout';
+import AdminSupplyLayout, { SupplyHome } from './pages/admin/AdminSupplyLayout';
 import AdminRequestsLayout from './pages/admin/AdminRequestsLayout';
 import AdminReceiveAlerts from './pages/admin/AdminReceiveAlerts';
-import AdminPendingReceive from './pages/admin/AdminPendingReceive';
 import AdminStockFeed     from './pages/admin/AdminStockFeed';
 import AdminStockLinks    from './pages/admin/AdminStockLinks';
 import AdminSort          from './pages/admin/AdminSort';
@@ -95,10 +94,10 @@ export default function AdminRoutes() {
           <Route path="tech-requests/new" element={<AdminTechRequestForm />} />
           <Route path="tech-requests/:id" element={<AdminTechRequestDetail />} />
         </Route>
-        {/* Поступления и поставщики — вкладки одного раздела. Маршрут без
+        {/* Приёмка, наличие и поставщики — вкладки одного раздела. Маршрут без
             своего пути: адреса остаются прежними, меняется только обрамление. */}
+        <Route path="pending-receive" element={<SupplyHome />} />
         <Route element={<AdminSupplyLayout />}>
-          <Route path="pending-receive" element={<AdminPendingReceive />} />
           <Route path="receive-alerts"  element={<AdminReceiveAlerts />} />
           <Route path="out-of-stock"    element={<AdminOutOfStock />} />
           <Route path="buffer-stock"    element={<AdminBufferStock />} />

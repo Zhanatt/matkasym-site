@@ -2,15 +2,16 @@ import { useState, useEffect, useRef } from 'react';
 import { NavLink, Outlet, useNavigate, useLocation, Navigate } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
 import { FrontmenProvider } from '../../context/FrontmenContext';
-import { adminStats, adminGetNewsUnread, adminGetTelegramLink, adminUnlinkTelegram, adminGetReceiveAlertsCount, adminGetPendingReceiveCount, adminGetTechRequestCount, adminStockFeedWaiting } from '../../api';
-import { canEnterAdmin, KONSTRUKTOR, DRAWING_ROLES, STOCK_FEED_ROLES, SORT_ROLES, AD_REPORT_ROLES, canOpenStockFeed, konstruktorCanOpen } from '../../constants/roles';
+import { adminStats, adminGetNewsUnread, adminGetTelegramLink, adminUnlinkTelegram, adminGetReceiveAlertsCount, adminGetTechRequestCount, adminStockFeedWaiting } from '../../api';
+import { canEnterAdmin, KONSTRUKTOR, DRAWING_ROLES, STOCK_FEED_ROLES, SORT_ROLES, AD_REPORT_ROLES, canOpenStockFeed, konstruktorCanOpen, supplyHome } from '../../constants/roles';
 import './Admin.css';
 
 const NAV_ALL = [
   { to: '/admin',          label: 'Дашборд',             icon: '◻', end: true, roles: ['owner','editor','viewer','navigator','warehouse','designer'] },
   { to: '/admin/sets',     label: 'Каталог',             icon: '🗂', roles: ['owner','editor','viewer','navigator','designer','konstruktor'] },
   { to: '/admin/sort',     label: 'Сортировка',          icon: '🧺', roles: SORT_ROLES },
-  { to: '/admin/pending-receive', label: 'Склад', icon: '📦', roles: ['owner','editor','warehouse','viewer','navigator','purchaser','designer'], badge: 'pending_receive' },
+  // Адрес зависит от роли: не всем открыта первая вкладка
+  { to: supplyHome, label: 'Склад', icon: '📦', roles: ['owner','editor','warehouse','viewer','navigator','purchaser','designer'] },
   // Посылки 1С и их разбор: владелец и дизайнер
   { to: '/admin/stock-feed', label: 'Обмен с 1С', icon: '🔄', roles: STOCK_FEED_ROLES, badge: 'stock_feed' },
   { to: '/admin/stock-links', label: 'Связи с 1С', icon: '🧩', roles: STOCK_FEED_ROLES },
@@ -36,7 +37,6 @@ export default function AdminLayout() {
   const [pendingCount, setPendingCount] = useState(0);
   const [newsUnread,   setNewsUnread]   = useState(0);
   const [alertsCount,  setAlertsCount]  = useState(0);
-  const [pendingReceiveCount, setPendingReceiveCount] = useState(0);
   const [techRequestCount, setTechRequestCount] = useState(0);
   const [feedCount,    setFeedCount]    = useState(0);
   const [tgLink,       setTgLink]       = useState('');
@@ -57,7 +57,6 @@ export default function AdminLayout() {
       adminStats().then(r => setPendingCount(r.data.pending || 0)).catch(() => {});
       adminGetNewsUnread().then(r => setNewsUnread(r.data.count || 0)).catch(() => {});
       adminGetReceiveAlertsCount().then(r => setAlertsCount(r.data.count || 0)).catch(() => {});
-      adminGetPendingReceiveCount().then(r => setPendingReceiveCount(r.data.count || 0)).catch(() => {});
       adminGetTechRequestCount().then(r => setTechRequestCount(r.data.newCount || 0)).catch(() => {});
       if (canOpenStockFeed(user.role)) adminStockFeedWaiting().then(r => setFeedCount(r.data.count || 0)).catch(() => {});
     };
@@ -152,16 +151,16 @@ export default function AdminLayout() {
         <nav className="admin-nav">
           {NAV_ALL.filter(n => {
             if (user.role === KONSTRUKTOR) return n.roles.includes(user.role); // у конструктора только каталог и чертежи
-            if (n.to === '/admin/pending-receive') return true; // общедоступно для всех, кто в админке
             if (n.to === '/admin/buffer-stock') return true;     // обзор буфера виден всем в админке
             if (n.to === '/admin/users' && user.canViewUsers) return true;
             return n.roles.includes(user.role);
           }).map(n => {
-            const badgeCount = n.badge === 'pending' ? pendingCount : n.badge === 'news' ? newsUnread : n.badge === 'alerts' ? alertsCount : n.badge === 'pending_receive' ? pendingReceiveCount : n.badge === 'tech_requests' ? techRequestCount : n.badge === 'stock_feed' ? feedCount : 0;
+            const to = typeof n.to === 'function' ? n.to(user.role) : n.to;
+            const badgeCount = n.badge === 'pending' ? pendingCount : n.badge === 'news' ? newsUnread : n.badge === 'alerts' ? alertsCount : n.badge === 'tech_requests' ? techRequestCount : n.badge === 'stock_feed' ? feedCount : 0;
             return (
               <NavLink
-                key={n.to}
-                to={n.to}
+                key={to}
+                to={to}
                 end={n.end}
                 className={({ isActive }) => `admin-nav-link ${isActive ? 'active' : ''}`}
                 onClick={close}

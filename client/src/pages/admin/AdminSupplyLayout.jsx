@@ -1,13 +1,13 @@
+import { Navigate } from 'react-router-dom';
+import { useAuth } from '../../context/AuthContext';
+import { supplyHome } from '../../constants/roles';
 import AdminTabsLayout from './AdminTabsLayout';
 
-// Склад целиком: что едет, от кого, чего не хватает и сколько должно лежать.
+// Склад целиком: чего не хватает, сколько должно лежать и от кого везём.
 //
-// Права у вкладок разные. Поступления открыты всем, кто пущен в админку —
-// склад принимает, закупщик заказывает. Буфер и поставщики уже. Поэтому пункт
-// меню ведёт на поступления: иначе закупщик, нажав его, попал бы на закрытую
-// для себя страницу.
+// Права у вкладок разные, поэтому пункт меню ведёт не на одну и ту же вкладку,
+// а на ту, что открыта роли (supplyHome в constants/roles.js).
 const TABS = [
-  { to: '/admin/pending-receive', label: 'Поступления' },
   { to: '/admin/receive-alerts',  label: 'Оповещения о приёмке' },
   { to: '/admin/out-of-stock',    label: 'Нет в наличии' },
   { to: '/admin/buffer-stock',    label: 'Буферный запас',
@@ -15,6 +15,12 @@ const TABS = [
   { to: '/admin/suppliers',       label: 'Поставщики',
     roles: ['owner', 'navigator', 'warehouse', 'designer'] },
 ];
+
+// Прежний адрес «Поступлений»: на него остались ссылки в старых сообщениях Telegram
+export function SupplyHome() {
+  const { user } = useAuth();
+  return <Navigate to={supplyHome(user?.role)} replace />;
+}
 
 export default function AdminSupplyLayout() {
   return <AdminTabsLayout tabs={TABS} />;

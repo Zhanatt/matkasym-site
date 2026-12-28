@@ -65,6 +65,12 @@ export const EDITOR_ROLES = ['owner', 'editor', 'designer'];
 export const canEditCatalog = role => EDITOR_ROLES.includes(role);
 
 /**
+ * С какой вкладки открывается «Склад». «Оповещения о приёмке» сервер отдаёт только
+ * тем, кто правит каталог, — остальных ведём на «Нет в наличии», она открыта всем.
+ */
+export const supplyHome = role => (canEditCatalog(role) ? '/admin/receive-alerts' : '/admin/out-of-stock');
+
+/**
  * Кто может выгружать сет на Лалафо. Файл уходит на внешнюю площадку от лица
  * компании, поэтому доступ точечный: владелец, дизайнеры и назначенные флагом
  * (canExportLalafo), а не вся роль editor — редакторов несколько.
