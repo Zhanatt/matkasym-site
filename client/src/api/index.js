@@ -163,6 +163,8 @@ export const adminVideoList    = () => api.get('/admin/video');
 export const adminVideoMarks   = () => api.get('/admin/video/marks');
 export const adminVideoMark    = (ids, done) => api.post('/admin/video/mark', { ids, done });
 export const adminVideoHistory = (id) => api.get(`/admin/video/${id}/history`);
+export const adminVideoReport  = (brand) => api.get('/admin/video/report', { params: { brand } });
+export const adminVideoPlan    = (plan) => api.put('/admin/video/plan', plan);
 // Новые товары из 1С: черновик виден только здесь, пока нет фото, характеристик, сета и категории
 export const adminDrafts       = () => api.get('/admin/product-sort/drafts');
 export const adminDraftCreate  = (base, items, to, backupId) => api.post('/admin/product-sort/drafts', { base, items: items.map(({ name, code }) => ({ name, code })), to, backupId });
