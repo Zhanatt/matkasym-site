@@ -45,6 +45,13 @@ export const AD_REPORT_ROLES = ['owner', 'designer'];
 export const canSendAdReport = role => role === 'owner';
 
 /**
+ * «Остатки и цены по базам» в карточке товара: владелец и дизайнер (server: BASE_BLOCK_ROLES).
+ * Остальные видят три цены сайта и общий остаток, поля баз сервер им не отдаёт (lib/baseFields.js).
+ */
+export const BASE_BLOCK_ROLES = ['owner', 'designer'];
+export const canSeeBases = role => BASE_BLOCK_ROLES.includes(role);
+
+/**
  * Роли, которым можно править каталог: заводить и удалять товары, менять
  * порядок категорий и карточек в сете. Совпадает с middleware `editor`
  * на сервере (server/middleware/auth.js) — сервер всё равно проверит сам,

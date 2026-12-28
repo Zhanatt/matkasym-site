@@ -2,7 +2,7 @@ import { useState, useEffect, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
-import { canEditCatalog } from '../../constants/roles';
+import { canEditCatalog, canSeeBases } from '../../constants/roles';
 import { adminDeleteProduct, adminCreateProduct, adminReceiveProduct, adminAddStock, adminSetBufferStock, adminSetStockCode, adminGetProduct, adminGetBrands, adminGetFacets, adminUpdateProduct } from '../../api';
 import { cloudinaryOpt } from '../../utils/drive';
 import { getImageFile, prefetchImageFile, saveImageFiles } from '../../utils/saveImage';
@@ -553,7 +553,14 @@ export default function AdminProductModal({ product, onClose, onDeleted, onSaved
   );
 
   // Остатки и цены по базам 1С сведены в одну карточку на базу
-  const visibleBases = PRICE_BASES.filter(b => country === 'KZ' ? b.kz : country === 'KG' ? !b.kz : true);
+  // Блоки баз — владельцу и дизайнеру, остальным хватает «Цен на сайте» и общего остатка.
+  // Два исключения: в каталоге Казахстана «Цен на сайте» нет, и база KZ там — единственные цены;
+  // кому дано право менять буфер, у того остаётся только буфер — больше его менять негде.
+  const seesBases  = canSeeBases(user?.role);
+  const bufferOnly = !seesBases && canSetBuffer && country !== 'KZ';
+  const visibleBases = PRICE_BASES
+    .filter(b => country === 'KZ' ? b.kz : country === 'KG' ? !b.kz : true)
+    .filter(b => seesBases || (bufferOnly ? !b.kz : country === 'KZ'));
   // Код 1С правит только владелец: неверный код уводит остаток на чужую карточку
   const editStockCode = async (b) => {
     const next = window.prompt(`Код товара в 1С «${b.label}», как в самой 1С, с нулями впереди. Пусто — убрать связь:`, b.code);
@@ -566,7 +573,7 @@ export default function AdminProductModal({ product, onClose, onDeleted, onSaved
   const isIndependentKit = localProduct.isKit && localProduct.kitType === 'independent';
   const baseCards = visibleBases.map(b => {
     const pr    = localProduct.pricesByBase?.[b.key] || {};
-    const rows  = b.priceTypes
+    const rows  = bufferOnly ? [] : b.priceTypes
       .filter(t => t !== 'cost' || user?.role === 'owner')       // себестоимость — только владельцу
       .filter(t => Number(pr[t]) > 0)
       .map(t => ({ label: PRICE_FULL[t], value: `${Number(pr[t]).toLocaleString('ru-RU')} ${priceCurrency(b.key, t)}` }));
@@ -575,17 +582,17 @@ export default function AdminProductModal({ product, onClose, onDeleted, onSaved
     // Владельцу Make-in и Matkasym показываем всегда, пусть и пустыми: код 1С вписывают
     // как раз карточке, которой база ещё не знает, иначе связать её было бы негде
     const linkable = user?.role === 'owner' && !localProduct.isKit && ['makein', 'matkasym'].includes(b.key);
-    if (!rows.length && !qty && !known && !linkable) return null; // базе товар неизвестен — не мусорим
     const buffer = bufferOf(b.key);
+    if (!rows.length && !qty && !known && !linkable && !(bufferOnly && buffer > 0)) return null; // базе товар неизвестен — не мусорим
     return {
       ...b, rows, qty, buffer,
       code: localProduct.codeByBase?.[b.key] || '',
-      showStock:  !isIndependentKit && (qty > 0 || known || linkable),
+      showStock:  !bufferOnly && !isIndependentKit && (qty > 0 || known || linkable),
       // Буфер ведут по Кыргызстану и только там, где база знает товар
-      showBuffer: !isIndependentKit && !b.kz && (qty > 0 || known),
+      showBuffer: !isIndependentKit && !b.kz && (qty > 0 || known || (bufferOnly && buffer > 0)),
       belowBuffer: buffer > 0 && qty < buffer,
     };
-  }).filter(Boolean);
+  }).filter(b => b && (!bufferOnly || b.showBuffer));
 
   return createPortal(
     <>
@@ -1047,7 +1054,7 @@ export default function AdminProductModal({ product, onClose, onDeleted, onSaved
                 {/* Остатки и цены по базам */}
                 {baseCards.length > 0 && (
                   <div style={card}>
-                    <div style={cardTitle}>Остатки и цены по базам</div>
+                    <div style={cardTitle}>{bufferOnly ? 'Буфер по базам' : 'Остатки и цены по базам'}</div>
                     <div style={{
                       display: 'grid', gap: 12,
                       gridTemplateColumns: isMobile ? '1fr' : 'repeat(auto-fit, minmax(240px, 1fr))',

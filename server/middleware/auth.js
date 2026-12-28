@@ -98,6 +98,11 @@ exports.adReports = (req, res, next) => {
   next();
 };
 
+// «Остатки и цены по базам» в карточке товара — владелец и дизайнер. Остальным ответ админки
+// чистит server/lib/baseFields.js.
+// Список ДОЛЖЕН совпадать с client/src/constants/roles.js → BASE_BLOCK_ROLES.
+exports.BASE_BLOCK_ROLES = ['owner', 'designer'];
+
 exports.warehouse = (req, res, next) => {
   if (!ADMIN_ROLES.includes(req.user?.role)) return res.status(403).json({ message: 'Доступ запрещён' });
   next();

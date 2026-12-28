@@ -52,6 +52,7 @@ const { setMatch, viewForSet, SET_VIEW_FIELDS } = require('../lib/setView');
 const { attachUrnVolume } = require('../lib/urnVolume');
 const { BRIEF_FIELDS, attachKitPrices } = require('../lib/productBrief');
 const { resolveFile } = require('../lib/catalogFiles');
+const { canSeeBases, hideBases, dropBases } = require('../lib/baseFields');
 
 // Товар считается неразобранным, если у него нет сета ИЛИ категория — свалка
 // («Прочее», 'other', пусто). И то и другое прячет карточку от людей: без сета
@@ -263,7 +264,9 @@ router.use(protect, warehouse);
 router.use((req, res, next) => {
   if (isOwner(req.user)) return next();
   const send = res.json.bind(res);
-  res.json = body => send(stripCost(body));
+  // Поля баз 1С — только владельцу и дизайнеру (lib/baseFields.js)
+  const basesOpen = canSeeBases(req.user);
+  res.json = body => send(basesOpen ? stripCost(body) : hideBases(stripCost(body), req.user));
   next();
 });
 
@@ -838,6 +841,7 @@ router.patch('/products/:id', editor, async (req, res) => {
     // с пустым (скрытым) полем не обнулило цифру.
     if (!isOwner(req.user)) delete req.body.priceCost;
     delete req.body.maker;
+    dropBases(req.body, req.user);
     // Код 1С форма не правит: устаревшая вкладка затёрла бы связь, записанную загрузкой
     delete req.body.codeByBase;
     // Пустая единица («») не входит в список и валила сохранение всей карточки —
