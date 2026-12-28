@@ -1,6 +1,8 @@
 const axios = require('axios');
 
-const BITRIX_WEBHOOK = 'https://matkasymov.bitrix24.kz/rest/153247/5hrd2zm94b22y94p/';
+// Ключ живёт в переменной BITRIX_WEBHOOK на Render. Строка справа — прежний вебхук, чтобы заявки не встали,
+// пока переменной нет. Как только новый ключ проверен, строку удалить, а старый вебхук отключить в Битриксе.
+const BITRIX_WEBHOOK = require('../lib/bitrixHook').hookFrom('BITRIX_WEBHOOK') || 'https://matkasymov.bitrix24.kz/rest/153247/5hrd2zm94b22y94p/';
 const CATALOG_ID = '15';
 
 // Оригиналы в Cloudinary бывают по 5 МБ; в base64 это ~7 МБ, и Битрикс не успевает

@@ -3,13 +3,7 @@
  * Быстрая очистка каталога Битрикс24
  */
 
-const axios = require('axios');
-const WEBHOOK = 'https://matkasymov.bitrix24.kz/rest/153247/5hrd2zm94b22y94p/';
-
-async function call(method, params = {}) {
-  const { data } = await axios.post(WEBHOOK + method, params);
-  return data.result;
-}
+const { call } = require('../utils/bitrix24');
 
 async function clean() {
   console.log('🗑️  Быстрая очистка Битрикс24...\n');
