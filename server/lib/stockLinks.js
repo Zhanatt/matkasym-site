@@ -39,6 +39,8 @@ const rowKey   = r => (r.code ? r.code : `n:${normName(r.name)}`);
 const pairKey  = (a, b) => [String(a), String(b)].sort().join('|');
 const isId     = id => /^[a-f\d]{24}$/i.test(String(id || ''));
 const isCopy   = p => /копия/i.test(cardName(p));
+// Без кода карточку находят по названию: остаток у неё живой, хотя связь и не записана
+const byNameAt = (p, base) => !codeAt(p, base) && !!p.inBase?.[base] && (p.stockByBase?.[base] || 0) > 0;
 const photos   = p => (p.images || []).length + (p.driveImages || []).length;
 
 // ── Что лежит в 1С ──────────────────────────────────────────────────────────
@@ -92,6 +94,8 @@ function askText(hits) {
   return 'Названия отличаются. Это один товар?';
 }
 
+const vague = t => (t.kind === 'word' ? !t.color && !t.latin : /^ip\d/.test(t.key));
+
 /**
  * → { pairs, dups, asks, none }: уверенные пары, две карточки одного товара, вопросы, нет в 1С.
  * decided — ключи решений, которые помним.
@@ -107,7 +111,7 @@ function build(cards, dirs, decided) {
   const addDup = (a, b, kind, base, row, cmp) => {
     const key = pairKey(a._id, b._id);
     if (seen.has(key)) return true;
-    if (decided.has(`apart|${key}`)) return false;
+    if (decided.has(`apart|${key}`) || conflict(a, b)) return false;
     seen.add(key);
     const c = cmp || compare(tokens(cardName(a)), tokens(cardName(b)));
     // Советуем ту, что с фото: её видел покупатель. Фото у обеих — ту, где остаток
@@ -125,6 +129,8 @@ function build(cards, dirs, decided) {
 
     for (const p of shown) {
       if (codeAt(p, base) || !HOMES[p.brand].includes(base)) continue;
+      // Её товар 1С уже нашёлся по названию, но в неполном списке его нет: предложили бы чужой
+      if (dirs[base].partial && byNameAt(p, base)) continue;
       const main = HOMES[p.brand][0] === base, id = String(p._id);
       const ok = h => !h.otherColor && (main || !h.otherKind) && !decided.has(`no|${base}|${id}|${rowKey(h.item)}`) && (main || p.brand !== 'matkasym-shaar' || h.item.stock > 0);
       const hits = index.find(cardName(p), main ? MIN : MIN_SECOND, main).filter(ok);
@@ -137,9 +143,10 @@ function build(cards, dirs, decided) {
         if (!owner) { const k = rowKey(h.item); if (!claims.has(k)) claims.set(k, []); claims.get(k).push({ p, h }); continue; }
         if (addDup(p, owner, isCopy(p) ? 'copy' : 'same', base, h.item)) continue;
       }
-      // Старая копия рабочей карточки: остатка нет, а всё, что в её названии, есть и у другой
+      // Старая копия рабочей карточки: остатка нет, а всё, что в её названии, есть и у другой.
+      // Лишними у другой могут быть слова и «IP31», но не имя, число, размер, цвет, «+» или «без»: это уже другой товар
       if (main && (!p.stock || isCopy(p))) {
-        const twin = twins(cardName(p)).find(h => String(h.item._id) !== id && !h.item.isDraft && (h.sure || (!h.extraA.length && h.score >= 0.75))
+        const twin = twins(cardName(p)).find(h => String(h.item._id) !== id && !h.item.isDraft && (h.sure || (!h.extraA.length && h.score >= 0.75 && h.extraB.every(vague)))
           && !decided.has(`apart|${pairKey(id, h.item._id)}`) && (h.item.stock > 0 || photos(h.item) || codeAt(h.item, base)));
         if (twin && addDup(p, twin.item, 'copy', base, null)) continue;
       }
@@ -327,15 +334,26 @@ async function link(list, user, { onlySure = false } = {}) {
   });
 }
 
+/** База, где у двух карточек точно разные товары 1С: оставить одну — потерять остаток другой */
+function conflict(a, b) {
+  return BASE_KEYS.find(x => {
+    const [ca, cb, sa, sb] = [codeAt(a, x), codeAt(b, x), a.stockByBase?.[x] || 0, b.stockByBase?.[x] || 0];
+    if (ca && cb) return ca !== cb;
+    return !!(ca || cb) && sa > 0 && sb > 0 && sa !== sb;
+  });
+}
+
 /**
  * Связи и остатки оставшейся карточки. Свой код и остаток — её; чего у неё нет, переходит со второй.
+ * Пустая связь живой остаток не вытесняет: код с нулём уступает карточке, которую 1С находит по названию.
  * → { ...поля по базам, moved: [базы, что перешли] }
  */
 function mergedBases(keep, hide) {
   const k = bases(keep), h = bases(hide), moved = [];
   for (const b of BASE_KEYS) {
     const [mine, his] = [k.codeByBase[b], h.codeByBase[b]];
-    const takes = his ? !mine : !mine && !k.stockByBase[b] && h.stockByBase[b] > 0;
+    const [has, hisHas] = [k.stockByBase[b] > 0, h.stockByBase[b] > 0];
+    const takes = his ? !mine && (hisHas || !has) : !has && hisHas;
     if (!takes) continue;
     BY_BASE.forEach(f => { if (f !== 'bufferByBase' || h[f][b]) k[f][b] = h[f][b]; });
     k.nameAckByBase[b] = h.nameByBase[b];
@@ -352,7 +370,7 @@ async function merge({ keep, hide, base, row }, user) {
     if (k.isDraft && !h.isDraft) throw new Error(`«${cardName(k)}» ещё не на сайте. Оставьте другую карточку.`);
     if (k.isKit || h.isKit) throw new Error('Комплект так скрыть нельзя.');
     if (await Product.findOne({ 'kitParts.product': h._id, isKit: true }, '_id').lean()) throw new Error(`«${cardName(h)}» входит в комплект. Оставьте её или сначала уберите из комплекта.`);
-    const clash = BASE_KEYS.find(b => codeAt(k, b) && codeAt(h, b) && codeAt(k, b) !== codeAt(h, b));
+    const clash = conflict(k, h);
     if (clash) throw new Error(`В 1С (${BASES[clash].label}) это два разных товара, у каждого свой остаток. Нажмите «Это разные».`);
 
     const { moved, ...next } = mergedBases(k, h);

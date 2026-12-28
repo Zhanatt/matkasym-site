@@ -147,13 +147,42 @@ test('дубль, какую бы ни оставили: остаток один
 });
 
 test('две карточки просят один свободный товар: оставшаяся сразу получает связь', async () => {
-  const s = await ready([C(1, 'Щит (IP31) 40*40*15', { images: ['a'] }), C(2, 'Щит (IP31) 400х400х150'), ...LINKED()]);
+  const s = await ready([C(1, 'Щит (IP31) 40*40*15', { images: ['a'] }), C(7, 'Щит (IP31) 400х400х150'), ...LINKED()]);
   const d = (await s.links.overview()).dups.find(x => x.row?.code === 'К1');
-  assert.deepEqual([d.a.id, d.b.id, d.row.code, d.sum], [id(1), id(2), 'К1', 322]);
-  const r = await s.links.merge({ keep: id(1), hide: id(2), base: d.base, row: d.row }, me);
-  assert.deepEqual([s.at(1).codeByBase.matkasym, s.at(1).stock, s.at(2).stock], ['К1', 322, 0]);
+  assert.deepEqual([d.a.id, d.b.id, d.row.code, d.sum], [id(1), id(7), 'К1', 322]);
+  const r = await s.links.merge({ keep: id(1), hide: id(7), base: d.base, row: d.row }, me);
+  assert.deepEqual([s.at(1).codeByBase.matkasym, s.at(1).stock, s.at(7).stock], ['К1', 322, 0]);
   await s.links.undo(r.id, me);
-  assert.deepEqual([s.at(1).codeByBase.matkasym, s.at(1).stock, s.at(2).mergedInto], ['', 22, null]);
+  assert.deepEqual([s.at(1).codeByBase.matkasym, s.at(1).stock, s.at(7).mergedInto], ['', 22, null]);
+});
+
+test('«+», «без» и число — это другой товар: ни пары, ни дубля', async () => {
+  for (const [a, b] of [['Полка LION 4 (Белый)', 'Полка LION 4 + (белая)'], ['Бак Tazalyk с крышкой', 'Бак Tazalyk без крышки'], ['GUL BAKCHA', 'GUL BAKCHA 2']])
+    assert.equal(compare(tokens(a), tokens(b)).sure, false, a);
+  const s = await ready([C(11, 'Бак Tazalyk с крышкой'), C(12, 'Бак Tazalyk без крышки', { images: ['a'] }), C(13, 'GUL BAKCHA'), C(14, 'GUL BAKCHA 2', { images: ['a'] }), C(15, 'Кронштейн MINI 7-9'), C(16, 'Кронштейн MINI 7-9 (Белый 1,8)', { images: ['a'] }), ...LINKED()]);
+  assert.deepEqual(brief(await s.links.overview()).dups, [[id(2), id(3)]]);
+});
+
+test('карточку 1С находит по названию, а список неполный: чужой товар ей не предлагаем', async () => {
+  const s = stand([C(1, 'Коврик 60*90', { stockByBase: { matkasym: 385 }, inBase: { matkasym: true } })]);
+  s.state.reviews.push({ base: 'matkasym', at: new Date(), newItems: [{ code: 'К8', name: 'Коврик 60*90', stock: 8 }] });
+  assert.deepEqual(brief(await s.links.overview()), { pairs: [], dups: [], asks: [], none: [] });
+  s.state.directory.matkasym = { base: 'matkasym', at: new Date(), items: [{ code: 'К8', name: 'Коврик 60*90', stock: 8, unit: '' }, { code: 'К9', name: 'Коврик 60*90', stock: 385, unit: '' }] };
+  assert.deepEqual(brief(await s.links.overview()).asks, [[id(1), ['К8', 'К9']]]);
+});
+
+test('пустая связь второй карточки живой остаток не обнуляет, а два разных остатка не сливаются', async () => {
+  const pair = (stock, code) => [C(1, 'Щит А1', { stockByBase: { makein: 91 }, inBase: { makein: true }, nameByBase: { makein: 'Щит А1' } }), C(2, 'Щит А1', { stockByBase: { makein: stock }, codeByBase: { makein: code }, inBase: { makein: true } })];
+  for (const [keep, hide] of [[1, 2], [2, 1]]) {
+    const s = stand(pair(0, 'М9'));
+    const r = await s.links.merge({ keep: id(keep), hide: id(hide) }, me);
+    assert.deepEqual([s.at(keep).stock, s.at(hide).stock, s.visible()], [91, 0, 91]);
+    await s.links.undo(r.id, me);
+    assert.deepEqual([s.at(1).stock, s.at(2).stock, s.at(2).codeByBase.makein, s.at(1).codeByBase.makein], [91, 0, 'М9', '']);
+  }
+  const s = stand(pair(7, 'М9'));
+  await assert.rejects(s.links.merge({ keep: id(1), hide: id(2) }, me), /два разных товара/);
+  assert.deepEqual([s.at(1).stock, s.at(2).stock], [91, 7]);
 });
 
 test('все уверенные разом: только то, в чём сайт уверен сейчас; отмена пачкой', async () => {
