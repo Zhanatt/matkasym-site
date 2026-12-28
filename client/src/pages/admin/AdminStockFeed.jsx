@@ -8,7 +8,7 @@ import { StockPreviewModal, UploadResult, NamesPanel } from './StockUploadParts'
 import { useStockPreview, undoLastUpload, errorText, countNames, when } from './stockUpload';
 import {
   adminStockFeed, adminStockFeedMode, adminStockFeedKey, adminStockFeedFile, adminFeedPriceMode, adminUndoFeedPrices,
-  adminStockFeedWaiting, adminStockReview, adminDrafts, adminStats,
+  adminStockFeedWaiting, adminStockReview, adminDrafts, adminStats, adminLinksCount,
 } from '../../api';
 
 // «Обмен с 1С»: посылки, которые 1С шлёт сама, и всё, что после них решает человек.
@@ -26,6 +26,7 @@ function Page({ owner }) {
   const [review, setReview] = useState([]);
   const [drafts, setDrafts] = useState(0);
   const [stats, setStats]   = useState(null);
+  const [links, setLinks]   = useState(0);        // карточки, которые ждут связи с 1С
   const [result, setResult] = useState(null);     // итог последнего действия
   const [busy, setBusy]     = useState(false);
   const [key, setKey]       = useState(null);     // { base, key } — показываем один раз
@@ -38,6 +39,7 @@ function Page({ owner }) {
       setFeeds(f.data); setReview(r.data);
     } catch (err) { setFeeds(old => old || []); setResult({ ok: false, error: errorText(err, 'Не удалось загрузить обмен с 1С') }); }
     adminStats().then(r => setStats(r.data)).catch(() => {});
+    adminLinksCount().then(r => setLinks(r.data.count || 0)).catch(() => {});
     adminDrafts().then(r => setDrafts(r.data.length)).catch(() => {});
     adminStockFeedWaiting().then(r => window.dispatchEvent(new CustomEvent('stock-feed-waiting', { detail: r.data.count }))).catch(() => {});
   }, []);
@@ -106,8 +108,9 @@ function Page({ owner }) {
       <UploadResult result={result} undoing={busy} onClose={() => setResult(null)}
         onUndo={base => undo(base, feeds.find(f => f.base === base)?.label || base)} />
 
-      {!rows.length && !fresh && !nameCount && !stats?.unsorted && <div className="feed-card">✅ Всё разобрано</div>}
+      {!rows.length && !fresh && !nameCount && !links && !stats?.unsorted && <div className="feed-card">✅ Всё разобрано</div>}
       {rows}
+      {links > 0 && <Row title="Связи с 1С" n={links} button="Разобрать" to="/admin/stock-links" />}
       {fresh > 0 && <Row title="Новые товары" n={fresh} button="Разобрать" to="/admin/sort?tab=new" />}
       {nameCount > 0 && (
         <Row title="Разные названия" n={nameCount} button={namesOpen ? 'Свернуть' : 'Разобрать'} onClick={() => setNamesOpen(v => !v)}>

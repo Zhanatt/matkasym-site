@@ -3,9 +3,10 @@ import SearchSelect from '../../components/SearchSelect';
 import ImageUploader from '../../components/ImageUploader';
 import { cloudinaryOpt } from '../../utils/drive';
 import { errorText, rowKey } from './stockUpload';
+import LinkPicker from './LinkPicker';
 import {
   adminStockReview, adminStockReviewHide, adminStockReviewUnhide, adminLinkStockItem,
-  adminDrafts, adminDraftCreate, adminDraftSave, adminDraftPublish, adminDraftRemove,
+  adminLinkCard, adminLinkCards, adminDrafts, adminDraftCreate, adminDraftSave, adminDraftPublish, adminDraftRemove,
 } from '../../api';
 
 // Новые товары из 1С: строка → черновик → фото, характеристики, сет, категория → на сайт.
@@ -23,6 +24,7 @@ export default function NewProducts({ sets, cats, onCount, onPublished }) {
   const [busy, setBusy]     = useState(false);
   const [note, setNote]     = useState(null);
   const [hiddenOpen, setHiddenOpen] = useState(false);
+  const [same, setSame]     = useState(null);        // строка, которой ищут карточку
 
   const load = useCallback(async () => {
     const [r, d] = await Promise.all([adminStockReview(), adminDrafts()]);
@@ -57,7 +59,9 @@ export default function NewProducts({ sets, cats, onCount, onPublished }) {
     return skipped.length ? `Такие карточки уже есть: ${skipped.slice(0, 5).join('; ')}` : '';
   });
   const link = (r, card) => window.confirm(`Это «${card.name}»?`) && act(async () => {
-    await adminLinkStockItem({ base: r.base, productId: card.id, name: r.name, stock: r.stock, buffer: r.buffer, code: r.code });
+    // Связь через «Связи с 1С»: там её видно в истории и можно отменить. Трубы тот раздел не ведёт
+    if (r.base === 'tubes') await adminLinkStockItem({ base: r.base, productId: card.id, name: r.name, stock: r.stock, buffer: r.buffer, code: r.code });
+    else await adminLinkCard({ base: r.base, card: card.id, code: r.code, name: r.name });
     return `Связано: ${card.name}`;
   });
   const publish = d => act(async () => { await adminDraftPublish(d.id); onPublished(); return `На сайте: ${d.fullName}`; });
@@ -99,6 +103,7 @@ export default function NewProducts({ sets, cats, onCount, onPublished }) {
               <button key={c.id} type="button" className="feed-btn sort-same" disabled={busy} onClick={() => link(r, c)}>Это «{c.name}»?</button>
             ))}
             <button type="button" className={`feed-btn ${r.isGroup ? '' : 'feed-btn--on'}`} disabled={busy} onClick={() => make([r])}>Завести</button>
+            {r.base !== 'tubes' && <button type="button" className="feed-btn" disabled={busy} onClick={() => setSame(r)}>Уже есть</button>}
             <button type="button" className="feed-btn" disabled={busy} onClick={() => act(async () => { await adminStockReviewHide(r.base, r); })}>Не товар</button>
           </div>
         </div>
@@ -115,6 +120,8 @@ export default function NewProducts({ sets, cats, onCount, onPublished }) {
           <button type="button" className="feed-btn feed-btn--on" disabled={busy} onClick={() => make(chosen)}>{busy ? 'Завожу…' : 'Завести все'}</button>
         </div>
       )}
+      {same && <LinkPicker title="Какая это карточка?" about={same.name} find={q => adminLinkCards(q, same.base)} onClose={() => setSame(null)}
+        pick={c => (c.taken ? { note: 'уже связана' } : { button: 'Это она', go: () => { const r = same; setSame(null); link(r, c); } })} />}
       {open && <DraftEditor key={open.id} draft={open} sets={sets} cats={cats}
         onClose={() => { setEdit(null); load(); }}
         onDone={text => { setEdit(null); setNote({ ok: true, text }); load(); onPublished(); }} />}

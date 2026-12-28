@@ -13,6 +13,7 @@ const NAV_ALL = [
   { to: '/admin/pending-receive', label: 'Склад', icon: '📦', roles: ['owner','editor','warehouse','viewer','navigator','purchaser','designer'], badge: 'pending_receive' },
   // Посылки 1С и их разбор: владелец и дизайнер
   { to: '/admin/stock-feed', label: 'Обмен с 1С', icon: '🔄', roles: STOCK_FEED_ROLES, badge: 'stock_feed' },
+  { to: '/admin/stock-links', label: 'Связи с 1С', icon: '🧩', roles: STOCK_FEED_ROLES },
   // Короткие ссылки для био Instagram со счётчиком переходов
   { to: '/admin/links',    label: 'Ссылки',              icon: '🔗', roles: ['owner','editor','designer'] },
   { to: '/admin/shop-requests', label: 'Заявки', icon: '🛍', roles: ['owner','editor','viewer','navigator','designer'], badge: 'tech_requests' },

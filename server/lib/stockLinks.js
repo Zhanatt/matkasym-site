@@ -56,6 +56,16 @@ async function directory(base) {
   return cache.get(base);
 }
 
+// Похожие среди самих карточек. Названия меняются редко, а список считается после каждой кнопки
+let cardIndex = { stamp: '', index: null };
+function twinsOf(cards) {
+  const list = cards.map(p => ({ id: String(p._id), name: cardName(p) }));
+  const stamp = list.map(x => `${x.id}${x.name}`).join('|');
+  if (cardIndex.stamp !== stamp) cardIndex = { stamp, index: buildIndex(list, x => x.name) };
+  const byId = new Map(cards.map(p => [String(p._id), p]));
+  return name => cardIndex.index.find(name, MIN).map(h => ({ ...h, item: byId.get(h.item.id) }));
+}
+
 const allCards = () => withHidden(async () => await Product.find({}, FIELDS).lean());
 
 // ── Список ──────────────────────────────────────────────────────────────────
@@ -67,6 +77,9 @@ const cardView = (p, extra) => ({
 const rowView = (base, r, extra) => ({
   base, baseLabel: BASES[base].label, code: r.code, name: r.name, stock: r.stock, unit: r.unit || 'шт', ...(extra ? { parts: pieces(r.name, extra) } : {}),
 });
+
+// Сколько станет на карточке, если отдать ей этот товар 1С
+const withAfter = (p, base, view) => ({ ...view, after: sumKG({ ...p.stockByBase, [base]: view.stock }) });
 
 // Вопрос словами — по тому, что именно разошлось
 function askText(hits) {
@@ -89,7 +102,7 @@ function build(cards, dirs, decided) {
   const seen = new Set();                                  // пара карточек показывается один раз
   const shown = live.filter(p => !p.isKit && !p.isDraft && p.category !== 'kit-part' && !NOT_YET.has(p.productStatus) && HOMES[p.brand]
     && !(p.productStatus === 'discontinued' && !p.stock));
-  const byCard = buildIndex(live.filter(p => !p.isKit && p.category !== 'kit-part'), cardName);
+  const twins = twinsOf(live.filter(p => !p.isKit && p.category !== 'kit-part'));
 
   const addDup = (a, b, kind, base, row, cmp) => {
     const key = pairKey(a._id, b._id);
@@ -126,7 +139,7 @@ function build(cards, dirs, decided) {
       }
       // Старая копия рабочей карточки: остатка нет, а всё, что в её названии, есть и у другой
       if (main && (!p.stock || isCopy(p))) {
-        const twin = byCard.find(cardName(p), MIN).find(h => String(h.item._id) !== id && !h.item.isDraft && (h.sure || (!h.extraA.length && h.score >= 0.75))
+        const twin = twins(cardName(p)).find(h => String(h.item._id) !== id && !h.item.isDraft && (h.sure || (!h.extraA.length && h.score >= 0.75))
           && !decided.has(`apart|${pairKey(id, h.item._id)}`) && (h.item.stock > 0 || photos(h.item) || codeAt(h.item, base)));
         if (twin && addDup(p, twin.item, 'copy', base, null)) continue;
       }
@@ -134,7 +147,7 @@ function build(cards, dirs, decided) {
       if (free.length) {
         const near = free.filter(h => h.score >= free[0].score * 0.85).slice(0, 3);
         asks.push({ key: `${base}|${id}`, base, question: askText(near), card: cardView(p, near.length === 1 ? near[0].extraA : null),
-          rows: near.map(h => rowView(base, h.item, h.extraB)) });
+          rows: near.map(h => withAfter(p, base, rowView(base, h.item, h.extraB))) });
         continue;
       }
       if (main && !decided.has(`ack|${base}|${id}`)) {
@@ -146,13 +159,13 @@ function build(cards, dirs, decided) {
     for (const list of claims.values()) {
       if (list.length === 1) {
         const { p, h } = list[0];
-        pairs.push({ key: `${base}|${p._id}`, base, card: cardView(p, h.extraA), row: rowView(base, h.item, h.extraB) });
+        pairs.push({ key: `${base}|${p._id}`, base, card: cardView(p, h.extraA), row: withAfter(p, base, rowView(base, h.item, h.extraB)) });
         continue;
       }
       // Две карточки просят один товар 1С: сначала выбрать, какая остаётся
       const [one, two] = list;
       if (!addDup(one.p, two.p, 'same', base, one.h.item)) {
-        list.forEach(({ p, h }) => asks.push({ key: `${base}|${p._id}`, base, question: 'Этот товар 1С подходит двум карточкам. К этой?', card: cardView(p, h.extraA), rows: [rowView(base, h.item, h.extraB)] }));
+        list.forEach(({ p, h }) => asks.push({ key: `${base}|${p._id}`, base, question: 'Этот товар 1С подходит двум карточкам. К этой?', card: cardView(p, h.extraA), rows: [withAfter(p, base, rowView(base, h.item, h.extraB))] }));
       }
     }
   }
@@ -205,7 +218,7 @@ async function searchRows(q, base) {
   for (const b of LINK_BASES.filter(x => !base || x === base)) {
     const owners = new Map(cards.filter(p => !p.mergedInto && codeAt(p, b)).map(p => [codeAt(p, b), p]));
     for (const r of (await directory(b)).rows) {
-      if (hasAll(`${r.name} ${r.code}`, list)) { const o = r.code && owners.get(r.code); out.push({ ...rowView(b, r), owner: o ? cardName(o) : '' }); }
+      if (hasAll(`${r.name} ${r.code}`, list)) { const o = r.code && owners.get(r.code); out.push({ ...rowView(b, r), owner: o ? cardName(o) : '', ...(o ? { ownerCard: cardView(o) } : {}) }); }
     }
   }
   return out.sort((x, y) => !!x.owner - !!y.owner || y.stock - x.stock).slice(0, 30);

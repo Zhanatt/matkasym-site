@@ -1,0 +1,268 @@
+import { useState, useEffect, useCallback } from 'react';
+import { createPortal } from 'react-dom';
+import { Link, Navigate, useSearchParams } from 'react-router-dom';
+import { useAuth } from '../../context/AuthContext';
+import { canOpenStockFeed } from '../../constants/roles';
+import { cloudinaryOpt } from '../../utils/drive';
+import { errorText, when } from './stockUpload';
+import LinkPicker from './LinkPicker';
+import {
+  adminLinks, adminLinksHistory, adminLinkRows, adminLinkCard, adminLinkAll, adminLinkMerge, adminLinkNo, adminLinkApart, adminLinkAck, adminLinkUndo, adminStockReview,
+} from '../../api';
+import './StockFeed.css';
+import './SortPage.css';
+import './StockLinks.css';
+
+// «Связи с 1С»: наш товар и он же в 1С. Список строит сервер (lib/stockLinks.js), здесь только кнопки.
+// Раздел открывают люди, которые 1С не видели: слов «код», «посылка», «номенклатура» на экране нет.
+// Видят владелец и дизайнер, это проверяет и сервер.
+
+const BRAND = { 'matkasym-shaar': 'SHAAR', 'matkasym-home': 'HOME' };
+const TABS = [
+  ['pairs', 'Совпали',  'Слева товар на сайте, справа он же в 1С. Одно и то же? Нажмите «Связать», и остаток на сайте станет верным.'],
+  ['dups',  'Дубли',    'Один товар заведён два раза. Выберите, какую карточку оставить. Вторая скроется, её остаток перейдёт к первой.'],
+  ['asks',  'Вопросы',  'Похоже, но сайт не уверен. Решите вы.'],
+  ['none',  'Нет в 1С', 'Этих товаров в 1С не нашлось. Знаете, как он там называется? Найдите.'],
+];
+
+export default function AdminStockLinks() {
+  const { user } = useAuth();
+  if (!canOpenStockFeed(user?.role)) return <Navigate to="/admin" replace />;
+  return <Page />;
+}
+
+function Page() {
+  const [data, setData]   = useState(null);
+  const [fresh, setFresh] = useState(0);          // товары 1С без карточки: их заводят в «Сортировке»
+  const [busy, setBusy]   = useState(false);
+  const [note, setNote]   = useState(null);       // { ok, text, id } — id решения, его можно отменить
+  const [all, setAll]     = useState(false);      // окно «Связать все»
+  const [find, setFind]   = useState(null);       // { card, base, not? } — ищем товар в 1С руками
+  const [params, setParams] = useSearchParams();
+  const known = TABS.map(t => t[0]);
+  const tab = [...known, 'history'].includes(params.get('tab')) ? params.get('tab') : null;
+
+  const load = useCallback(() => adminLinks().then(r => setData(r.data))
+    .catch(e => { setData(old => old || { pairs: [], dups: [], asks: [], none: [], left: 0, partial: [] }); setNote({ ok: false, text: errorText(e, 'Не загрузилось. Обновите страницу.') }); }), []);
+  useEffect(() => {
+    load();
+    adminStockReview().then(r => setFresh(r.data.reduce((n, x) => n + x.newItems.filter(i => !i.isGroup).length, 0))).catch(() => {});
+  }, [load]);
+
+  // fn → { id, text }: что сделали и чем это отменить
+  const act = async fn => {
+    setBusy(true); setNote(null);
+    try { const r = await fn(); setNote({ ok: true, ...r }); }
+    catch (e) { setNote({ ok: false, text: errorText(e, 'Сайт не ответил. Обновите страницу и проверьте, что изменилось.') }); }
+    await load();
+    setBusy(false);
+  };
+  const link  = (card, row) => act(async () => { const { data: d } = await adminLinkCard({ base: row.base, card: card.id, code: row.code, name: row.name }); return { id: d.id, text: `Связано: ${card.name}` }; });
+  const no    = (base, card, rows) => act(async () => { const { data: d } = await adminLinkNo({ base, card: card.id, rows: rows.map(r => ({ code: r.code, name: r.name })) }); return { id: d.id, text: 'Больше не предложим' }; });
+  const keep  = (d, k, h) => act(async () => { const { data: r } = await adminLinkMerge({ keep: k.id, hide: h.id, base: d.base, row: d.row }); return { id: r.id, text: `Осталась «${r.name}», на ней ${r.stock} ${k.unit}` }; });
+  const apart = (a, b) => act(async () => { const { data: d } = await adminLinkApart(a.id, b.id); return { id: d.id, text: 'Запомнили: это разные товары' }; });
+  const ack   = x => act(async () => { const { data: d } = await adminLinkAck(x.base, x.card.id); return { id: d.id, text: 'Убрали из списка' }; });
+  const undo  = id => act(async () => { const { data: d } = await adminLinkUndo(id); return { text: d.skipped ? `Отменено. Не тронуты, их уже меняли: ${d.skipped}` : 'Отменено' }; });
+  const linkAll = items => { setAll(false); act(async () => {
+    const { data: d } = await adminLinkAll(items.map(x => ({ base: x.base, card: x.card.id, code: x.row.code, name: x.row.name })));
+    return { id: d.id, text: `Связано: ${d.done}${d.failed.length ? `. Не вышло: ${d.failed.length}. ${d.failed[0]}` : ''}` };
+  }); };
+
+  if (!data) return <div className="feed-note">Загружаю…</div>;
+  // Без выбора открываем первую вкладку, где есть работа
+  const open = tab || known.find(k => data[k].length) || 'pairs';
+  const list = data[open] || [];
+  const go = k => setParams({ tab: k }, { replace: true });
+
+  return (
+    <div className="sort-page lk-page">
+      <div className="admin-page-header lk-head">
+        <h1 className="admin-page-title">Связи с 1С</h1>
+        {data.left > 0 && <span className="lk-left">Осталось <b>{data.left}</b></span>}
+      </div>
+
+      <div className="sort-chips" role="tablist">
+        {TABS.map(([k, text]) => (
+          <button key={k} type="button" role="tab" aria-selected={open === k} className={`sort-chip ${open === k ? 'is-on' : ''}`} onClick={() => go(k)}>{text} <b>{data[k].length}</b></button>
+        ))}
+        {fresh > 0 && <Link className="sort-chip lk-out" to="/admin/sort?tab=new">Нет на сайте <b>{fresh}</b> ›</Link>}
+        <button type="button" role="tab" aria-selected={open === 'history'} className={`sort-chip ${open === 'history' ? 'is-on' : ''}`} onClick={() => go('history')}>История</button>
+      </div>
+
+      {open !== 'history' && <p className="lk-hint">{TABS.find(t => t[0] === open)[2]}</p>}
+      {data.partial.length > 0 && open !== 'history' && <div className="feed-card lk-soon">Список ещё неполный: сайт ждёт свежие остатки из 1С ({data.partial.join(' и ')}). Они приходят каждые два часа, с 9:00 до 19:15.</div>}
+
+      {open === 'pairs' && list.length > 1 && (
+        <button type="button" className="feed-btn feed-btn--on lk-all" disabled={busy} onClick={() => setAll(true)}>Связать все {list.length}</button>
+      )}
+      {open !== 'history' && !list.length && <div className="feed-card">✅ Всё разобрано</div>}
+
+      {open === 'pairs' && list.map(x => (
+        <Two key={x.key} left={<Side where="На сайте" x={x.card} />} right={<Side where="В 1С" x={x.row} />} foot={<After card={x.card} row={x.row} />}>
+          <button type="button" className="feed-btn feed-btn--on" disabled={busy} onClick={() => link(x.card, x.row)}>Связать</button>
+          <button type="button" className="feed-btn" disabled={busy} onClick={() => no(x.base, x.card, [x.row])}>Не тот товар</button>
+          <button type="button" className="feed-btn" disabled={busy} onClick={() => setFind(x)}>Найти другой</button>
+        </Two>
+      ))}
+
+      {open === 'dups' && list.map(x => <Dup key={x.key} x={x} busy={busy} onKeep={(k, h) => keep(x, k, h)} onApart={() => apart(x.a, x.b)} />)}
+
+      {open === 'asks' && list.map(x => (
+        <Two key={x.key} title={x.question} left={<Side where="На сайте" x={x.card} />}
+          right={x.rows.length === 1 ? <Side where="В 1С" x={x.rows[0]} /> : (
+            <div className="lk-options">
+              <span className="lk-where">В 1С</span>
+              {x.rows.map(r => (
+                <button key={r.code + r.name} type="button" className="lk-option" disabled={busy} onClick={() => link(x.card, r)}>
+                  <Name x={r} /><small>{r.stock} {r.unit} · {r.baseLabel}</small><b>Вот этот</b>
+                </button>
+              ))}
+            </div>
+          )} foot={x.rows.length === 1 && <After card={x.card} row={x.rows[0]} />}>
+          {x.rows.length === 1 && <button type="button" className="feed-btn feed-btn--on" disabled={busy} onClick={() => link(x.card, x.rows[0])}>Да, один товар</button>}
+          <button type="button" className="feed-btn" disabled={busy} onClick={() => no(x.base, x.card, x.rows)}>{x.rows.length === 1 ? 'Нет, разные' : 'Ни один'}</button>
+          <button type="button" className="feed-btn" disabled={busy} onClick={() => setFind(x)}>Найти другой</button>
+        </Two>
+      ))}
+
+      {open === 'none' && list.map(x => (
+        <div key={x.key} className="sort-item sort-item--new">
+          <div className="sort-open lk-row">
+            {x.card.img ? <img src={cloudinaryOpt(x.card.img, 160)} alt="" loading="lazy" /> : <span className="sort-nophoto">📷</span>}
+            <span className="sort-text">
+              <span className="sort-name">{x.card.name}</span>
+              <span className="sort-where">{x.card.stock} {x.card.unit} · {BRAND[x.card.brand]} · {x.linked ? `есть в ${x.linked}, нет в ${x.baseLabel}` : `нет в ${x.baseLabel}`}</span>
+            </span>
+          </div>
+          <div className="sort-actions">
+            <button type="button" className="feed-btn" disabled={busy} onClick={() => setFind(x)}>Найти в 1С</button>
+            <button type="button" className="feed-btn" disabled={busy} onClick={() => ack(x)}>Так и есть</button>
+          </div>
+        </div>
+      ))}
+
+      {open === 'history' && <History key={note?.id || note?.text || ''} busy={busy} onUndo={undo} />}
+
+      {note && (
+        <div className={`sort-dock lk-toast ${note.ok ? '' : 'lk-toast--bad'}`} role="status">
+          <span className="feed-grow">{note.ok ? '✅' : '❌'} {note.text}</span>
+          {note.id && <button type="button" className="feed-btn" disabled={busy} onClick={() => undo(note.id)}>Отменить</button>}
+          <button type="button" className="feed-x" aria-label="Закрыть" onClick={() => setNote(null)}>×</button>
+        </div>
+      )}
+
+      {all && <AllPairs list={data.pairs} onClose={() => setAll(false)} onGo={linkAll} />}
+      {find && <FindRow x={find} busy={busy} onClose={() => setFind(null)}
+        onLink={r => { setFind(null); link(find.card, r); }} onKeep={(d, k, h) => { setFind(null); keep(d, k, h); }} />}
+    </div>
+  );
+}
+
+// ── Две половины рядом ──────────────────────────────────────────────────────
+function Two({ title, left, right, foot, children }) {
+  return (
+    <div className="feed-card lk-card">
+      {title && <div className="lk-ask">{title}</div>}
+      <div className="lk-two">{left}{right}</div>
+      {foot}
+      <div className="lk-buttons">{children}</div>
+    </div>
+  );
+}
+// Чем названия отличаются, видно сразу
+const Name = ({ x }) => <span className="lk-name">{x.parts ? x.parts.map((p, i) => (p.d ? <mark key={i}>{p.t}</mark> : p.t)) : x.name}</span>;
+
+function Side({ where, x, chip, children }) {
+  const site = 'img' in x;
+  return (
+    <div className="lk-side">
+      <span className="lk-where">{where}{chip && <em>{chip}</em>}</span>
+      <span className={`lk-pic ${site ? '' : 'lk-pic--1c'}`}>{site ? (x.img ? <img src={cloudinaryOpt(x.img, 400)} alt="" loading="lazy" /> : 'нет фото') : '1С'}</span>
+      <Name x={x} />
+      <b className="lk-stock">{x.stock} {x.unit}</b>
+      <small>{site ? [BRAND[x.brand], x.sku].filter(Boolean).join(' · ') : [x.baseLabel, x.code].filter(Boolean).join(' · ')}</small>
+      {children}
+    </div>
+  );
+}
+const After = ({ card, row }) => (row.after !== card.stock
+  ? <div className="lk-after">На сайте станет <b>{row.after} {card.unit}</b> вместо {card.stock}</div>
+  : <div className="lk-after">Остаток на сайте не изменится</div>);
+
+function Dup({ x, busy, onKeep, onApart }) {
+  const side = (me, other) => (
+    <Side where="На сайте" x={me} chip={x.best === me.id ? 'лучше эту' : ''}>
+      {me.draft ? <small>ещё не на сайте</small>
+        : <button type="button" className={`feed-btn ${x.best === me.id ? 'feed-btn--on' : ''}`} disabled={busy} onClick={() => onKeep(me, other)}>Оставить эту</button>}
+    </Side>
+  );
+  return (
+    <Two left={side(x.a, x.b)} right={side(x.b, x.a)} foot={<div className="lk-after">Останется одна карточка, на ней <b>{x.sum} {x.a.unit}</b></div>}>
+      {onApart && <button type="button" className="feed-btn" disabled={busy} onClick={onApart}>Это разные товары</button>}
+    </Two>
+  );
+}
+
+// ── Связать все: сначала список ─────────────────────────────────────────────
+function AllPairs({ list, onClose, onGo }) {
+  const [off, setOff] = useState(() => new Set());
+  const chosen = list.filter(x => !off.has(x.key));
+  const toggle = key => setOff(old => { const n = new Set(old); n.has(key) ? n.delete(key) : n.add(key); return n; });
+  return createPortal(
+    <div className="feed-overlay" onMouseDown={e => { if (e.target === e.currentTarget) onClose(); }}>
+      <div className="feed-modal lk-modal" role="dialog" aria-label="Связать все">
+        <div className="feed-line"><b className="feed-modal-title feed-grow">Проверьте список</b><button type="button" className="feed-x" aria-label="Закрыть" onClick={onClose}>×</button></div>
+        <p className="lk-hint">Сверху название на сайте, снизу в 1С. Не уверены? Снимите галочку.</p>
+        <div className="feed-scroll">
+          {list.map(x => (
+            <label key={x.key} className="lk-check">
+              <input type="checkbox" checked={!off.has(x.key)} onChange={() => toggle(x.key)} />
+              <span><Name x={x.card} /><Name x={x.row} /></span>
+              <b>{x.row.after !== x.card.stock ? `${x.card.stock} → ${x.row.after}` : x.card.stock}</b>
+            </label>
+          ))}
+        </div>
+        <div className="lk-buttons">
+          <button type="button" className="feed-btn feed-btn--on" disabled={!chosen.length} onClick={() => onGo(chosen)}>Связать {chosen.length}</button>
+          <button type="button" className="feed-btn" onClick={onClose}>Не сейчас</button>
+        </div>
+      </div>
+    </div>, document.body);
+}
+
+// ── Найти товар в 1С руками. Он уже у другой карточки — значит, это дубль ───
+function FindRow({ x, busy, onClose, onLink, onKeep }) {
+  const [twin, setTwin] = useState(null);
+  return (
+    <LinkPicker title={twin ? 'Этот товар уже у другой карточки' : 'Найти товар в 1С'} about={twin ? 'Выберите, какую карточку оставить. Вторая скроется.' : x.card.name} onClose={onClose}
+      find={q => adminLinkRows(q, x.base)}
+      pick={r => (r.ownerCard?.id === x.card.id ? { note: 'уже связан с этой карточкой' }
+        : r.ownerCard ? { note: `у карточки «${r.owner}»`, button: 'Это он', go: () => setTwin(r) } : { button: 'Это он', go: () => onLink(r) })}>
+      {twin && <Dup busy={busy} onKeep={(k, h) => onKeep({ base: twin.base, row: null }, k, h)}
+        x={{ a: x.card, b: twin.ownerCard, best: x.card.img || !twin.ownerCard.img ? x.card.id : twin.ownerCard.id, sum: x.card.stock + twin.ownerCard.stock }} />}
+    </LinkPicker>
+  );
+}
+
+// ── История ─────────────────────────────────────────────────────────────────
+const DID = { link: 'Связано', merge: 'Осталась одна карточка', no: 'Не тот товар', apart: 'Разные товары', ack: 'Нет в 1С' };
+function History({ busy, onUndo }) {
+  const [list, setList] = useState(null);
+  const [error, setError] = useState(false);
+  useEffect(() => { adminLinksHistory().then(r => setList(r.data)).catch(() => setError(true)); }, []);
+  if (error) return <div className="feed-card">Не загрузилось. Обновите страницу.</div>;
+  if (!list) return <div className="feed-note">Загружаю…</div>;
+  if (!list.length) return <div className="feed-card">Пока никто ничего не решал</div>;
+  return list.map(a => (
+    <div key={a.id} className={`feed-card lk-did ${a.undoneAt ? 'is-undone' : ''}`}>
+      <div className="feed-line">
+        <span className="feed-grow"><b>{DID[a.type]}: {a.title}</b>
+          <small>{a.by}, {when(a.at)}{a.undoneAt && ` · отменено: ${a.undoneBy}, ${when(a.undoneAt)}`}</small></span>
+        {!a.undoneAt && <button type="button" className="feed-btn" disabled={busy} onClick={() => onUndo(a.id)}>Отменить</button>}
+      </div>
+      {a.lines.length > 0 && (a.lines.length > 3
+        ? <details><summary>Показать {a.lines.length}</summary>{a.lines.map((l, i) => <div key={i}>{l}</div>)}</details>
+        : a.lines.map((l, i) => <div key={i} className="lk-line">{l}</div>))}
+    </div>
+  ));
+}

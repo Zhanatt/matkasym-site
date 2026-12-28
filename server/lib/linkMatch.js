@@ -121,9 +121,15 @@ function buildIndex(items, nameOf) {
   const freq = t => (t.kind === 'size' ? 0 : df.get(t.kind + t.key) || 0);
   // Имя модели (KÖRK, GW2) узнаёт товар, даже когда остальные слова другие
   const model = t => (t.kind === 'word' ? t.latin && t.key.length > 3 : /^[a-z]{2,}\d/.test(t.key)) && freq(t) > 0 && freq(t) <= 6;
+  const found = new Map();    // раздел спрашивает те же названия после каждой кнопки
   return {
     /** → [{ item, score, sure, extraA, extraB }] от лучшего; min — порог похожести, byModel — хватит и имени модели */
     find(name, min = 0.6, byModel = true) {
+      const memo = `${min}|${byModel}|${name}`;
+      if (!found.has(memo)) found.set(memo, this.search(name, min, byModel));
+      return found.get(memo);
+    },
+    search(name, min, byModel) {
       const mine = tokens(name);
       const hits = new Set(mine.flatMap(keysOf).flatMap(k => { const l = by.get(k) || []; return l.length > rows.length / 3 && rows.length > 60 ? [] : l; }));
       return [...hits].map(i => ({ item: rows[i].item, ...compare(mine, rows[i].tokens, weight) }))

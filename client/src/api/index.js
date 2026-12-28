@@ -181,6 +181,19 @@ export const adminDraftSave    = (id, data) => api.patch(`/admin/product-sort/dr
 export const adminDraftPublish = (id) => api.post(`/admin/product-sort/drafts/${id}/publish`);
 export const adminDraftRemove  = (id) => api.delete(`/admin/product-sort/drafts/${id}`);
 // Цены из той же посылки: список «было → стало», запись отмеченных, откат
+// «Связи с 1С»: пары, дубли и вопросы; каждое решение возвращает id — по нему его отменяют
+export const adminLinks        = () => api.get('/admin/stock-links');
+export const adminLinksCount   = () => api.get('/admin/stock-links/count');
+export const adminLinksHistory = () => api.get('/admin/stock-links/history');
+export const adminLinkRows     = (q, base) => api.get('/admin/stock-links/rows', { params: { q, base } });
+export const adminLinkCards    = (q, base) => api.get('/admin/stock-links/cards', { params: { q, base } });
+export const adminLinkCard     = (x) => api.post('/admin/stock-links/link', x);
+export const adminLinkAll      = (items) => api.post('/admin/stock-links/link-all', { items });
+export const adminLinkMerge    = (x) => api.post('/admin/stock-links/merge', x);
+export const adminLinkNo       = (x) => api.post('/admin/stock-links/no', x);
+export const adminLinkApart    = (a, b) => api.post('/admin/stock-links/apart', { a, b });
+export const adminLinkAck      = (base, card) => api.post('/admin/stock-links/ack', { base, card });
+export const adminLinkUndo     = (id) => api.post('/admin/stock-links/undo', { id });
 export const adminFeedPriceMode   = (base, mode) => api.post(`/admin/stock-feed/${base}/price-mode`, { mode });
 export const adminFeedPrices      = (id) => api.get(`/admin/stock-feed/runs/${id}/prices`);
 export const adminApplyFeedPrices = (id, accept) => api.post(`/admin/stock-feed/runs/${id}/prices`, { accept });
