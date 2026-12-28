@@ -147,7 +147,7 @@ ol.ads-list { list-style: decimal; }
 .ads-path li:first-child { padding-top: 0; border: none; }
 .ads-path li:last-child { padding-bottom: 0; }
 .ads-step { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; font-weight: 700; color: #111; }
-.ads-step.is-bitrix { color: #1d4ed8; }
+.ads-step.is-bitrix { margin: 0 -8px; padding: 2px 8px; border-radius: 8px; }
 .ads-step b { font-size: 22px; font-weight: 800; }
 .ads-path li > i { display: block; height: 12px; margin: 6px 0; border-radius: 6px; background: #eef1f4; overflow: hidden; }
 .ads-path li > i u { display: block; height: 100%; border-radius: 6px; background: #94a3b8; }
