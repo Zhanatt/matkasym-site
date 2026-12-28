@@ -72,8 +72,12 @@ const allCards = () => withHidden(async () => await Product.find({}, FIELDS).lea
 
 // ── Список ──────────────────────────────────────────────────────────────────
 
+// Из каких баз сложился остаток: [{ base, label, n, old? }]. old — последняя загрузка базы товар не нашла
+const partsOf = (byBase, inBase) => STOCK_SUM_BASES.filter(b => byBase?.[b] > 0)
+  .map(b => ({ base: b, label: BASES[b].label, n: byBase[b], ...(inBase && !inBase[b] ? { old: true } : {}) }));
+
 const cardView = (p, extra) => ({
-  id: String(p._id), name: cardName(p), sku: p.sku || '', img: p.images?.[0] || '', photos: photos(p), brand: p.brand, stock: p.stock || 0, unit: p.unit || 'шт',
+  id: String(p._id), name: cardName(p), sku: p.sku || '', img: p.images?.[0] || '', photos: photos(p), brand: p.brand, stock: p.stock || 0, of: partsOf(p.stockByBase, p.inBase || {}), unit: p.unit || 'шт',
   draft: !!p.isDraft, ...(extra ? { parts: pieces(cardName(p), extra) } : {}),
 });
 const rowView = (base, r, extra) => ({
@@ -81,7 +85,10 @@ const rowView = (base, r, extra) => ({
 });
 
 // Сколько станет на карточке, если отдать ей этот товар 1С
-const withAfter = (p, base, view) => ({ ...view, after: sumKG({ ...p.stockByBase, [base]: view.stock }) });
+const withAfter = (p, base, view) => {
+  const next = { ...p.stockByBase, [base]: view.stock };
+  return { ...view, after: sumKG(next), of: partsOf(next, { ...p.inBase, [base]: true }) };
+};
 
 // Вопрос словами — по тому, что именно разошлось
 function askText(hits) {
@@ -117,7 +124,7 @@ function build(cards, dirs, decided) {
     // Советуем ту, что с фото: её видел покупатель. Фото у обеих — ту, где остаток
     const best = [a, b].sort((x, y) => !!x.isDraft - !!y.isDraft || !!photos(y) - !!photos(x) || (y.stock || 0) - (x.stock || 0) || !!codeAt(y, base) - !!codeAt(x, base))[0];
     dups.push({ key, kind, base, row: row ? { code: row.code, name: row.name } : null, best: String(best._id),
-      a: cardView(a, c.extraA), b: cardView(b, c.extraB), sum: sumOf(a, b, row && !codeAt(a, base) && !codeAt(b, base) ? { base, row } : null) });
+      a: cardView(a, c.extraA), b: cardView(b, c.extraB), ...sumOf(a, b, row && !codeAt(a, base) && !codeAt(b, base) ? { base, row } : null) });
     return true;
   };
 
@@ -187,11 +194,11 @@ function build(cards, dirs, decided) {
   return { pairs, dups, asks: ask, none };
 }
 
-/** Остаток, который будет у оставшейся карточки. free — товар 1С, который она заодно получит */
+/** { sum, of } — остаток, который будет у оставшейся карточки, и из чего он. free — товар 1С, который она заодно получит */
 function sumOf(keep, hide, free) {
   const next = mergedBases(keep, hide);
-  if (free) next.stockByBase[free.base] = free.row.stock;
-  return STOCK_SUM_BASES.reduce((n, b) => n + (next.stockByBase[b] || 0), 0);
+  if (free) { next.stockByBase[free.base] = free.row.stock; next.inBase[free.base] = true; }
+  return { sum: sumKG(next.stockByBase), of: partsOf(next.stockByBase, next.inBase) };
 }
 
 async function decisions() {

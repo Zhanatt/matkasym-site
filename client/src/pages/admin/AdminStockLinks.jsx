@@ -172,6 +172,19 @@ function Two({ title, left, right, foot, children }) {
 // Чем названия отличаются, видно сразу
 const Name = ({ x }) => <span className="lk-name">{x.parts ? x.parts.map((p, i) => (p.d ? <mark key={i}>{p.t}</mark> : p.t)) : x.name}</span>;
 
+// «22 Make-in + 300 Matkasym»: базы — это разные склады, их остатки складываются
+const Of = ({ of = [], stock }) => {
+  const rest = stock - of.reduce((n, x) => n + x.n, 0);
+  const list = [...of.map(x => `${x.n} ${x.label}${x.old ? ' (старое число)' : ''}`), ...(rest > 0 ? [`${rest} не из 1С`] : [])];
+  return list.length > 0 && <span className="lk-of">{list.join(' + ')}</span>;
+};
+// Две карточки одного товара: на одном складе это одно и то же число, а не два
+const merged = (a, b) => {
+  const of = [...(a.of || [])];
+  (b.of || []).forEach(x => { const i = of.findIndex(y => y.base === x.base); if (i < 0) of.push(x); else if (of[i].n < x.n) of[i] = x; });
+  return { of, sum: of.reduce((n, x) => n + x.n, 0) };
+};
+
 function Side({ where, x, chip, children }) {
   const site = 'img' in x;
   return (
@@ -180,13 +193,14 @@ function Side({ where, x, chip, children }) {
       <span className={`lk-pic ${site ? '' : 'lk-pic--1c'}`}>{site ? (x.img ? <img src={cloudinaryOpt(x.img, 400)} alt="" loading="lazy" /> : 'нет фото') : '1С'}</span>
       <Name x={x} />
       <b className="lk-stock">{x.stock} {x.unit}</b>
+      {site && <Of of={x.of} stock={x.stock} />}
       <small>{site ? [BRAND[x.brand], x.sku].filter(Boolean).join(' · ') : [x.baseLabel, x.code].filter(Boolean).join(' · ')}</small>
       {children}
     </div>
   );
 }
 const After = ({ card, row }) => (row.after !== card.stock
-  ? <div className="lk-after">На сайте станет <b>{row.after} {card.unit}</b> вместо {card.stock}</div>
+  ? <div className="lk-after">На сайте станет <b>{row.after} {card.unit}</b> вместо {card.stock}<Of of={row.of} stock={row.after} /></div>
   : <div className="lk-after">Остаток на сайте не изменится</div>);
 
 function Dup({ x, busy, onKeep, onApart }) {
@@ -197,7 +211,7 @@ function Dup({ x, busy, onKeep, onApart }) {
     </Side>
   );
   return (
-    <Two left={side(x.a, x.b)} right={side(x.b, x.a)} foot={<div className="lk-after">Останется одна карточка, на ней <b>{x.sum} {x.a.unit}</b></div>}>
+    <Two left={side(x.a, x.b)} right={side(x.b, x.a)} foot={<div className="lk-after">Останется одна карточка, на ней <b>{x.sum} {x.a.unit}</b><Of of={x.of} stock={x.sum} /></div>}>
       {onApart && <button type="button" className="feed-btn" disabled={busy} onClick={onApart}>Это разные товары</button>}
     </Two>
   );
@@ -239,7 +253,7 @@ function FindRow({ x, busy, onClose, onLink, onKeep }) {
       pick={r => (r.ownerCard?.id === x.card.id ? { note: 'уже связан с этой карточкой' }
         : r.ownerCard ? { note: `у карточки «${r.owner}»`, button: 'Это он', go: () => setTwin(r) } : { button: 'Это он', go: () => onLink(r) })}>
       {twin && <Dup busy={busy} onKeep={(k, h) => onKeep({ base: twin.base, row: null }, k, h)}
-        x={{ a: x.card, b: twin.ownerCard, best: x.card.img || !twin.ownerCard.img ? x.card.id : twin.ownerCard.id, sum: x.card.stock + twin.ownerCard.stock }} />}
+        x={{ a: x.card, b: twin.ownerCard, best: x.card.img || !twin.ownerCard.img ? x.card.id : twin.ownerCard.id, ...merged(x.card, twin.ownerCard) }} />}
     </LinkPicker>
   );
 }

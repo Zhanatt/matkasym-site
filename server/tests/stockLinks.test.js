@@ -96,6 +96,9 @@ test('список: пары, дубли, вопросы и «нет в 1С»; �
   assert.deepEqual(brief(o), { pairs: [[id(1), 'К1'], [id(6), 'К6']], dups: [[id(2), id(3)]], asks: [[id(4), ['К3']]], none: [id(5)] });
   assert.deepEqual([o.left, o.partial, o.dups[0].sum, o.dups[0].best], [4, [], 215, id(2)]);
   assert.match(o.asks[0].question, /Размеры разные/);
+  // Видно, из каких баз сложится остаток: свой склад Make-in плюс новый Matkasym
+  assert.deepEqual([o.pairs[0].row.after, o.pairs[0].row.of.map(x => [x.label, x.n, !!x.old])], [322, [['Make-in', 22, false], ['Matkasym', 300, false]]]);
+  assert.deepEqual(o.dups[0].of.map(x => [x.label, x.n]), [['Make-in', 16], ['Matkasym', 199]]);
   assert.ok(!s.state.directory.matkasym.items.some(i => i.code === 'К5'));
   assert.ok(!/price|цен/i.test(JSON.stringify(o)), 'цен в ответе нет');
 });
@@ -144,6 +147,15 @@ test('дубль, какую бы ни оставили: остаток один
     await s.feed(ROWS); await s.feed(MK, 'makein');
     assert.equal(s.total(), before);
   }
+});
+
+test('старое число той же базы новое заменяет, а не прибавляется к нему', async () => {
+  const s = stand([C(1, 'Щит (IP31) 40*40*15', { stock: 22, stockByBase: { matkasym: 22 } })]);
+  s.state.reviews.push({ base: 'matkasym', at: new Date(), newItems: [{ code: 'К1', name: 'Щит 40х40х15 (IP31)', stock: 300 }] });
+  const { card: c, row } = (await s.links.overview()).pairs[0];
+  assert.deepEqual([c.of[0].old, row.after, row.of.map(x => x.n)], [true, 300, [300]]);
+  await s.links.link([{ base: 'matkasym', card: id(1), code: 'К1', name: row.name }], me);
+  assert.equal(s.at(1).stock, 300);
 });
 
 test('две карточки просят один свободный товар: оставшаяся сразу получает связь', async () => {

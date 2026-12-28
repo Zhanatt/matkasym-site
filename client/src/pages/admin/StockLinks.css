@@ -21,6 +21,8 @@
 .lk-name mark { background: #ffe58a; color: inherit; border-radius: 3px; padding: 0 1px; }
 .lk-stock { font-size: 18px; color: #111; }
 .lk-after { margin-top: 12px; padding: 9px 12px; border-radius: 8px; background: #f0faf2; color: #2d5a37; font-size: 14px; }
+.lk-of { display: block; font-size: 13px; color: #64748b; }
+.lk-after .lk-of { color: inherit; margin-top: 2px; }
 .lk-buttons { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 12px; }
 .lk-buttons .feed-btn { flex: 1; min-height: 46px; font-size: 14px; }
 .lk-option { display: flex; flex-direction: column; gap: 4px; padding: 10px 12px; border: 1.5px solid #c7d2fe; border-radius: 10px; background: #f5f7ff; font: inherit; text-align: left; cursor: pointer; }
