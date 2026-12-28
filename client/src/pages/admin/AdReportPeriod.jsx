@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { day, range, stamp, bishkek } from './adReportFormat';
 import { daysOf, writePeriod } from './adReportPeriod.mjs';
 
-const TITLES = ['Январь', 'Февраль', 'Март', 'Апрель', 'Май', 'Июнь', 'Июль', 'Август', 'Сентябрь', 'Октябрь', 'Ноябрь', 'Декабрь'];
+export const TITLES = ['Январь', 'Февраль', 'Март', 'Апрель', 'Май', 'Июнь', 'Июль', 'Август', 'Сентябрь', 'Октябрь', 'Ноябрь', 'Декабрь'];
 const PRESETS = [['all', 'Всё время'], ['today', 'Сегодня'], ['yesterday', 'Вчера']];
 
 /** Выбор даты и крупная подпись, за какой период цифры ниже. */

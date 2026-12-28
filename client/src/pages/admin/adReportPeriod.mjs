@@ -44,3 +44,6 @@ export function countWon(v, { key, from, to }, last) {
   const days = v.won.days.filter(r => key === 'all' || (r.date >= from && r.date <= to));
   return { note: [v.won.note, ...days.map(r => r.note)].filter(Boolean).join(' '), days: [...days].sort((a, b) => (a.date < b.date ? 1 : -1)), ...Object.fromEntries(['sold', 'som', 'noSum', 'repeat', 'repeatSom'].map(k => [k, add(days, k)])) };
 }
+
+/** Какой месяц показать: выбранный в адресе, иначе текущий, а если по нему ещё ничего нет — последний загруженный. */
+export const pickMonth = (months, asked, today) => months.find(m => m.month === asked) || months.find(m => m.month === today.slice(0, 7)) || months.at(-1) || null;

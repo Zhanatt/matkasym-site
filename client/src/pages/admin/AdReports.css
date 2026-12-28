@@ -128,6 +128,41 @@ ol.ads-list { list-style: decimal; }
 .ads-said > b { flex: 1 0 100%; color: #111; }
 .ads-legend { display: flex; flex-wrap: wrap; gap: 4px 14px; margin-top: 10px; font-size: 12.5px; color: #64748b; }
 
+/* Месяц: цена лида крупнее всего на странице */
+.ads-month-top { display: flex; align-items: center; gap: 6px; margin-bottom: 2px; }
+.ads-page .ads-month-top h2 { margin: 0; font-size: 22px; line-height: 1.25; }
+.ads-month-top button { width: 44px; height: 44px; border: 1.5px solid #e2e8f0; border-radius: 10px; background: #fff; color: #111; font-size: 22px; line-height: 1; cursor: pointer; }
+.ads-month-top button:disabled { opacity: .35; cursor: default; }
+.ads-page .ads-month-note { margin-bottom: 12px; }
+.ads-price { padding: 18px 20px; border: 2px solid #15803d; }
+.ads-price span { display: block; font-size: 15px; font-weight: 700; color: #475569; }
+.ads-price b { display: block; font-size: clamp(52px, 11vw, 76px); font-weight: 800; line-height: 1.1; letter-spacing: -.02em; color: #15803d; }
+.ads-price small { color: #64748b; font-size: 13px; }
+.ads-price i, .ads-five i { font-style: normal; font-size: .55em; font-weight: 700; letter-spacing: 0; }
+.ads-five { grid-template-columns: repeat(5, 1fr); margin-bottom: 8px; }
+.ads-page .ads-rate { margin-bottom: 14px; font-size: 12.5px; }
+
+.ads-path ol { margin: 0; padding: 0; list-style: none; }
+.ads-path li { padding: 14px 0; border-top: 1px solid #eef1f4; }
+.ads-path li:first-child { padding-top: 0; border: none; }
+.ads-path li:last-child { padding-bottom: 0; }
+.ads-step { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; font-weight: 700; color: #111; }
+.ads-step.is-bitrix { color: #1d4ed8; }
+.ads-step b { font-size: 22px; font-weight: 800; }
+.ads-path li > i { display: block; height: 12px; margin: 6px 0; border-radius: 6px; background: #eef1f4; overflow: hidden; }
+.ads-path li > i u { display: block; height: 100%; border-radius: 6px; background: #94a3b8; }
+.ads-path li > i.is-bitrix u { background: #2563eb; }
+.ads-path li:last-child > i u { background: #15803d; }
+.ads-path li small { color: #64748b; font-size: 12.5px; }
+.ads-page .ads-gone, .ads-page .ads-do { margin: 8px 0 0; padding: 9px 12px; border-radius: 10px; }
+.ads-gone { background: #fef2f2; } .ads-gone b { color: #b91c1c; }
+.ads-do { background: #f0fdf4; } .ads-do b { color: #15803d; }
+
+.ads-all > summary { min-height: 48px; display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 4px 16px; margin-bottom: 12px; border: 1.5px solid #cbd5e1; border-radius: 14px; background: #fff; color: #1d4ed8; font-weight: 700; cursor: pointer; list-style: none; }
+.ads-all > summary::-webkit-details-marker { display: none; }
+.ads-all > summary::after { content: ''; flex: 0 0 8px; height: 8px; border-right: 2px solid; border-bottom: 2px solid; transform: translateY(-2px) rotate(45deg); }
+.ads-all[open] > summary::after { transform: translateY(2px) rotate(-135deg); }
+
 @media (max-width: 1080px) {
   .ads-grid { grid-template-columns: minmax(0, 1fr); }
 }
@@ -135,9 +170,14 @@ ol.ads-list { list-style: decimal; }
   .ads-tiles { grid-template-columns: repeat(2, 1fr); }
   .ads-tile b { font-size: 22px; }
 }
+@media (max-width: 900px) {
+  .ads-five { grid-template-columns: repeat(2, 1fr); }
+  .ads-five > :last-child { grid-column: 1 / -1; }
+}
 /* Широкий экран: «Что нужно от вас» справа от цифр, сами цифры остаются своей ширины. Уже — всё в один столбец */
 @media (min-width: 1340px) {
   .ads-page { max-width: 1396px; }
+  .ads-price, .ads-five, .ads-path, .ads-all > summary { max-width: 980px; box-sizing: border-box; }
   .ads-report { display: grid; grid-template-columns: minmax(0, 980px) clamp(300px, calc(100% - 996px), 400px); column-gap: 16px; align-items: start; }
   .ads-report > * { grid-column: 1; min-width: 0; }
   .ads-report > .ads-ask { grid-column: 2; grid-row: 1 / span 20; }

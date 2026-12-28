@@ -104,6 +104,29 @@ test('все продажи: любой период, автоповтор от�
   assert.match(w, /2020-03-04: с рекламы продано больше, чем всего/);
 });
 
+test('месяц: шесть цифр в сомах, путь клиента сходится, без данных — не ноль', async () => {
+  const { pickMonth } = await import('../../client/src/pages/admin/adReportPeriod.mjs');
+  const leads = 'date,from,deals,fresh,closed,open,sold,sold_som,sold_nosum\n2020-03-01,№1 Лейка,2,0,1,0,1,1500,0\n2020-03-02,№1 Лейка,1,0,1,0,0,0,0\n2020-03-03,№3 Грабли,2,1,0,2,0,0,0\n';
+  const months = 'month,rate,rate_date,note\n2020-03,"70,5",2020-03-03,С первого числа\n', steps = 'month,step,why,todo\n2020-03,worked,Не записано,Ответить\n';
+  const v = view({ leads, months, steps }), m = v.months[0];
+  assert.equal(v.months.length, 1);
+  assert.deepEqual([m.month, m.from, m.usd, m.spent, m.leads, m.worked, m.sold, m.som, m.noSum, m.cost, m.rateDate], ['2020-03', '2020-03-01', 7.6, 536, 5, 4, 1, 1500, 0, 107, '2020-03-03']);
+  assert.deepEqual(m.path.map(p => [p.key, p.n, p.gone]), [['clicks', 18, null], ['wrote', 7, 11], ['bitrix', 5, 2], ['worked', 4, 1], ['sold', 1, 2]]);
+  assert.deepEqual([m.path[3].why, m.path[3].todo, m.path[2].why, m.path[4].open], ['Не записано', 'Ответить', '', 1]);
+  assert.equal(m.path[3].n, m.path[4].n + m.path[4].gone + m.path[4].open, 'обработанные = купили, закрыты и в работе');
+  // Нет таблиц — неизвестно, а не ноль
+  const old = view().months[0];
+  assert.deepEqual([old.spent, old.leads, old.worked, old.sold, old.som, old.cost, old.path.length], [null, null, null, null, null, null, 2]);
+  const two = [{ month: '2020-02' }, { month: '2020-03' }];
+  assert.deepEqual([pickMonth(two, null, '2020-03-09'), pickMonth(two, '2020-02', '2020-03-09'), pickMonth(two, null, '2020-04-01'), pickMonth([], null, '2020-04-01')], [two[1], two[0], two[1], null]);
+  const w = over => lib.warnings(lib.read(JSON.stringify(FILE({ leads, months, steps, ...over }))).data).join('\n');
+  assert.equal(w({}), '');
+  assert.match(w({ months: undefined }), /2020-03: нет курса/);
+  assert.match(w({ leads: leads.replace('№3 Грабли,2,1,0,2', '№3 Грабли,3,1,0,2') }), /не складываются[\s\S]*лидов в месяце 6, а сделок с рекламы 5/);
+  assert.match(w({ steps: 'month,step,why\n2020-03,чушь,Текст\n' }), /шаг «чушь» не показывается/);
+  assert.throws(() => view({ leads, months: 'month,rate,rate_date\n2020-13,70,2020-03-03\n' }), /не месяц/);
+});
+
 test('путь клиента, причины и заметки', () => {
   const v = view();
   assert.deepEqual(v.path.map(p => [p.n, p.gone]), [[18, null], [7, 11], [5, 2], [2, 2], [1, null]]);

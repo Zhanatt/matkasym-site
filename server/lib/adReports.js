@@ -32,7 +32,7 @@ class BadFile extends Error {}
 const bad = m => { throw new BadFile(m); };
 const isDate = v => /^\d{4}-\d{2}-\d{2}$/.test(v) && !Number.isNaN(Date.parse(v)) && new Date(v).toISOString().startsWith(v);
 
-// Столбцы файлов: d — дата, n — целое от нуля, m — деньги, s — текст; «?» — может не быть
+// Столбцы файлов: d — дата, k — месяц (2020-03), n — целое от нуля, m — деньги, s — текст; «?» — может не быть
 const FILES = {
   days:      { title: 'цифры по дням',          cols: { date: 'd', ad: 's', people: 'n', spent_usd: 'm', complete: 's', reach: 'n?', views3s: 'n?', thruplay: 'n?', wa_clicks: 'n?' } },
   crm:       { title: 'решения по рекламам',    cols: { ad: 's', status: 's', about: 's?', decision: 's?', advice: 's?' } },
@@ -41,6 +41,9 @@ const FILES = {
   result:    { title: 'что стало со сделками',  cols: { from: 's', deals: 'n', closed: 'n', open: 'n', sold: 'n', sold_som: 'm?', sold_nosum: 'n?' }, optional: true },
   sales:     { title: 'продажи по дням',        cols: { date: 'd', from: 's', sold: 'n', sold_som: 'm?', sold_nosum: 'n?' }, optional: true },
   won:       { title: 'все продажи',            cols: { date: 'd', sold: 'n', sold_som: 'm', sold_nosum: 'n', repeat: 'n?', repeat_som: 'm?', note: 's?' }, optional: true },
+  leads:     { title: 'сделки с рекламы',       cols: { date: 'd', from: 's', deals: 'n', fresh: 'n', closed: 'n', open: 'n', sold: 'n', sold_som: 'm', sold_nosum: 'n' }, optional: true },
+  months:    { title: 'месяцы',                 cols: { month: 'k', rate: 'm', rate_date: 'd', note: 's?' }, optional: true },
+  steps:     { title: 'путь клиента',           cols: { month: 'k', step: 's', why: 's', todo: 's?' }, optional: true },
   losses:    { title: 'где теряются клиенты',   cols: { step: 's', n: 'n?', reason: 's', proof: 's?' }, optional: true },
 };
 
@@ -59,6 +62,7 @@ function readTable(key, raw) {
       if (v.length > MAX_TEXT) bad(`${where}: слишком длинный текст`);
       if (type[0] === 's') out[col] = v;
       else if (type[0] === 'd') out[col] = isDate(v) ? v : bad(`${where}: «${v}» не дата`);
+      else if (type[0] === 'k') out[col] = isDate(`${v}-01`) ? v : bad(`${where}: «${v}» не месяц`);
       else out[col] = (type[0] === 'n' ? /^\d+$/ : /^\d+([.,]\d+)?$/).test(v) ? Number(v.replace(',', '.')) : bad(`${where}: «${v}» в «${col}» не число`);
     }
     return out;
@@ -117,8 +121,32 @@ function salesGap(result, sales) {
   return [...new Set([...result, ...sales].map(r => r.from))].filter(f => key(of(result, f)) !== key(of(sales, f)));
 }
 
+const STEPS = { wrote: 'Написали нам', bitrix: 'Попал в Битрикс', worked: 'Обработан', sold: 'Купил' };
+/**
+ * Месяц с 1 числа: расход в сомах, лиды с рекламы, сколько обработано и продано, цена лида и путь клиента.
+ * Продажу считаем у того месяца, когда клиент пришёл, а не когда заплатил. Нет таблицы — null, а не ноль.
+ */
+function monthsOf({ days, leads = [], months = [], steps = [] }) {
+  const keys = [...new Set([...days, ...leads].map(r => r.date.slice(0, 7)))].sort();
+  return keys.map(month => {
+    const in_ = r => r.date.startsWith(month), d = days.filter(in_), l = leads.filter(in_), info = months.find(m => m.month === month);
+    const sent = steps.filter(s => s.month === month), usd = cents(sum(d, 'spent_usd')), spent = info ? Math.round(usd * info.rate) : null;
+    const clicks = has(d, 'wa_clicks') ? sum(d, 'wa_clicks') : null, people = d.length ? sum(d, 'people') : null;
+    const got = l.length > 0, n = k => (got ? sum(l, k) : null), all = n('deals'), fresh = n('fresh'), sold = n('sold');
+    const row = (key, count, gone, more) => { const t = sent.find(s => s.step === key); return { key, step: STEPS[key], n: count, gone: gone != null && gone >= 0 ? gone : null, why: t?.why || '', todo: t?.todo || '', ...more }; };
+    const path = [row('wrote', people, clicks == null || people == null ? null : clicks - people)];
+    if (clicks != null) path.unshift({ key: 'clicks', step: 'Нажали кнопку WhatsApp', n: clicks, gone: null, why: '', todo: '' });
+    if (got) path.push(row('bitrix', all, people == null ? null : people - all), row('worked', all - fresh, fresh), row('sold', sold, n('closed'), { open: n('open') - fresh }));
+    return {
+      month, from: [...d, ...l].reduce((m, r) => (r.date < m ? r.date : m), `${month}-99`), usd, spent, rate: info?.rate ?? null, rateDate: info?.rate_date || null, note: info?.note || '',
+      leads: all, worked: got ? all - fresh : null, sold, som: n('sold_som') == null ? null : cents(n('sold_som')), noSum: n('sold_nosum'),
+      cost: spent != null && all ? Math.round(spent / all) : null, path,
+    };
+  });
+}
+
 /** Данные → то, что показывает страница. Все суммы считаются здесь, из строк. */
-function build({ days, crm, bitrix, bitrixads, result, sales = [], won = [], wonNote = '', losses, notes, ads }) {
+function build({ days, crm, bitrix, bitrixads, result, sales = [], won = [], wonNote = '', leads = [], months = [], steps: byStep = [], losses, notes, ads }) {
   const names = [...new Set([...crm.map(c => c.ad), ...days.map(d => d.ad)])];
   const active = ad => crm.find(c => c.ad === ad)?.status === 'active';
   const fromAds = bitrixads.filter(d => d.kind !== NO_AD);
@@ -178,6 +206,7 @@ function build({ days, crm, bitrix, bitrixads, result, sales = [], won = [], won
 
   return {
     since: days.reduce((m, d) => (d.date < m ? d.date : m), days[0].date), until: last(days), dealsUntil: last(bitrixads) > stageDate ? last(bitrixads) : stageDate,
+    months: monthsOf({ days, leads, months, steps: byStep }),
     daily, salesByDay: result.length > 0 && !salesGap(result, sales).length,
     // Все успешные сделки направления, с рекламы и без неё; repeat — из них похожие на автоповтор. null — не загружены
     won: won.length ? { note: wonNote, days: won.map(r => ({ date: r.date, sold: r.sold, som: r.sold_som, noSum: r.sold_nosum, repeat: r.repeat || 0, repeatSom: r.repeat_som || 0, note: r.note })) } : null,
@@ -188,8 +217,8 @@ function build({ days, crm, bitrix, bitrixads, result, sales = [], won = [], won
 }
 
 /** Что в файле не сходится само с собой. Не мешает сохранить, но владелец это видит до записи. */
-function warnings({ days, crm, bitrixads, result, sales, won = [], losses }) {
-  const out = [], v = build({ days, crm, bitrix: [], bitrixads, result, losses, notes: [], ads: [] });
+function warnings({ days, crm, bitrixads, result, sales, won = [], leads = [], months = [], steps = [], losses }) {
+  const out = [], v = build({ days, crm, bitrix: [], bitrixads, result, leads, months, losses, notes: [], ads: [] });
   for (const d of new Set(days.map(x => x.ad))) if (!crm.some(c => c.ad === d)) out.push(`${d}: нет решения, ролик считается выключенным`);
   for (const f of new Set(bitrixads.filter(d => d.kind === AD).map(d => d.from))) if (!v.ads.some(a => a.ad === f)) out.push(`${f}: есть сделки, но нет ролика с таким названием`);
   if (bitrixads.length && result.length) for (const r of result) {
@@ -203,6 +232,13 @@ function warnings({ days, crm, bitrixads, result, sales, won = [], losses }) {
     const ad = salesOf(sales.filter(r => r.date === date)), all = salesOf(won.filter(r => r.date === date));
     if (ad.sold > all.sold || ad.som > all.som) out.push(`${date}: с рекламы продано больше, чем всего`);
   }
+  for (const r of leads) if (r.fresh > r.open || r.closed + r.open + r.sold !== r.deals || r.sold_nosum > r.sold) out.push(`${r.date}, ${r.from}: сделки с рекламы не складываются`);
+  if (leads.length && bitrixads.length) for (const m of v.months) {
+    const n = sum(bitrixads.filter(d => d.kind !== NO_AD && d.date.startsWith(m.month)), 'deals');
+    if (n !== m.leads) out.push(`${m.month}: лидов в месяце ${m.leads}, а сделок с рекламы ${n}`);
+  }
+  if (leads.length) for (const m of v.months) if (!months.some(x => x.month === m.month)) out.push(`${m.month}: нет курса, цену лида в сомах не посчитать`);
+  for (const s of steps) if (!Object.hasOwn(STEPS, s.step)) out.push(`Путь клиента: шаг «${s.step}» не показывается`);
   const gone = v.path.map(p => p.gone).filter(n => n != null);
   for (const s of v.losses) if (s.n && !gone.includes(s.n)) out.push(`«${s.step}»: причины складываются в ${s.n}, на пути клиента такого числа нет`);
   return out;

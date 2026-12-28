@@ -5,7 +5,8 @@ import { AD_REPORT_ROLES, canSendAdReport } from '../../constants/roles';
 import { adminAdReports, adminAdReportSend } from '../../api';
 import AdReportChart, { colorOf } from './AdReportChart';
 import AdReportPeriod from './AdReportPeriod';
-import { readPeriod, countPeriod, countWon } from './adReportPeriod.mjs';
+import AdReportMonth from './AdReportMonth';
+import { readPeriod, countPeriod, countWon, pickMonth } from './adReportPeriod.mjs';
 import { usd, int, som, dm, day, stamp, bishkek } from './adReportFormat';
 import './AdReports.css';
 
@@ -32,7 +33,7 @@ function Page({ canSend }) {
   // Выбранная дата остаётся при переходе между вкладками
   const go = change => setParams(was => { const p = new URLSearchParams(was); for (const [k, x] of Object.entries(change)) x === 'all' ? p.delete(k) : p.set(k, x); return p; }, { replace: true });
   const pick = brand => go({ report: brand });
-  const period = readPeriod(params.get('period'), bishkek(Date.now()).slice(0, 10));
+  const today = bishkek(Date.now()).slice(0, 10), period = readPeriod(params.get('period'), today);
 
   return (
     <div className="ads-page">
@@ -46,11 +47,23 @@ function Page({ canSend }) {
         <div className="ads-tabs" role="tablist">
           {list.map(r => <button key={r.brand} role="tab" aria-selected={r === now} onClick={() => pick(r.brand)}>{r.label}</button>)}
         </div>
-        {now.view ? <Report key={now.brand} label={now.label} asOf={now.asOf} v={now.view} period={period} onPeriod={x => go({ period: x })} />
+        {now.view ? <Brand key={now.brand} r={now} asked={params.get('month')} today={today} period={period} open={params.has('period')} go={go} />
           : <div className="ads-card ads-empty"><b>Отчёт {now.label} готовится</b><span>Он появится здесь, когда загрузят цифры.</span></div>}
       </>}
     </div>
   );
+}
+
+/** Сверху месяц, шесть цифр и путь клиента. Дни, ролики и остальное — под «Подробнее». */
+function Brand({ r, asked, today, period, open, go }) {
+  const months = r.view.months, m = pickMonth(months, asked, today);
+  return <>
+    {m && <AdReportMonth label={r.label} asOf={r.asOf} months={months} m={m} onPick={month => go({ month })} />}
+    <details className="ads-all" open={open || !m}>
+      <summary>Подробнее: по дням, ролики, все продажи</summary>
+      <Report label={r.label} asOf={r.asOf} v={r.view} period={period} onPeriod={x => go({ period: x })} />
+    </details>
+  </>;
 }
 
 /** Новые цифры: выбрали файл, посмотрели «было → стало», сохранили. */
@@ -143,7 +156,7 @@ function Report({ label, asOf, v, period, onPeriod }) {
     )}
 
     <section className="ads-card">
-      <h2>Где теряются клиенты{tag}</h2>
+      <h2>Все причины, почему теряются{tag}</h2>
       <table className="ads-table">
         <thead><tr><th>Шаг</th><th>Дошли</th><th>Не дошли</th></tr></thead>
         <tbody>{v.path.map(p => <tr key={p.step} className={p.bitrix ? 'is-bitrix' : ''}><td>{p.step}</td><td><b>{int(p.n)}</b></td><td>{p.gone == null ? '' : int(p.gone)}</td></tr>)}</tbody>
