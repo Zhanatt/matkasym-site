@@ -29,7 +29,7 @@ test('любой обычный запрос к товарам черновик�
     await Product.aggregate([{ $group: { _id: '$set' } }]);
   });
   assert.equal(seen.length, 8);
-  for (const f of seen) assert.deepEqual([f.isDraft, f.mergedInto], [HIDDEN, null], JSON.stringify(f));
+  for (const f of seen) assert.deepEqual([f.isDraft, f.mergedInto, f.offSite], [HIDDEN, null, null], JSON.stringify(f));
 });
 
 test('вторую карточку товара не видит и загрузка остатков, только withHidden', async () => {
@@ -38,7 +38,7 @@ test('вторую карточку товара не видит и загруз
     await withHidden(async () => { await Product.countDocuments({ a: 1 }); });
     await Product.findOne({ mergedInto: ID });
   });
-  assert.deepEqual([drafts.mergedInto, 'isDraft' in drafts], [null, false]);
+  assert.deepEqual([drafts.mergedInto, 'isDraft' in drafts, 'offSite' in drafts], [null, false, false]);
   assert.deepEqual(all, { a: 1 });
   assert.equal(String(own.mergedInto), ID);
 });
@@ -58,7 +58,7 @@ test('в обход модели товары читает только PDF-ка
   const fs = require('fs'), path = require('path'), root = path.join(__dirname, '..');
   for (const dir of ['lib', 'routes']) for (const f of fs.readdirSync(path.join(root, dir)).filter(x => x.endsWith('.js'))) {
     const src = fs.readFileSync(path.join(root, dir, f), 'utf8');
-    for (const m of src.matchAll(/collection\('products'\)\.find\(\{(.*?)\}\)/g)) assert.match(m[1], /isDraft: \{ \$ne: true \}, mergedInto: null/, f);
+    for (const m of src.matchAll(/collection\('products'\)\.find\(\{(.*?)\}\)/g)) assert.match(m[1], /isDraft: \{ \$ne: true \}, mergedInto: null, offSite: null/, f);
   }
 });
 

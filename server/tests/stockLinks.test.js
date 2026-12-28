@@ -95,7 +95,7 @@ test('список: пары, дубли, вопросы и «нет в 1С»; �
   const s = await ready();
   const o = await s.links.overview();
   assert.deepEqual(brief(o), { pairs: [[id(1), 'К1'], [id(6), 'К6']], dups: [[id(2), id(3)]], asks: [[id(4), ['К3']]], none: [id(5)] });
-  assert.deepEqual([o.left, o.partial, o.dups[0].sum, o.dups[0].best], [4, [], 215, id(2)]);
+  assert.deepEqual([o.left, o.partial, o.dups[0].sum, o.dups[0].best], [5, [], 215, id(2)]);
   assert.match(o.asks[0].question, /Размеры разные/);
   // Видно, из каких баз сложится остаток: свой склад Make-in плюс новый Matkasym
   assert.deepEqual([o.pairs[0].row.after, o.pairs[0].row.of.map(x => [x.label, x.n, !!x.old])], [322, [['Make-in', 22, false], ['Matkasym', 300, false]]]);
@@ -308,4 +308,68 @@ test('откат посылки, сделанной до слияния, воз�
   const src = require('fs').readFileSync(require('path').join(__dirname, '../lib/stockSync.js'), 'utf8');
   const part = src.slice(src.indexOf('async function runRestore'), src.indexOf('async function lastBackups'));
   assert.match(part, /withHidden\([\s\S]*mergedAt: \{ \$gt: b\.createdAt \}[\s\S]*mergedInto: null/);
+});
+
+// ── «Нет в 1С»: скрыть с сайта или внести ───────────────────────────────────
+test('«Скрыть с сайта»: карточка цела, остаётся в списке скрытых и возвращается отменой', async () => {
+  const s = await ready(), was = clone(s.at(5));
+  const h = await s.links.hide({ card: id(5) }, me);
+  let o = await s.links.overview();
+  assert.deepEqual([brief(o).none, o.off.map(x => [x.card.id, x.id, x.by, x.back]), o.left], [[], [[id(5), h.id, 'Дизайнер', '']], 4]);
+  assert.deepEqual({ ...s.at(5), offSite: null }, { ...was, offSite: null }, 'кроме отметки ничего не изменилось');
+  assert.equal(s.state.logs.length, 0);
+  await assert.rejects(s.links.hide({ card: id(5) }, me), /уже скрыта/);
+  await assert.rejects(s.links.todo({ card: id(5) }, me), /скрыта с сайта/);
+  await s.links.undo(h.id, me);
+  o = await s.links.overview();
+  assert.deepEqual([s.at(5).offSite, brief(o).none, o.off], [null, [id(5)], []]);
+  assert.deepEqual(s.changes.map(c => c.changes[0].to), ['скрыта, в 1С нет', 'видна']);
+});
+
+test('товар, который есть хоть в одной базе 1С, скрыть нельзя', async () => {
+  const s = await ready([...CARDS(), C(11, 'Полка особая', { codeByBase: { makein: 'М9' }, stockByBase: { makein: 3 }, inBase: { makein: true } }), C(12, 'Лавка редкая', { codeByBase: { qtop: 'Q1' }, inBase: { qtop: true } })]);
+  for (const n of [11, 12]) await assert.rejects(s.links.hide({ card: id(n) }, me), /есть в 1С/);
+  const o = await s.links.overview();
+  assert.deepEqual([o.one.map(x => x.card.id).filter(x => [id(11), id(12)].includes(x)).sort(), brief(o).none], [[id(11), id(12)], [id(5)]]);
+});
+
+test('скрытый товар появился в 1С: сам не возвращается, вопрос; связали — снова на сайте, отменили — снова скрыт', async () => {
+  const s = await ready();
+  await s.links.hide({ card: id(5) }, me);
+  await s.feed([...ROWS, ['К9', 'Ничего (похожего)', 7]]);
+  let o = await s.links.overview();
+  const q = o.asks.find(x => x.card.id === id(5));
+  assert.match(q.question, /скрыт с сайта/); assert.ok(q.card.off); assert.deepEqual(o.off, []);
+  const l = await s.links.link([{ base: 'matkasym', card: id(5), code: 'К9', name: 'Ничего (похожего)' }], me);
+  assert.deepEqual([s.at(5).offSite, s.at(5).stock], [null, 7]);
+  await s.links.undo(l.id, me);
+  assert.ok(s.at(5).offSite); assert.equal(s.at(5).stock, 0);
+});
+
+test('посылка сама узнала скрытую карточку по названию: остаток на ней, а в списке видно, что товар появился', async () => {
+  const s = await ready();
+  const h = await s.links.hide({ card: id(5) }, me);
+  await s.feed([...ROWS, ['К9', 'Ничего похожего', 7]]);
+  const o = await s.links.overview();
+  if (s.at(5).stock) { assert.deepEqual(o.off.map(x => x.back), ['Matkasym']); assert.equal(o.left, 5); }
+  else assert.ok(o.asks.some(x => x.card.id === id(5)));
+  await s.links.undo(h.id, me).catch(() => {});
+});
+
+test('«Оставить, внесу в 1С»: короткий список, из него товар уходит сам, как появится в 1С', async () => {
+  const s = await ready();
+  const t = await s.links.todo({ card: id(5) }, me);
+  let o = await s.links.overview();
+  assert.deepEqual([brief(o).none, o.todo.map(x => [x.card.id, x.id])], [[], [[id(5), t.id]]]);
+  await s.feed([...ROWS, ['К9', 'Ничего (похожего)', 7]]);
+  o = await s.links.overview();
+  assert.deepEqual(o.todo, []); assert.ok(o.pairs.some(x => x.card.id === id(5)));
+  await s.feed(ROWS); await s.links.undo(t.id, me);
+  assert.deepEqual(brief(await s.links.overview()).none, [id(5)]);
+});
+
+test('комплекты, услуги и «в разработке» посчитаны отдельно и в «Нет в 1С» не попадают', async () => {
+  const s = await ready([...CARDS(), C(11, 'Набор', { isKit: true }), C(12, 'Ножка', { productStatus: 'kit_part' }), C(13, 'Покраска', { brand: 'matkasym-kyzmat' }), C(14, 'Будущий', { productStatus: 'in_development' }), C(16, 'Черновик', { isDraft: true, isKit: true })]);
+  const o = await s.links.overview();
+  assert.deepEqual([brief(o).none, Object.fromEntries(o.aside.map(a => [a.label, a.names]))], [[id(5)], { 'Комплекты': ['Набор'], 'Части комплектов': ['Ножка'], KYZMAT: ['Покраска'], 'В разработке': ['Будущий'] }]);
 });

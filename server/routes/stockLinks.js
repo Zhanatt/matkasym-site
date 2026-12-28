@@ -19,6 +19,8 @@ router.post('/merge', run(req => links.merge(req.body || {}, req.user)));
 router.post('/no',    run(req => links.notPair(req.body || {}, req.user)));
 router.post('/apart', run(req => links.apart(req.body || {}, req.user)));
 router.post('/ack',   run(req => links.ack(req.body || {}, req.user)));
+router.post('/hide',  run(req => links.hide(req.body || {}, req.user)));
+router.post('/todo',  run(req => links.todo(req.body || {}, req.user)));
 router.post('/undo',  run(req => links.undo(req.body?.id, req.user)));
 
 module.exports = router;

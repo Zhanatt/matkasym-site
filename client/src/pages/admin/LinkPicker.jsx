@@ -40,7 +40,7 @@ export default function LinkPicker({ title, about, find, pick, onClose, children
                 <div key={x.id || `${x.base}|${x.code}|${x.name}`} className="sort-item">
                   <div className="sort-open lk-row">
                     {'img' in x && (x.img ? <img src={cloudinaryOpt(x.img, 160)} alt="" /> : <span className="sort-nophoto">📷</span>)}
-                    <span className="sort-text"><span className="sort-name">{x.name}</span><span className="sort-where">{x.stock} {x.unit}{x.baseLabel ? ` · ${x.baseLabel}` : ''}{p.note ? ` · ${p.note}` : ''}</span></span>
+                    <span className="sort-text"><span className="sort-name">{x.name}</span><span className="sort-where">{x.stock} {x.unit}{x.baseLabel ? ` · ${x.baseLabel}` : ''}{x.off ? ' · скрыта с сайта' : ''}{p.note ? ` · ${p.note}` : ''}</span></span>
                   </div>
                   {p.button && <button type="button" className="feed-btn feed-btn--on" onClick={p.go}>{p.button}</button>}
                 </div>
