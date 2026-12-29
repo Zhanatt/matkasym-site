@@ -81,7 +81,7 @@ const PRICE_FIELDS = { retail: 'price', wholesale: 'priceWholesale', dealer: 'pr
 const PRICE_FIELD_TO_TYPE = Object.fromEntries(Object.entries(PRICE_FIELDS).map(([t, f]) => [f, t]));
 
 const TRACKED_FIELDS = [
-  'name','fullName','sku','nomenclature1C','price','priceWholesale','priceDealer',
+  'name','fullName','sku','nomenclature1C','price','priceWholesale','priceDealer','priceStrike',
   'inStock','stock','stockStatus','productStatus','description','dimensions',
   'category','set','color','isNew','developmentStage',
   'developmentTZ','improvementTZ','pauseNote',
@@ -91,7 +91,7 @@ const FIELD_LABELS = {
   name: 'Название', fullName: 'Полное название', sku: 'SKU',
   nomenclature1C: 'Название для 1С',
   price: 'Розничная цена', priceWholesale: 'Оптовая цена',
-  priceDealer: 'Дилерская цена',
+  priceDealer: 'Дилерская цена', priceStrike: 'Зачёркнутая цена',
   inStock: 'В наличии', stock: 'Количество', stockStatus: 'Статус склада',
   productStatus: 'Статус продукта', description: 'Описание',
   dimensions: 'Габариты', category: 'Категория', set: 'Сет',

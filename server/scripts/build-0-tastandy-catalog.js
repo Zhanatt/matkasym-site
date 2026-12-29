@@ -159,7 +159,10 @@ const BIN_SVG = (() => {
     const u = p.imgs?.[0] || imgDoc.images?.[p.img || 0];
     if (!u) throw new Error('нет фото ' + p.v);
     const src = async w => !isCloud(u) ? localImg(u, w === 1000 ? 2000 : w, p.trim) : p.cutout ? nobg(u, w) : studio(u, w);
-    M[k] = { ...p, key: k, doc: imgDoc, price: p.price ?? (d.price || 0), src: await src(1000), thumb: await src(240) };
+    const price = p.price ?? (d.price || 0);
+    // Зачёркнутая цена из карточки (priceStrike, задача №43): над ценой мелко старая, цена — крупно на красной плашке
+    const priceHtml = d.priceStrike > price && price > 0 ? L.saleTag(price, d.priceStrike) : undefined;
+    M[k] = { ...p, key: k, doc: imgDoc, price, priceHtml, src: await src(1000), thumb: await src(240) };
   }
   const f1Shots = [];
   for (const u of M.f1.imgs.slice(1)) f1Shots.push(await localImg(u, 1200, 60));

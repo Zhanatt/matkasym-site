@@ -127,7 +127,7 @@ const EMPTY = {
   supplier: { company: '', contactName: '', sku: '' },
   dimensions: '',
   specs: [],
-  priceWholesale: '', priceDealer: '', price: '', priceUndefined: false,
+  priceWholesale: '', priceDealer: '', price: '', priceStrike: '', priceUndefined: false,
   currency: 'KGS',
   description: '',
   images: [],
@@ -352,6 +352,7 @@ export default function AdminProductForm() {
           specs:          baseSpecs,
           priceWholesale: p.priceWholesale ?? '',
           priceDealer:    p.priceDealer ?? '',
+          priceStrike:    p.priceStrike || '',
           priceUndefined: p.priceUndefined || false,
           currency:       p.currency || 'KGS',   // товары до появления поля — сомовые
           dimensions:     p.dimensions || '',
@@ -546,7 +547,8 @@ export default function AdminProductForm() {
         priceWholesale: Number(form.priceWholesale) || 0,
         priceDealer:    Number(form.priceDealer) || 0,
         price:          Number(form.price) || 0,
-        stock:          Number(form.stock) || 0,
+        priceStrike:    Number(form.priceStrike) || 0,
+        stock:         Number(form.stock) || 0,
         inStock:        form.stockStatus === 'in_stock',
         kitParts:       (form.kitParts || []).map(part => ({
           product: part.product?._id || part.product,
@@ -995,6 +997,12 @@ export default function AdminProductForm() {
                     style={kitPartSums[f.key] > 0 ? { background: '#f2f4f7', color: '#6b7684', cursor: 'not-allowed' } : undefined} />
                 </div>
               ))}
+              {/* Цена «было» для акции: в карточке и PDF зачёркнутая над розничной, розничная — на красной плашке */}
+              <div className="admin-form-group">
+                <label>Старая (зачёркнутая)</label>
+                <input type="number" min="0" value={form.priceStrike ?? ''} onChange={e => set('priceStrike', e.target.value)}
+                  placeholder="нет" title="Показывается зачёркнутой над розничной, если больше неё" />
+              </div>
             </div>
           )}
           {!form.priceUndefined && kitPriced && (
