@@ -189,7 +189,7 @@ admin.post('/items', async (req, res) => {
       const category = String(req.body.category || mapped?.category || '').trim();
       added.push(await Queue.create({
         product: p._id, sku: built.sku, title: built.title,
-        description: lalafoAdText(p, { isPublicSpec, footer: s.adFooter }), photos: built.photos,
+        description: lalafoAdText(p, { isPublicSpec, footer: p.isSupplied ? '' : s.adFooter }), photos: built.photos, // привозной товар — без «собственного производства»
         price: s.showPrice && /^\d+$/.test(built.price) ? +built.price : null,
         category,
         limitGroup: S.limitGroupFor(category, s.limits) || mapped?.limitGroup || '',
