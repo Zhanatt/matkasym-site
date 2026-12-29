@@ -14,6 +14,10 @@ const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '
 const money = n => n > 0 ? `${n.toLocaleString('ru-RU').replace(/\s|,/g, ' ')} сом` : 'индивидуальный';
 const tag = n => `<span class="tag">${money(n)}</span>`;
 const fromTag = n => `<span class="tag">от ${money(n)}</span>`;
+// Акция: сверху мелко зачёркнутая старая цена, под ней нынешняя — крупно на красной плашке. Старая не больше нынешней — обычная плашка
+const saleTag = (n, was) => (was > n && n > 0
+  ? `<span class="sale"><s class="sale-was">${money(was)}</s><span class="tag tag--sale">${money(n)}</span></span>`
+  : tag(n));
 // studio — вырезанный по белому фону кадр, room — кадр как есть, nobg — фон убирает Cloudinary
 // Фото из R2 трансформаций не знают — берём готовый размер (lib/media.js); фон у карточек уже белый
 const r2 = (url, w) => require('./media').sized(url, w);
@@ -141,6 +145,9 @@ h2 { font-family:Montserrat, Helvetica, sans-serif; font-weight:600; font-size:1
 .s-kind { font-size:6.8pt; letter-spacing:.14em; text-transform:uppercase; color:var(--mute); margin-bottom:1.5mm; }
 .tag { display:inline-block; background:var(--red); color:#fff; font-weight:500; font-size:9pt; line-height:1;
   padding:1.5mm 2.4mm; border-radius:.8mm; white-space:nowrap; }
+.sale { display:inline-flex; flex-direction:column; align-items:flex-end; gap:.8mm; }
+.sale-was { font-family:Montserrat, Helvetica, sans-serif; font-weight:700; font-size:8pt; color:var(--text); line-height:1; }
+.tag--sale { font-family:Montserrat, Helvetica, sans-serif; font-weight:800; font-size:14pt; padding:1.8mm 3mm; border-radius:1.2mm; }
 
 .sec { display:flex; align-items:baseline; gap:4mm; padding-bottom:3mm; border-bottom:1px solid var(--metal); }
 .sec-n { font-family:Montserrat, Helvetica, sans-serif; font-weight:600; font-size:9pt; color:var(--red); }
@@ -266,5 +273,5 @@ const compressPdf = (input, output, dpi = 130, { q = 0.7, sub = true } = {}) => 
   '-dAutoFilterColorImages=false', '-dColorImageFilter=/DCTEncode', '-dAutoFilterGrayImages=false', '-dGrayImageFilter=/DCTEncode',
   `-sOutputFile=${output}`, '-c', (S => `<</ColorImageDict <</QFactor ${q} ${S}>> /GrayImageDict <</QFactor ${q} ${S}>>>> setdistillerparams`)(sub ? '/HSamples [2 1 1 2] /VSamples [2 1 1 2]' : '/HSamples [1 1 1 1] /VSamples [1 1 1 1]'), '-f', input], { stdio: 'inherit', timeout: 900000 });
 
-module.exports = { compressPdf, SITE, CLOUD, esc, money, tag, fromTag, studio, nobg, room, warm, makePage, secHead, head,
+module.exports = { compressPdf, SITE, CLOUD, esc, money, tag, fromTag, saleTag, studio, nobg, room, warm, makePage, secHead, head,
   modelCell, cols, grid2, series, orderPage, coverPage, wrapHtml, renderPdf };
