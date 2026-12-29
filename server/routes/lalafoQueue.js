@@ -120,7 +120,7 @@ admin.post('/items', async (req, res) => {
       added.push(await Queue.create({
         product: p._id, sku: built.sku, title: built.title,
         description: lalafoAdText(p, { isPublicSpec, footer: s.adFooter }), photos: built.photos,
-        price: /^\d+$/.test(built.price) ? +built.price : null,
+        price: s.showPrice && /^\d+$/.test(built.price) ? +built.price : null,
         category,
         limitGroup: S.limitGroupFor(category, s.limits) || mapped?.limitGroup || '',
         order: order++,
@@ -193,6 +193,7 @@ admin.put('/settings', async (req, res) => {
     if (b.mode) s.mode = b.mode === 'auto' ? 'auto' : 'confirm';
     if (b.city != null) s.city = String(b.city).trim() || 'Бишкек';
     if (b.enabled != null) s.enabled = !!b.enabled;
+    if (b.showPrice != null) s.showPrice = !!b.showPrice;
     if (b.adFooter != null) s.adFooter = String(b.adFooter).replace(/https?:\/\/\S+/g, '').trim().slice(0, 500);
     if (Array.isArray(b.limits)) {
       s.limits = b.limits

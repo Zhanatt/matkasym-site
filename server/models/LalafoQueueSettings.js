@@ -12,6 +12,9 @@ const lalafoQueueSettingsSchema = new mongoose.Schema({
   // auto — нажимает само.
   mode:        { type: String, enum: ['confirm', 'auto'], default: 'confirm' },
   city:        { type: String, default: 'Бишкек' },
+  // false — во всех новых объявлениях цена «Договорная» (так решил владелец 29.12);
+  // true — розничная цена из карточки товара.
+  showPrice:   { type: Boolean, default: false },
   // Абзац в конце каждого объявления: коротко о компании. Без телефонов и ссылок.
   adFooter:    { type: String, default: 'Производитель MATKASYM, Бишкек. Собственное производство.' },
   // Лимиты lalafoClub: сколько активных объявлений можно держать в категории.

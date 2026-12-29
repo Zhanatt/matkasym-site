@@ -293,6 +293,7 @@ function Schedule({ settings, onSaved }) {
         </label>
         <label>Город по умолчанию<input className="llf-input" value={f.city} onChange={e => setF({ ...f, city: e.target.value })} /></label>
       </div>
+      <label className="llf-check"><input type="checkbox" checked={f.showPrice} onChange={e => setF({ ...f, showPrice: e.target.checked })} /> Ставить цену из карточки (выключено — «Договорная»)</label>
       <label>Последний абзац каждого объявления (о компании, без телефонов и ссылок)
         <textarea className="llf-input" rows={2} value={f.adFooter} onChange={e => setF({ ...f, adFooter: e.target.value })} />
       </label>
@@ -304,7 +305,7 @@ function Schedule({ settings, onSaved }) {
 
 const pick = s => ({
   perDay: s.perDay, windowStart: s.windowStart, windowEnd: s.windowEnd,
-  manual: !!s.intervalMin, intervalMin: s.intervalMin || '', mode: s.mode, city: s.city, adFooter: s.adFooter || '',
+  manual: !!s.intervalMin, intervalMin: s.intervalMin || '', mode: s.mode, city: s.city, adFooter: s.adFooter || '', showPrice: !!s.showPrice,
 });
 
 /** Лимиты lalafoClub по категориям */
