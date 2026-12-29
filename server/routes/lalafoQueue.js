@@ -13,6 +13,7 @@ const { protect, canExportLalafo } = require('../middleware/auth');
 const Product  = require('../models/Product');
 const Queue    = require('../models/LalafoQueue');
 const Settings = require('../models/LalafoQueueSettings');
+const Brand    = require('../models/Brand');
 const { buildItem, isPublicSpec } = require('../lib/publishers/lalafo');
 const { lalafoAdText } = require('../lib/lalafoAdTemplate');
 const S = require('../lib/lalafoSchedule');
@@ -79,7 +80,8 @@ admin.get('/products', async (req, res) => {
     const q = String(req.query.q || '').trim();
     if (q.length < 2) return res.json([]);
     const re = new RegExp(q.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i');
-    const list = await Product.find({ $or: [{ sku: re }, { fullName: re }, { name: re }] })
+    const brand = String(req.query.brand || '').trim(), set = String(req.query.set || '').trim();
+    const list = await Product.find({ $and: [{ $or: [{ sku: re }, { fullName: re }, { name: re }] }, brandFilter(brand, set)] })
       .select('sku fullName name images category set stock inStock isOnOrder productStatus price')
       .limit(30).lean();
     res.json(list.map(p => ({
@@ -91,43 +93,71 @@ admin.get('/products', async (req, res) => {
   } catch (e) { res.status(500).json({ message: e.message }); }
 });
 
-// «Рекомендуем выложить»: товары с фото и остатком, больше остаток — выше.
-// Не предлагаем: нулевой остаток, снятые с продажи, уже в очереди или
-// размещённые за последние 30 дней, и те, чья категория Лалафо уже заполнена.
+// Товары направления (и сета): свои карточки и чужие, показанные в нём через alsoIn.
+// Остаток берём тот, что виден в этом сете: у сета может быть своя база 1С.
+function brandFilter(brand, set) {
+  if (!brand) return {};
+  const own = set ? { brand, set } : { brand };
+  const also = set ? { brand, set } : { brand };
+  return { $or: [own, { alsoIn: { $elemMatch: also } }] };
+}
+function stockIn(p, brand, set) {
+  const own = p.brand === brand && (!set || p.set === set);
+  const link = own ? null : (p.alsoIn || []).find(a => a.brand === brand && (!set || a.set === set));
+  const base = own ? p.stockBase : link?.base;
+  return base && p.stockByBase ? (p.stockByBase[base] || 0) : (p.stock || 0);
+}
+
+// Направления и их сеты — для выбора на странице
+admin.get('/brands', async (req, res) => {
+  try {
+    const list = await Brand.find().sort({ order: 1 }).select('key label sets.key sets.label sets.order').lean();
+    res.json(list.map(b => ({ key: b.key, label: b.label,
+      sets: (b.sets || []).sort((x, y) => (x.order || 0) - (y.order || 0)).map(x => ({ key: x.key, label: x.label })) })));
+  } catch (e) { res.status(500).json({ message: e.message }); }
+});
+
+// «Рекомендуем выложить»: товары выбранного направления/сета с фото и остатком,
+// больше остаток — выше. Не предлагаем: нулевой остаток, сырьё и заготовки,
+// снятые с продажи и черновики, уже в очереди или размещённые за 30 дней,
+// и те, чья категория Лалафо уже заполнена.
 const NOT_GOODS_NAME = /^\s*(пф\s|гибка|лазер|сварка|упаковка\s|покраска|листог|трубог|этикет|сырь|заготовк)/i;
 admin.get('/recommend', async (req, res) => {
   try {
     const s = await Settings.get();
+    const brand = String(req.query.brand ?? s.brand ?? '').trim();
+    const set = String(req.query.set || '').trim();
     const since = new Date(Date.now() - REPEAT_DAYS * 864e5);
     const busy = await Queue.distinct('product', {
       $or: [{ status: { $in: ['queued', 'sending'] } }, { status: 'published', publishedAt: { $gte: since } }],
     });
     const list = await Product.find({
       _id: { $nin: busy },
-      stock: { $gt: 0 },
       'images.0': { $exists: true },
       productStatus: { $nin: ['discontinued', 'planned', 'in_development', 'on_pause', 'kit_part'] },
       isDraft: { $ne: true }, mergedInto: null, offSite: null,
-      // сырьё и заготовки («ПФ Труба…», «Гибка…») продавать не будем
       fullName: { $not: NOT_GOODS_NAME },
-    }).select('sku fullName name images category stock price').sort({ stock: -1 }).limit(200).lean();
+      ...brandFilter(brand, set),
+    }).select('sku fullName name images category stock stockByBase stockBase brand set alsoIn').lean();
 
     const free = {};
     for (const l of s.limits || []) free[l.group] = Math.max(0, (l.limit || 0) - (l.active || 0));
+    const ranked = list.map(p => ({ p, stock: stockIn(p, brand, set) }))
+      .filter(x => x.stock > 0).sort((a, b) => b.stock - a.stock);
     const out = [];
     let full = 0;
-    for (const p of list) {
+    for (const { p, stock } of ranked) {
       const m = (s.categoryMap || []).find(x => x.siteCategory === p.category);
       const group = m ? (S.limitGroupFor(m.category, s.limits) || m.limitGroup || '') : '';
       if (group && free[group] === 0) { full++; continue; }
       out.push({
         _id: p._id, sku: p.sku, title: p.fullName || p.name, image: p.images[0],
-        photos: p.images.length, stock: p.stock, siteCategory: p.category,
+        photos: p.images.length, stock, siteCategory: p.category,
         category: m?.category || '', limitGroup: group, free: group ? free[group] : null,
       });
       if (out.length >= +(req.query.limit || 20)) break;
     }
-    res.json({ items: out, skippedFull: full });
+    res.json({ brand, set, items: out, skippedFull: full, total: ranked.length });
   } catch (e) { res.status(500).json({ message: e.message }); }
 });
 
@@ -233,6 +263,7 @@ admin.put('/settings', async (req, res) => {
     if (b.mode) s.mode = b.mode === 'auto' ? 'auto' : 'confirm';
     if (b.city != null) s.city = String(b.city).trim() || 'Бишкек';
     if (b.enabled != null) s.enabled = !!b.enabled;
+    if (b.brand != null) s.brand = String(b.brand).trim();
     if (b.showPrice != null) s.showPrice = !!b.showPrice;
     if (b.adFooter != null) s.adFooter = String(b.adFooter).replace(/https?:\/\/\S+/g, '').trim().slice(0, 500);
     if (Array.isArray(b.limits)) {

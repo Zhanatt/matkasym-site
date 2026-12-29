@@ -3,7 +3,7 @@ import { Navigate } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
 import { canExportLalafo } from '../../constants/roles';
 import {
-  lalafoQueue, lalafoQueueProducts, lalafoQueueRecommend, lalafoQueueAdd, lalafoQueueEdit, lalafoQueueRemove,
+  lalafoQueue, lalafoQueueProducts, lalafoQueueRecommend, lalafoQueueBrands, lalafoQueueAdd, lalafoQueueEdit, lalafoQueueRemove,
   lalafoQueueReorder, lalafoQueueSettings, lalafoQueueToken,
 } from '../../api';
 import './Lalafo.css';
@@ -38,6 +38,7 @@ export default function AdminLalafo() {
 function Page() {
   const [data, setData]   = useState(null);
   const [error, setError] = useState('');
+  const [chosen, setChosen] = useState(null);   // { brand, set } — чьи товары предлагать
 
   const load = useCallback(() => lalafoQueue()
     .then(r => { setData(r.data); setError(''); })
@@ -46,14 +47,16 @@ function Page() {
 
   if (!data) return <div className="llf-page"><h1 className="admin-page-title">Лалафо</h1>{error ? <div className="llf-error">{error}</div> : <p className="llf-muted">Загружаю…</p>}</div>;
   const { settings, items, stats, gate } = data;
+  const dir = chosen || { brand: settings.brand ?? 'matkasym-shaar', set: '' };
 
   return (
     <div className="llf-page">
       <h1 className="admin-page-title">Лалафо</h1>
       {error && <div className="llf-error">{error}</div>}
       <Status settings={settings} stats={stats} gate={gate} items={items} onChange={load} />
-      <Recommend items={items} onDone={load} />
-      <Add onDone={load} />
+      <Direction settings={settings} pick={dir} setPick={setChosen} onSaved={load} />
+      <Recommend items={items} pick={dir} onDone={load} />
+      <Add pick={dir} onDone={load} />
       <QueueList items={items} limits={settings.limits} onChange={load} />
       <Schedule settings={settings} onSaved={load} />
       <Limits settings={settings} onSaved={load} />
@@ -97,15 +100,46 @@ function Status({ settings, stats, gate, items, onChange }) {
 }
 
 /** Поиск товаров и постановка в очередь */
+/** Направление и сет: чьи товары предлагать и искать */
+function Direction({ settings, pick, setPick, onSaved }) {
+  const [brands, setBrands] = useState([]);
+  useEffect(() => { lalafoQueueBrands().then(r => setBrands(r.data)).catch(() => {}); }, []);
+  const sets = (brands.find(b => b.key === pick.brand) || {}).sets || [];
+  const saveBrand = async brand => {
+    setPick({ brand, set: '' });
+    try { await lalafoQueueSettings({ brand }); onSaved(); } catch (e) { alert(errText(e)); }
+  };
+  return (
+    <div className="llf-card">
+      <h2>Чьи товары выкладываем</h2>
+      <div className="llf-grid">
+        <label>Направление (запоминается для этого аккаунта)
+          <select className="llf-input" value={pick.brand} onChange={e => saveBrand(e.target.value)}>
+            {!brands.some(b => b.key === pick.brand) && <option value={pick.brand}>{pick.brand || 'Все'}</option>}
+            {brands.map(b => <option key={b.key} value={b.key}>{b.label}</option>)}
+          </select>
+        </label>
+        <label>Сет
+          <select className="llf-input" value={pick.set} onChange={e => setPick({ ...pick, set: e.target.value })}>
+            <option value="">Все сеты направления</option>
+            {sets.map(x => <option key={x.key} value={x.key}>{x.label}</option>)}
+          </select>
+        </label>
+      </div>
+    </div>
+  );
+}
+
 /** Рекомендуем выложить: по остатку на складе */
-function Recommend({ items, onDone }) {
+function Recommend({ items, pick, onDone }) {
   const [list, setList] = useState(null);
   const [full, setFull] = useState(0);
   const [busy, setBusy] = useState('');
   const [note, setNote] = useState('');
   const load = useCallback(() => {
-    lalafoQueueRecommend().then(r => { setList(r.data.items); setFull(r.data.skippedFull); }).catch(e => setNote('Ошибка: ' + errText(e)));
-  }, []);
+    setList(null);
+    lalafoQueueRecommend(pick.brand, pick.set).then(r => { setList(r.data.items); setFull(r.data.skippedFull); }).catch(e => setNote('Ошибка: ' + errText(e)));
+  }, [pick.brand, pick.set]);
   useEffect(() => { load(); }, [load, items.length]);
   const add = async p => {
     setBusy(p._id); setNote('');
@@ -118,7 +152,7 @@ function Recommend({ items, onDone }) {
   return (
     <div className="llf-card">
       <h2>Рекомендуем выложить</h2>
-      <p className="llf-muted">Товары с фото, у которых больше всего остаток на складе. Не показываем: нулевой остаток, уже в очереди, размещённые за 30 дней и те, где категория Лалафо заполнена{full ? ` (скрыто ${full})` : ''}.</p>
+      <p className="llf-muted">Товары выбранного направления и сета с фото, у которых больше всего остаток. Не показываем: нулевой остаток, сырьё и заготовки, уже в очереди, размещённые за 30 дней и те, где категория Лалафо заполнена{full ? ` (скрыто ${full})` : ''}.</p>
       {list == null ? <p className="llf-muted">Загружаю…</p> : !list.length ? <p className="llf-muted">Сейчас рекомендовать нечего.</p> : (
         <div className="llf-found">
           {list.map(p => (
@@ -135,7 +169,7 @@ function Recommend({ items, onDone }) {
   );
 }
 
-function Add({ onDone }) {
+function Add({ pick, onDone }) {
   const [q, setQ]           = useState('');
   const [found, setFound]   = useState([]);
   const [picked, setPicked] = useState({});
@@ -145,9 +179,9 @@ function Add({ onDone }) {
 
   useEffect(() => {
     if (q.trim().length < 2) { setFound([]); return; }
-    const t = setTimeout(() => lalafoQueueProducts(q).then(r => setFound(r.data)).catch(() => {}), 300);
+    const t = setTimeout(() => lalafoQueueProducts(q, pick.brand, pick.set).then(r => setFound(r.data)).catch(() => {}), 300);
     return () => clearTimeout(t);
-  }, [q]);
+  }, [q, pick.brand, pick.set]);
 
   const ids = Object.keys(picked).filter(k => picked[k]);
   const add = async () => {

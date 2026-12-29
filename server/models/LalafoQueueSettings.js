@@ -15,6 +15,8 @@ const lalafoQueueSettingsSchema = new mongoose.Schema({
   // false — во всех новых объявлениях цена «Договорная» (так решил владелец 29.12);
   // true — розничная цена из карточки товара.
   showPrice:   { type: Boolean, default: false },
+  // Направление, чей это аккаунт Лалафо: рекомендации и поиск — только его товары.
+  brand:       { type: String, default: 'matkasym-shaar' },
   // Абзац в конце каждого объявления: коротко о компании. Без телефонов и ссылок.
   adFooter:    { type: String, default: 'Производитель MATKASYM, Бишкек. Собственное производство.' },
   // Лимиты lalafoClub: сколько активных объявлений можно держать в категории.
