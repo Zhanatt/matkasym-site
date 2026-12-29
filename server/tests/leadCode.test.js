@@ -8,6 +8,7 @@ test('код собирается из бренда, канала и артик�
   assert.equal(codeOf({ brand: 'matkasym-kyzmat', channel: 'po', sku: ' K 12 ' }), '#K-PO-K12');
   assert.equal(codeOf({ brand: 'matkasym-home', page: 'K', channel: 'bio', sku: '5' }), '#K-BIO-5');
   assert.equal(codeOf({ brand: 'chuzhoj', channel: 'tg', sku: '9' }), '#H-TG-9');
+  assert.equal(codeOf({ brand: 'matkasym-shaar', channel: 'st', ref: 152 }), '#S-ST-152');
 });
 
 test('без канала или артикула кода нет', () => {
@@ -18,9 +19,10 @@ test('без канала или артикула кода нет', () => {
 });
 
 test('код находится в тексте, как его ни пришлёт клиент', () => {
-  const want = { code: '#H-ST-1234', page: 'H', channel: 'ST', sku: '1234' };
+  const want = { code: '#H-ST-1234', page: 'H', channel: 'ST', ref: '1234' };
   for (const t of ['Хочу заказать: Полка Lion 4\n\n#H-ST-1234', '#h-st-1234.', 'вот (#H-ST-1234) ок', 'Баасы канча? #H-ST-1234!']) assert.deepEqual(parseCode(t), want);
-  assert.equal(parseCode('#S-AD-MS-07: сколько?').sku, 'MS-07');
+  assert.equal(parseCode('#S-AD-MS-07: сколько?').ref, 'MS-07');   // старый код с артикулом
+  assert.equal(parseCode('Саламатсызбы! #K-ST-152').ref, '152');
 });
 
 test('старые метки узнаём, чужой текст — нет', () => {

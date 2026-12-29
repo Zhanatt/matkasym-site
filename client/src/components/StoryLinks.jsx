@@ -1,8 +1,8 @@
 import { useEffect, useState } from 'react';
 import api from '../api';
 
-// «Ссылка для сторис»: короткая ссылка /w/<артикул>?c=<канал> открывает WhatsApp с готовым текстом
-// и кодом #H-ST-1234. По коду сайт сам пишет в сделку Битрикса, откуда клиент и про какой товар.
+// «Ссылка для сторис»: короткая ссылка /w/n/<номер>?c=<канал> открывает WhatsApp с готовым текстом
+// и кодом #H-ST-152. Номер — постоянный номер товара на сайте (есть у всех, даже без артикула). По коду сайт сам пишет в сделку Битрикса, откуда клиент и про какой товар.
 // Отдельная ссылка на каждый канал — чтобы было видно, где нажимают чаще.
 
 const CHANNELS = [
@@ -22,28 +22,31 @@ export default function StoryLinks({ product }) {
   const [copied, setCopied] = useState('');
   const [clicks, setClicks] = useState({});
   const [direct, setDirect] = useState({});
-  const sku = String(product.sku || '').trim();
+  const [no, setNo] = useState(null);
+  const [failed, setFailed] = useState(false);
+  const id = product._id;
 
   useEffect(() => {
-    if (!open || !sku) return;
-    api.get(`/admin/lead-source/clicks/${encodeURIComponent(sku)}`)
-      .then(r => setClicks(Object.fromEntries(r.data.map(x => [x.channel, x.clicks]))))
+    if (!open || !id) return;
+    api.get(`/admin/lead-source/clicks/${id}`)
+      .then(r => {
+        const sum = {};
+        for (const x of r.data) sum[x.channel] = (sum[x.channel] || 0) + x.clicks;   // старые коды с артикулом + новые
+        setClicks(sum);
+      })
       .catch(() => {});
-  }, [open, sku]);
+  }, [open, id]);
 
   useEffect(() => {
-    if (!open || !sku) return;
-    api.get(`/admin/lead-source/direct/${encodeURIComponent(sku)}`, { params: { lang } })
-      .then(r => setDirect(Object.fromEntries(r.data.map(x => [x.channel, x.url]))))
-      .catch(() => setDirect({}));
-  }, [open, sku, lang]);
-
-  if (!sku) {
-    return <div style={{ fontSize: 12, color: '#999', marginTop: 8 }}>Ссылка для сторис появится, когда у товара будет артикул (SKU).</div>;
-  }
+    if (!open || !id) return;
+    setFailed(false);
+    api.get(`/admin/lead-source/links/${id}`, { params: { lang } })
+      .then(r => { setNo(r.data.no); setDirect(Object.fromEntries(r.data.links.map(x => [x.channel, x.direct]))); })
+      .catch(() => { setDirect({}); setFailed(true); });
+  }, [open, id, lang]);
 
   const page = PAGE[product.brand] || 'H';
-  const url = ch => `${window.location.origin}/w/${encodeURIComponent(sku)}?c=${ch.toLowerCase()}${lang === 'ky' ? '' : `&lang=${lang}`}`;
+  const url = ch => `${window.location.origin}/w/n/${no}?c=${ch.toLowerCase()}${lang === 'ky' ? '' : `&lang=${lang}`}`;
   const copy = (key, text) => navigator.clipboard?.writeText(text).then(() => { setCopied(key); setTimeout(() => setCopied(''), 1500); }).catch(() => {});
 
   return (
@@ -53,6 +56,11 @@ export default function StoryLinks({ product }) {
       </button>
       {open && (
         <div style={{ marginTop: 8, background: '#f8fafc', border: '1.5px solid #e2e8f0', borderRadius: 10, padding: 12 }}>
+          <div style={{ fontSize: 13, marginBottom: 8 }}>
+            Номер товара для кода: <b>{no ?? '…'}</b>
+            <span style={{ color: '#94a3b8', fontSize: 12 }}> · сайт дал его этой карточке, он не меняется</span>
+          </div>
+          {failed && <div style={{ fontSize: 12, color: '#b91c1c', marginBottom: 8 }}>Не получилось загрузить ссылки. Откройте заново.</div>}
           <div style={{ fontSize: 12, color: '#555', marginBottom: 8, lineHeight: 1.5 }}>
             Клиент нажмёт и попадёт в WhatsApp с готовым текстом и кодом. По коду в сделке будет видно, откуда он пришёл и про какой товар пишет.
           </div>
@@ -66,11 +74,11 @@ export default function StoryLinks({ product }) {
               <button key={k} type="button" onClick={() => setLang(k)} style={{ ...BTN, padding: '3px 8px', background: lang === k ? '#e0e7ff' : '#fff' }}>{t}</button>
             ))}
           </div>
-          {CHANNELS.map(ch => (
+          {no && CHANNELS.map(ch => (
             <div key={ch.key} style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '7px 0', borderTop: '1px solid #eef2f7' }}>
               <div style={{ flex: 1, minWidth: 0 }}>
                 <div style={{ fontSize: 13, fontWeight: 700 }}>{ch.label}{clicks[ch.key] ? <span style={{ fontWeight: 500, color: '#94a3b8' }}> · нажали {clicks[ch.key]}</span> : null}</div>
-                <code style={{ fontSize: 11.5, color: '#475569', wordBreak: 'break-all' }}>#{page}-{ch.key}-{sku}</code>
+                <code style={{ fontSize: 11.5, color: '#475569', wordBreak: 'break-all' }}>#{page}-{ch.key}-{no}</code>
               </div>
               <div style={{ display: 'flex', flexDirection: 'column', gap: 4, flexShrink: 0 }}>
                 <button type="button" style={BTN} onClick={() => copy(ch.key, url(ch.key))}>{copied === ch.key ? '✓ Скопировано' : 'Ссылка'}</button>

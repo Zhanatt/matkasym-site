@@ -5,6 +5,8 @@ const productSchema = new mongoose.Schema({
   name:     { type: String, required: true },
   fullName: { type: String, required: true },
   sku:      { type: String, default: '' },
+  // Короткий номер для кода источника в WhatsApp (#H-ST-152): у всех товаров, даже без артикула. Выдаётся при первой ссылке (lib/leadNo.js)
+  leadNo:   { type: Number, default: undefined },
   // Товар из 1С, которому ещё не хватает фото или характеристик: на сайте его нет (lib/drafts.js)
   isDraft:  { type: Boolean, default: false },
   // Вторая карточка того же товара: спрятана, а код 1С и остаток перешли к карточке с этим id (lib/stockLinks.js)
@@ -296,5 +298,7 @@ productSchema.set('toJSON', { virtuals: true });
 
 // Черновики не видит никто, кто не попросил о них явно
 require('../lib/drafts').hideDrafts(productSchema);
+
+productSchema.index({ leadNo: 1 }, { unique: true, sparse: true });
 
 module.exports = mongoose.model('Product', productSchema);

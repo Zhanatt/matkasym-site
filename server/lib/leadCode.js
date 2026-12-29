@@ -3,9 +3,9 @@
  *
  *   H / S / K     — страница: HOME, SHAAR, KYZMAT (по бренду товара)
  *   ST AD PO TG BIO — канал: сторис, таргет, пост, Telegram, шапка профиля
- *   1234          — артикул товара на сайте (Product.sku)
+ *   152           — короткий номер товара на сайте (Product.leadNo, lib/leadNo.js); в первых кодах был артикул
  *
- * Клиент жмёт ссылку /w/<артикул>?c=st, у него открывается WhatsApp с готовым текстом и этим кодом.
+ * Клиент жмёт ссылку /w/n/<номер>?c=st, у него открывается WhatsApp с готовым текстом и этим кодом.
  * Битрикс получает текст в чат, сайт находит код и пишет в сделку источник и товар (lib/leadSource.js).
  * Без базы и сети — проверяется `node --test server/tests/leadCode.test.js`.
  */
@@ -31,8 +31,9 @@ const channelOf = c => { const k = String(c || '').trim().toUpperCase(); return 
 /** Артикул в коде: без пробелов и решёток, иначе код не разобрать обратно */
 const cleanSku = sku => String(sku || '').trim().replace(/[\s#]+/g, '');
 
-function codeOf({ brand, page, channel, sku }) {
-  const ch = channelOf(channel), s = cleanSku(sku);
+/** ref — номер товара на сайте (или артикул в старых кодах) */
+function codeOf({ brand, page, channel, ref, sku }) {
+  const ch = channelOf(channel), s = cleanSku(ref ?? sku);
   if (!ch || !s) return '';
   return `#${PAGE_NAME[page] ? page : pageOf(brand)}-${ch}-${s}`;
 }
@@ -46,8 +47,8 @@ function parseCode(text) {
     const old = Object.keys(OLD_TAGS).find(t => String(text || '').includes(t));
     return old ? { old: true, platform: OLD_TAGS[old] } : null;
   }
-  const page = m[1].toUpperCase(), channel = m[2].toUpperCase(), sku = m[3].replace(/[.:]+$/, '');
-  return { code: `#${page}-${channel}-${sku}`, page, channel, sku };
+  const page = m[1].toUpperCase(), channel = m[2].toUpperCase(), ref = m[3].replace(/[.:]+$/, '');
+  return { code: `#${page}-${channel}-${ref}`, page, channel, ref };
 }
 
 const FIRST = 12;                               // код ищем в первых сообщениях чата
@@ -77,7 +78,7 @@ function dealFields(found, productName) {
     UTM_SOURCE:   ch.source,
     UTM_MEDIUM:   ch.medium,
     UTM_CAMPAIGN: PAGE_NAME[found.page].toLowerCase(),
-    UTM_CONTENT:  found.sku,
+    UTM_CONTENT:  found.ref,
     SOURCE_DESCRIPTION: `${ch.label} ${PAGE_NAME[found.page]}${productName ? ` · ${productName}` : ''} (${found.code})`,
   };
 }

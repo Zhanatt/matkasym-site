@@ -9,6 +9,7 @@
  * Сам по себе ничего не пишет, пока владелец не включит его в админке (LeadSourceState.live).
  */
 const Product = require('../models/Product');
+const { productByRef } = require('./leadNo');
 const LeadDeal = require('../models/LeadDeal');
 const LeadSourceState = require('../models/LeadSourceState');
 const { connect, readChats, Busy } = require('./adSync/bitrix');
@@ -22,20 +23,19 @@ const PER_SWEEP = 25;
 
 const esc = s => String(s).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
-async function productOf(sku) {
-  if (!sku) return null;
-  return Product.findOne({ sku: new RegExp(`^${esc(sku)}$`, 'i') }).select('sku name fullName price priceUndefined currency images brand').lean();
-}
+// В коде номер товара на сайте (#H-ST-152), в первых кодах был артикул: productByRef понимает оба
+const productOf = ref => productByRef(ref, 'sku leadNo name fullName price priceUndefined currency images brand');
 
 /** Текст комментария в сделку. Без телефонов и имён клиента: только то, что известно сайту. */
 function commentText(found, product) {
   const lines = [`Клиент пришёл: ${label(found)} (${found.code})`];
   if (product) {
-    lines.push(`Товар: ${product.fullName || product.name}`, `Артикул: ${product.sku}`);
+    lines.push(`Товар: ${product.fullName || product.name}`, `Номер на сайте: ${product.leadNo || '—'}`);
+    if (product.sku) lines.push(`Артикул: ${product.sku}`);
     lines.push(`Цена на сайте: ${product.price > 0 && !product.priceUndefined ? `${Number(product.price).toLocaleString('ru')} ${signOf(product)}` : 'не указана'}`);
     lines.push(`Карточка: ${SITE_URL}/admin/products/${product._id}`);
   } else {
-    lines.push(`Товара с артикулом ${found.sku} на сайте нет — уточните у клиента.`);
+    lines.push(`Товар удалён с сайта или не найден (номер ${found.ref}) — уточните у клиента.`);
   }
   return lines.join('\n');
 }
@@ -58,8 +58,8 @@ async function inspect(dealId, { b24 = connect() } = {}) {
   const base = { dealId: id, created: deal.DATE_CREATE, source: deal.SOURCE_ID || '', chatError: chat?.error || '', messages: (chat?.messages || []).length, comments: (chat?.comments || []).length, kinds };
   if (!found) return { ...base, status: 'nocode' };
   if (found.old) return { ...base, status: 'old', found };
-  const product = await productOf(found.sku);
-  return { ...base, status: product ? 'done' : 'nosku', found, product: product && { _id: product._id, sku: product.sku, name: product.fullName || product.name, image: product.images?.[0] || '' }, fields: dealFields(found, product && (product.fullName || product.name)), comment: commentText(found, product) };
+  const product = await productOf(found.ref);
+  return { ...base, status: product ? 'done' : 'nosku', found, product: product && { _id: product._id, sku: product.sku, leadNo: product.leadNo, name: product.fullName || product.name, image: product.images?.[0] || '' }, fields: dealFields(found, product && (product.fullName || product.name)), comment: commentText(found, product) };
 }
 
 /** Записывает найденное в сделку: поля, затем комментарий с фото. Фото не скачалось — комментарий уходит без него. */
@@ -68,7 +68,7 @@ async function write(info, { b24write = require('../utils/bitrix24') } = {}) {
   const fields = { ENTITY_ID: info.dealId, ENTITY_TYPE: 'deal', COMMENT: info.comment };
   if (info.product?.image) {
     const photo = await b24write.downloadImageAsBase64(info.product.image, 800).catch(() => null);
-    if (photo && photo.length < 2e6) fields.FILES = [[`${info.product.sku || 'tovar'}.jpg`, photo]];
+    if (photo && photo.length < 2e6) fields.FILES = [[`${info.product.sku || `tovar-${info.product.leadNo || ''}`}.jpg`, photo]];
   }
   await b24write.call('crm.timeline.comment.add', { fields });
 }
@@ -78,7 +78,7 @@ async function applyOne(dealId) {
   const info = await inspect(dealId);
   if (info.status !== 'done' && info.status !== 'nosku') return info;
   await write(info);
-  await LeadDeal.findByIdAndUpdate(info.dealId, { status: info.status, code: info.found.code, sku: info.found.sku, test: true, error: '', dealCreated: new Date(info.created) }, { upsert: true });
+  await LeadDeal.findByIdAndUpdate(info.dealId, { status: info.status, code: info.found.code, sku: info.found.ref, test: true, error: '', dealCreated: new Date(info.created) }, { upsert: true });
   return { ...info, written: true };
 }
 
@@ -119,7 +119,7 @@ async function sweep({ now = new Date() } = {}) {
         const info = await inspect(d.ID, { b24 });
         if (info.status === 'nocode' && now - created < WAIT_MIN * 60e3) continue;     // клиент мог ещё не написать
         if (info.status === 'done' || info.status === 'nosku') { await write(info); out.written++; } else out.nocode++;
-        await LeadDeal.create({ _id: String(d.ID), status: info.status, code: info.found?.code || '', sku: info.found?.sku || '', dealCreated: created });
+        await LeadDeal.create({ _id: String(d.ID), status: info.status, code: info.found?.code || '', sku: info.found?.ref || '', dealCreated: created });
       } catch (e) {
         if (e instanceof Busy) break;
         await LeadDeal.create({ _id: String(d.ID), status: 'error', error: e.message.slice(0, 300), dealCreated: created }).catch(() => {});

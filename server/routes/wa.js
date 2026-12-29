@@ -17,6 +17,7 @@ const { whatsappLink, setWhatsappLink, orderPhone } = require('../lib/postCaptio
 const { normLang } = require('../lib/postLang');
 const LeadClick = require('../models/LeadClick');
 const { codeOf, channelOf, CHANNELS } = require('../lib/leadCode');
+const { ensureLeadNo } = require('../lib/leadNo');
 
 // Сборщики превью (Instagram подгружает ссылку, чтобы нарисовать стикер) — не люди, нажатием не считаем
 const BOT_RE = /bot|crawl|spider|facebookexternalhit|facebookcatalog|preview|slurp|curl|wget/i;
@@ -28,7 +29,7 @@ function countClick(req, code, product, channel) {
   const id = code.slice(1);
   LeadClick.updateOne({ _id: id }, {
     $inc: { clicks: 1, [`daily.${dayKey()}`]: 1 },
-    $set: { lastClickAt: new Date(), sku: product.sku, page: id[0], channel },
+    $set: { lastClickAt: new Date(), sku: product.sku || '', product: product._id, page: id[0], channel },
   }, { upsert: true }).catch(e => console.error('[wa] нажатие не записано:', e.message));
 }
 
@@ -64,6 +65,41 @@ router.get('/set/:slug', async (req, res) => {
   }
 });
 
+// Ссылка с кодом источника (?c=st): в код идёт короткий номер товара на сайте (#H-ST-152), не артикул —
+// артикул есть не у всех товаров. Без c работает как раньше, с меткой площадки: такие ссылки стоят в старых постах.
+async function sendToWhatsapp(req, res, product, platform, lang) {
+  const channel = channelOf(req.query.c);
+  if (channel) {
+    const no = await ensureLeadNo(product);
+    const code = codeOf({ brand: product.brand, page: String(req.query.p || '').toUpperCase(), channel, ref: no });
+    if (code) {
+      countClick(req, code, product, channel);
+      return res.redirect(302, whatsappLink(product, lang, CHANNELS[channel].platform, code));
+    }
+  }
+  return res.redirect(302, whatsappLink(product, lang, platform));
+}
+
+const PRODUCT_FIELDS = 'sku leadNo name fullName nameKy nameKk category brand';
+
+// /w/n/152?c=st — по номеру товара: работает и для товаров без артикула. Стоит выше /:sku
+router.get('/n/:no', async (req, res) => {
+  const platform = SOURCES[String(req.query.s || '').toLowerCase()] || 'instagram';
+  const lang = normLang(req.query.lang);
+  try {
+    const no = Number(req.params.no);
+    const product = Number.isInteger(no) && no > 0 ? await Product.findOne({ leadNo: no }).select(PRODUCT_FIELDS) : null;
+    if (!product) {
+      console.warn(`[wa] товар не найден по номеру «${req.params.no}» — редирект без текста`);
+      return res.redirect(302, `https://wa.me/${orderPhone(null, platform)}`);
+    }
+    return await sendToWhatsapp(req, res, product, platform, lang);
+  } catch (e) {
+    console.error('[wa:n]', e.message);
+    return res.redirect(302, `https://wa.me/${orderPhone(null, platform)}`);
+  }
+});
+
 router.get('/:sku', async (req, res) => {
   const platform = SOURCES[String(req.query.s || '').toLowerCase()] || 'instagram';
   const lang = normLang(req.query.lang);
@@ -72,7 +108,7 @@ router.get('/:sku', async (req, res) => {
     // Артикул в ссылке набирают и руками — регистр не должен ничего ломать.
     const sku = String(req.params.sku || '').trim();
     const product = await Product.findOne({ sku: new RegExp(`^${sku.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`, 'i') })
-      .select('sku name fullName nameKy nameKk category brand');
+      .select(PRODUCT_FIELDS);
 
     // Товар не нашёлся — это не повод показывать клиенту ошибку: он пришёл
     // из истории и хочет написать. Отправляем в WhatsApp без текста заказа.
@@ -80,19 +116,7 @@ router.get('/:sku', async (req, res) => {
       console.warn(`[wa] товар не найден по артикулу «${sku}» — редирект без текста`);
       return res.redirect(302, `https://wa.me/${orderPhone(null, platform)}`);
     }
-
-    // ?c=st — ссылка с кодом источника (#H-ST-1234): по нему Битрикс узнаёт страницу, канал и товар.
-    // Без c работает как раньше, с меткой площадки: такие ссылки уже стоят в старых постах.
-    const channel = channelOf(req.query.c);
-    if (channel) {
-      const code = codeOf({ brand: product.brand, page: String(req.query.p || '').toUpperCase(), channel, sku: product.sku });
-      if (code) {
-        countClick(req, code, product, channel);
-        return res.redirect(302, whatsappLink(product, lang, CHANNELS[channel].platform, code));
-      }
-    }
-
-    return res.redirect(302, whatsappLink(product, lang, platform));
+    return await sendToWhatsapp(req, res, product, platform, lang);
   } catch (e) {
     console.error('[wa]', e.message);
     return res.redirect(302, `https://wa.me/${orderPhone(null, platform)}`);
