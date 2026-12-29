@@ -27,6 +27,7 @@ textarea.llf-input { min-height: 120px; resize: vertical; }
 .llf-rec { background: #f0fdf4; border-radius: 10px; padding: 10px 14px; margin: 0 0 10px; }
 .llf-red { color: #c0392b; }
 .llf-found { max-height: 320px; overflow: auto; border: 1px solid #eef2f6; border-radius: 10px; margin-top: 8px; }
+div.llf-found-row { display: flex; }
 .llf-found-row { flex-direction: row !important; align-items: center !important; gap: 10px !important; padding: 8px 10px; margin: 0 !important; border-bottom: 1px solid #f1f5f9; cursor: pointer; color: #111 !important; }
 .llf-found-row img, .llf-thumb, .llf-noimg { width: 48px; height: 48px; object-fit: cover; border-radius: 8px; background: #f1f5f9; flex-shrink: 0; display: inline-block; }
 .llf-found-row small { display: block; color: #64748b; }

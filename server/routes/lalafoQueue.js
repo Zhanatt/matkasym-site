@@ -94,6 +94,7 @@ admin.get('/products', async (req, res) => {
 // «Рекомендуем выложить»: товары с фото и остатком, больше остаток — выше.
 // Не предлагаем: нулевой остаток, снятые с продажи, уже в очереди или
 // размещённые за последние 30 дней, и те, чья категория Лалафо уже заполнена.
+const NOT_GOODS_NAME = /^\s*(пф\s|гибка|лазер|сварка|упаковка\s|покраска|листог|трубог|этикет|сырь|заготовк)/i;
 admin.get('/recommend', async (req, res) => {
   try {
     const s = await Settings.get();
@@ -106,6 +107,9 @@ admin.get('/recommend', async (req, res) => {
       stock: { $gt: 0 },
       'images.0': { $exists: true },
       productStatus: { $nin: ['discontinued', 'planned', 'in_development', 'on_pause', 'kit_part'] },
+      isDraft: { $ne: true }, mergedInto: null, offSite: null,
+      // сырьё и заготовки («ПФ Труба…», «Гибка…») продавать не будем
+      fullName: { $not: NOT_GOODS_NAME },
     }).select('sku fullName name images category stock price').sort({ stock: -1 }).limit(200).lean();
 
     const free = {};
