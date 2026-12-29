@@ -30,14 +30,15 @@ test('старые метки узнаём, чужой текст — нет', (
   assert.equal(parseCode(''), null);
 });
 
-test('в чате берём код из сообщений клиента, а не менеджера', () => {
+test('в чате берём код клиента: Wazzup шлёт его системным сообщением, ответы менеджера пропускаем', () => {
   const chat = { messages: [
-    { id: 3, text: 'Здравствуйте! #H-AD-99', sys: true },
-    { id: 2, text: 'Хочу заказать #inst_matrix', sys: false },
-    { id: 5, text: 'Хочу заказать: Полка #S-ST-42', sys: false },
+    { id: 4, text: 'Исходящее сообщение, автор Айгерим: смотрите #H-AD-99', sys: true },
+    { id: 2, text: 'Хочу заказать #inst_matrix', sys: true },
+    { id: 5, text: 'Хочу заказать: Полка\n\n#S-ST-42', sys: true },
   ] };
   assert.equal(codeFromChat(chat).code, '#S-ST-42');
   assert.deepEqual(codeFromChat({ messages: [{ id: 1, text: '#tg_matrix', sys: false }] }), { old: true, platform: 'telegram' });
+  assert.equal(codeFromChat({ messages: [], comments: [{ ID: 1, COMMENT: 'Клиент: #K-PO-KZ-PK' }] }).code, '#K-PO-KZ-PK');
   assert.equal(codeFromChat({ messages: [] }), null);
   assert.equal(codeFromChat(null), null);
 });

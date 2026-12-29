@@ -50,14 +50,20 @@ function parseCode(text) {
   return { code: `#${page}-${channel}-${sku}`, page, channel, sku };
 }
 
-const FIRST = 5;   // код ищем в первых сообщениях клиента
+const FIRST = 12;                               // код ищем в первых сообщениях чата
+const OUT = /Исходящее сообщение, автор/;      // так Wazzup помечает ответы менеджера
 
-/** Код из первых сообщений клиента в чате Битрикса. Системные сообщения и ответы менеджера пропускаем. */
+/**
+ * Код из первых сообщений чата сделки и её комментариев.
+ * Сообщения клиента через Wazzup приходят в Битрикс как системные (senderId 0), поэтому по sys не фильтруем:
+ * пропускаем только ответы менеджера с пометкой Wazzup.
+ */
 function codeFromChat(chat) {
-  const own = (chat?.messages || []).filter(m => !m.sys).sort((a, b) => a.id - b.id).slice(0, FIRST);
+  const first = (chat?.messages || []).filter(m => m.text && !OUT.test(m.text)).sort((a, b) => a.id - b.id).slice(0, FIRST);
+  const texts = [...first.map(m => m.text), ...(chat?.comments || []).map(c => c.COMMENT || '')];
   let old = null;
-  for (const m of own) {
-    const f = parseCode(m.text);
+  for (const t of texts) {
+    const f = parseCode(t);
     if (f && !f.old) return f;
     if (f && !old) old = f;
   }

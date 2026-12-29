@@ -52,7 +52,7 @@ async function inspect(dealId, { b24 = connect() } = {}) {
   if (!deal) throw new Error(`Сделки ${id} нет или к ней нет доступа`);
   const chat = (await readChats(b24, [{ _id: id, created: new Date(deal.DATE_CREATE) }])).get(id);
   const found = codeFromChat(chat);
-  const base = { dealId: id, created: deal.DATE_CREATE, source: deal.SOURCE_ID || '', chatError: chat?.error || '', messages: (chat?.messages || []).filter(m => !m.sys).length };
+  const base = { dealId: id, created: deal.DATE_CREATE, source: deal.SOURCE_ID || '', chatError: chat?.error || '', messages: (chat?.messages || []).length };
   if (!found) return { ...base, status: 'nocode' };
   if (found.old) return { ...base, status: 'old', found };
   const product = await productOf(found.sku);
