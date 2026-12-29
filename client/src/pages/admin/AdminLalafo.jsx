@@ -3,7 +3,7 @@ import { Navigate } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
 import { canExportLalafo } from '../../constants/roles';
 import {
-  lalafoQueue, lalafoQueueProducts, lalafoQueueAdd, lalafoQueueEdit, lalafoQueueRemove,
+  lalafoQueue, lalafoQueueProducts, lalafoQueueRecommend, lalafoQueueAdd, lalafoQueueEdit, lalafoQueueRemove,
   lalafoQueueReorder, lalafoQueueSettings, lalafoQueueToken,
 } from '../../api';
 import './Lalafo.css';
@@ -52,6 +52,7 @@ function Page() {
       <h1 className="admin-page-title">Лалафо</h1>
       {error && <div className="llf-error">{error}</div>}
       <Status settings={settings} stats={stats} gate={gate} items={items} onChange={load} />
+      <Recommend items={items} onDone={load} />
       <Add onDone={load} />
       <QueueList items={items} limits={settings.limits} onChange={load} />
       <Schedule settings={settings} onSaved={load} />
@@ -96,6 +97,44 @@ function Status({ settings, stats, gate, items, onChange }) {
 }
 
 /** Поиск товаров и постановка в очередь */
+/** Рекомендуем выложить: по остатку на складе */
+function Recommend({ items, onDone }) {
+  const [list, setList] = useState(null);
+  const [full, setFull] = useState(0);
+  const [busy, setBusy] = useState('');
+  const [note, setNote] = useState('');
+  const load = useCallback(() => {
+    lalafoQueueRecommend().then(r => { setList(r.data.items); setFull(r.data.skippedFull); }).catch(e => setNote('Ошибка: ' + errText(e)));
+  }, []);
+  useEffect(() => { load(); }, [load, items.length]);
+  const add = async p => {
+    setBusy(p._id); setNote('');
+    try {
+      const { data } = await lalafoQueueAdd([p._id], p.category);
+      if (data.skipped.length) setNote(data.skipped.join('\n'));
+      onDone(); load();
+    } catch (e) { setNote('Ошибка: ' + errText(e)); } finally { setBusy(''); }
+  };
+  return (
+    <div className="llf-card">
+      <h2>Рекомендуем выложить</h2>
+      <p className="llf-muted">Товары с фото, у которых больше всего остаток на складе. Не показываем: нулевой остаток, уже в очереди, размещённые за 30 дней и те, где категория Лалафо заполнена{full ? ` (скрыто ${full})` : ''}.</p>
+      {list == null ? <p className="llf-muted">Загружаю…</p> : !list.length ? <p className="llf-muted">Сейчас рекомендовать нечего.</p> : (
+        <div className="llf-found">
+          {list.map(p => (
+            <div key={p._id} className="llf-found-row">
+              {p.image ? <img src={p.image} alt="" /> : <span className="llf-noimg" />}
+              <span className="llf-grow"><b>{p.title}</b><small>{p.sku} · остаток {p.stock} · {p.photos} фото{p.category ? ` · ${p.category.split('›').pop().trim()}` : ' · категорию Лалафо выберете в очереди'}{p.free != null ? ` · свободно мест ${p.free}` : ''}</small></span>
+              <button className="llf-btn" disabled={busy === p._id} onClick={() => add(p)}>В очередь</button>
+            </div>
+          ))}
+        </div>
+      )}
+      {note && <p className="llf-note">{note}</p>}
+    </div>
+  );
+}
+
 function Add({ onDone }) {
   const [q, setQ]           = useState('');
   const [found, setFound]   = useState([]);

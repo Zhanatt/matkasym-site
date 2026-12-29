@@ -91,6 +91,42 @@ admin.get('/products', async (req, res) => {
   } catch (e) { res.status(500).json({ message: e.message }); }
 });
 
+// «Рекомендуем выложить»: товары с фото и остатком, больше остаток — выше.
+// Не предлагаем: нулевой остаток, снятые с продажи, уже в очереди или
+// размещённые за последние 30 дней, и те, чья категория Лалафо уже заполнена.
+admin.get('/recommend', async (req, res) => {
+  try {
+    const s = await Settings.get();
+    const since = new Date(Date.now() - REPEAT_DAYS * 864e5);
+    const busy = await Queue.distinct('product', {
+      $or: [{ status: { $in: ['queued', 'sending'] } }, { status: 'published', publishedAt: { $gte: since } }],
+    });
+    const list = await Product.find({
+      _id: { $nin: busy },
+      stock: { $gt: 0 },
+      'images.0': { $exists: true },
+      productStatus: { $nin: ['discontinued', 'planned', 'in_development', 'on_pause', 'kit_part'] },
+    }).select('sku fullName name images category stock price').sort({ stock: -1 }).limit(200).lean();
+
+    const free = {};
+    for (const l of s.limits || []) free[l.group] = Math.max(0, (l.limit || 0) - (l.active || 0));
+    const out = [];
+    let full = 0;
+    for (const p of list) {
+      const m = (s.categoryMap || []).find(x => x.siteCategory === p.category);
+      const group = m ? (S.limitGroupFor(m.category, s.limits) || m.limitGroup || '') : '';
+      if (group && free[group] === 0) { full++; continue; }
+      out.push({
+        _id: p._id, sku: p.sku, title: p.fullName || p.name, image: p.images[0],
+        photos: p.images.length, stock: p.stock, siteCategory: p.category,
+        category: m?.category || '', limitGroup: group, free: group ? free[group] : null,
+      });
+      if (out.length >= +(req.query.limit || 20)) break;
+    }
+    res.json({ items: out, skippedFull: full });
+  } catch (e) { res.status(500).json({ message: e.message }); }
+});
+
 // Поставить товары в очередь: { productIds, category? }
 admin.post('/items', async (req, res) => {
   try {
