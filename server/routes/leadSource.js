@@ -7,6 +7,12 @@ const LeadClick = require('../models/LeadClick');
 const LeadDeal = require('../models/LeadDeal');
 const LeadSourceState = require('../models/LeadSourceState');
 const { inspect, applyOne, scan } = require('../lib/leadSource');
+const Product = require('../models/Product');
+const { orderPhone } = require('../lib/postCaption');
+const { codeOf, channelOf, CHANNELS } = require('../lib/leadCode');
+
+// Короткое приветствие: кириллица в wa.me раздувается вшестеро, а стикер Instagram длинную ссылку не берёт
+const HELLO = { ky: 'Саламатсызбы', ru: 'Здравствуйте', kk: 'Сәлеметсіз бе' };
 
 const router = express.Router();
 router.use(protect);
@@ -15,6 +21,18 @@ router.get('/clicks/:sku', viewer, async (req, res) => {
   const sku = String(req.params.sku || '').trim();
   const rows = await LeadClick.find({ sku }).lean();
   res.json(rows.map(r => ({ code: `#${r._id}`, channel: r.channel, clicks: r.clicks, lastClickAt: r.lastClickAt, daily: r.daily })));
+});
+
+// Прямые wa.me ссылки товара по каналам: в стикере видно «wa.me», код в тексте тот же, но нажатия не считаются
+router.get('/direct/:sku', viewer, async (req, res) => {
+  const sku = String(req.params.sku || '').trim();
+  const product = await Product.findOne({ sku: new RegExp(`^${sku.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`, 'i') }).select('sku brand').lean();
+  if (!product) return res.status(404).json({ message: 'Товар не найден' });
+  const hello = HELLO[req.query.lang] || HELLO.ky;
+  res.json(Object.keys(CHANNELS).map(ch => {
+    const code = codeOf({ brand: product.brand, channel: ch, sku: product.sku });
+    return { channel: ch, code, url: `https://wa.me/${orderPhone(product, CHANNELS[ch].platform)}?text=${encodeURIComponent(`${hello}! ${code}`)}` };
+  }));
 });
 
 router.use(admin);
