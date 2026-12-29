@@ -31,7 +31,7 @@ const TEXTS = [
 const FILES = f => text(f?.url);
 const LISTS = [
   ['techSheet.files', 'документы', FILES], ['developmentTZ.files', 'файлы техзадания', FILES], ['improvementTZ.files', 'файлы к улучшению', FILES],
-  ['improvementHistory', 'история улучшений', x => String(x?._id || `${x?.date}|${x?.problem}`)], ['tags', 'теги', x => text(x).toLowerCase()], ['alsoIn', 'показ в других разделах', place],
+  ['improvementHistory', 'история улучшений', x => String(x?._id || `${x?.date}|${x?.problem}`)], ['tags', 'теги', x => text(x).toLowerCase()], ['codeWords', 'кодовые слова', x => text(x).toLowerCase()], ['alsoIn', 'показ в других разделах', place],
 ];
 const keyOf = Object.fromEntries([...LISTS.map(([f, , k]) => [f, k]), ['images', photoKey], ['driveImages', String]]);
 const PDF    = ['pdfGroup', 'pdfVariant', 'pdfSeries', 'pdfNote', 'pdfRange', 'pdfPage', 'pdfOrder'];

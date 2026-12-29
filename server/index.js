@@ -38,6 +38,7 @@ app.use('/api/admin/old-prices', require('./routes/oldPrices'));
 app.use('/api/admin/stock-raw', require('./routes/stockRaw'));       // весь справочник 1С с ценами, сырьё тоже, только владелец — ДО /api/admin     // старые цены, которых нет в 1С, только владелец — ДО /api/admin
 app.use('/api/admin/ad-reports', require('./routes/adReports'));     // отчёты по рекламе, владелец и дизайнер — ДО /api/admin
 app.use('/api/admin/video', require('./routes/videoChecklist'));     // чеклист видео, все роли админки — ДО /api/admin
+app.use('/api/admin/comment-bot', require('./routes/commentBot')); // кодовые слова из комментариев Instagram — ДО /api/admin
 app.use('/api/admin/lead-source', require('./routes/leadSource')); // источник лида WhatsApp по коду, владелец — ДО /api/admin
 const lalafoQueue = require('./routes/lalafoQueue');           // очередь Лалафо: админка — ДО /api/admin
 app.use('/api/admin/lalafo-queue', lalafoQueue.admin);
@@ -97,6 +98,8 @@ app.get(['/api/cron/tick', '/api/telegram-queue/tick'], async (req, res) => {
   require('./lib/adSync').ping().catch(e => console.error('[adSync] ping failed:', e.message));
   // Источник лида: код из первого сообщения WhatsApp → в сделку. Работает, только если владелец включил
   require('./lib/leadSource').sweep().catch(e => console.error('[leadSource] sweep failed:', e.message));
+  // Бот кодовых слов из комментариев: забирает события из очереди Битрикса. Без ключа и регистрации ничего не делает
+  require('./lib/commentBot').sweep().catch(e => console.error('[commentBot] sweep failed:', e.message));
   res.json({ ok: true, shopReplies, feedSilence, stockReminder });
 });
 

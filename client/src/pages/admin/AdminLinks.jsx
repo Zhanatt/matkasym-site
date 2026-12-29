@@ -2,6 +2,7 @@ import { useState, useEffect } from 'react';
 import api from '../../api';
 import { useAuth } from '../../context/AuthContext';
 import LeadSourcePanel from '../../components/LeadSourcePanel';
+import CommentBotPanel from '../../components/CommentBotPanel';
 
 // Короткие ссылки для био Instagram: /go/<имя> засчитывает переход и ведёт дальше.
 // Здесь видно, сколько людей перешло, и можно поменять, куда ссылка ведёт.
@@ -164,6 +165,7 @@ export default function AdminLinks() {
         <button style={BTN} onClick={() => setDraft({ slug: '', title: '', target: '' })}>+ Добавить ссылку</button>
       ))}
       {user?.role === 'owner' && <LeadSourcePanel />}
+      {user?.role === 'owner' && <CommentBotPanel />}
     </div>
   );
 }

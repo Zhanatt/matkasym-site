@@ -14,6 +14,7 @@ import TechSheetDownload from './TechSheetDownload';
 import SearchSelect from '../../components/SearchSelect';
 import { variantLabel } from '../../utils/variantKey';
 import StoryLinks from '../../components/StoryLinks';
+import CommentWords from '../../components/CommentWords';
 
 // Прайсы, которые комплект складывает по деталям. Порядок тот же, что в шапке.
 const KIT_TIERS = [
@@ -990,6 +991,7 @@ export default function AdminProductModal({ product, onClose, onDeleted, onSaved
 
                   {/* Ссылка для сторис: WhatsApp с кодом источника #H-ST-артикул */}
                   {product._id && <StoryLinks product={product} />}
+                  {product._id && <CommentWords product={product} />}
 
                   {/* Причина паузы */}
                   {product.pauseNote && (

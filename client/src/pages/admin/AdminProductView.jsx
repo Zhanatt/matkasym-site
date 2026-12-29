@@ -9,6 +9,7 @@ import { CRM_STAGES } from './AdminProductForm';
 import { signOf } from '../../utils/price';
 import OldPrice from '../../components/OldPrice';
 import StoryLinks from '../../components/StoryLinks';
+import CommentWords from '../../components/CommentWords';
 import { dimensionLabel, dimensionAxes } from '../../utils/dimensions';
 
 const PRODUCT_STATUS_META = {
@@ -239,6 +240,7 @@ export default function AdminProductView() {
               <div style={{ fontSize: 12, color: 'var(--slate)', marginTop: 4 }}>SKU: {product.sku}</div>
             )}
             <StoryLinks product={product} />
+            <CommentWords product={product} />
             <div style={{ display: 'flex', gap: 8, marginTop: 10, flexWrap: 'wrap' }}>
               <span style={{ fontSize: 12, fontWeight: 700, color: ps.color, background: ps.color + '18', padding: '3px 10px', borderRadius: 20 }}>
                 {ps.label}
