@@ -3,12 +3,9 @@ const assert = require('node:assert');
 const { codeOf, parseCode, codeFromChat, dealFields, channelOf } = require('../lib/leadCode');
 
 test('код собирается из бренда, канала и артикула', () => {
-  assert.equal(codeOf({ brand: 'matkasym-home', channel: 'st', sku: '1234' }), '#H-ST-1234');
-  assert.equal(codeOf({ brand: 'matkasym-shaar', channel: 'AD', sku: 'MS-07' }), '#S-AD-MS-07');
-  assert.equal(codeOf({ brand: 'matkasym-kyzmat', channel: 'po', sku: ' K 12 ' }), '#K-PO-K12');
-  assert.equal(codeOf({ brand: 'matkasym-home', page: 'K', channel: 'bio', sku: '5' }), '#K-BIO-5');
-  assert.equal(codeOf({ brand: 'chuzhoj', channel: 'tg', sku: '9' }), '#H-TG-9');
-  assert.equal(codeOf({ brand: 'matkasym-shaar', channel: 'st', ref: 152 }), '#S-ST-152');
+  assert.equal(codeOf({ channel: 'st', ref: 152 }), '#ST-152');
+  assert.equal(codeOf({ brand: 'matkasym-shaar', channel: 'AD', ref: '7' }), '#AD-7');
+  assert.equal(codeOf({ channel: 'po', sku: ' K 12 ' }), '#PO-K12');
 });
 
 test('без канала или артикула кода нет', () => {
@@ -22,7 +19,8 @@ test('код находится в тексте, как его ни пришлё
   const want = { code: '#H-ST-1234', page: 'H', channel: 'ST', ref: '1234' };
   for (const t of ['Хочу заказать: Полка Lion 4\n\n#H-ST-1234', '#h-st-1234.', 'вот (#H-ST-1234) ок', 'Баасы канча? #H-ST-1234!']) assert.deepEqual(parseCode(t), want);
   assert.equal(parseCode('#S-AD-MS-07: сколько?').ref, 'MS-07');   // старый код с артикулом
-  assert.equal(parseCode('Саламатсызбы! #K-ST-152').ref, '152');
+  assert.deepEqual(parseCode('Саламатсызбы! #ST-152'), { code: '#ST-152', page: '', channel: 'ST', ref: '152' });
+  assert.equal(parseCode('Саламатсызбы! #K-ST-152').page, 'K');
 });
 
 test('старые метки узнаём, чужой текст — нет', () => {
@@ -50,4 +48,7 @@ test('поля сделки: UTM и описание источника, «Ис�
   assert.deepEqual(f, { UTM_SOURCE: 'instagram', UTM_MEDIUM: 'stories', UTM_CAMPAIGN: 'kyzmat', UTM_CONTENT: 'RZ1', SOURCE_DESCRIPTION: 'Сторис KYZMAT · Резка металла (#K-ST-RZ1)' });
   assert.ok(!('SOURCE_ID' in f));
   assert.equal(dealFields(parseCode('#H-TG-1')).SOURCE_DESCRIPTION, 'Telegram HOME (#H-TG-1)');
+  // Новый код без буквы: страницу ставит leadSource по товару; без товара — только канал
+  assert.equal(dealFields(parseCode('#ST-152')).SOURCE_DESCRIPTION, 'Сторис (#ST-152)');
+  assert.equal(dealFields({ ...parseCode('#ST-152'), page: 'S' }, 'Парта').SOURCE_DESCRIPTION, 'Сторис SHAAR · Парта (#ST-152)');
 });

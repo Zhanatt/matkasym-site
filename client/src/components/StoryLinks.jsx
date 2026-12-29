@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import api from '../api';
 
 // «Ссылка для сторис»: короткая ссылка /w/n/<номер>?c=<канал> открывает WhatsApp с готовым текстом
-// и кодом #H-ST-152. Номер — постоянный номер товара на сайте (есть у всех, даже без артикула). По коду сайт сам пишет в сделку Битрикса, откуда клиент и про какой товар.
+// и кодом #ST-152. Номер — постоянный номер товара на сайте (есть у всех, даже без артикула). По коду сайт сам пишет в сделку Битрикса, откуда клиент и про какой товар.
 // Отдельная ссылка на каждый канал — чтобы было видно, где нажимают чаще.
 
 const CHANNELS = [
@@ -12,7 +12,6 @@ const CHANNELS = [
   { key: 'TG',  label: 'Telegram' },
   { key: 'BIO', label: 'Шапка профиля' },
 ];
-const PAGE = { 'matkasym-home': 'H', 'matkasym-shaar': 'S', 'matkasym-kyzmat': 'K' };
 
 const BTN = { padding: '6px 10px', borderRadius: 8, border: '1.5px solid #e0e0e0', background: '#fff', fontSize: 12, fontWeight: 700, cursor: 'pointer', color: '#333' };
 
@@ -45,7 +44,6 @@ export default function StoryLinks({ product }) {
       .catch(() => { setDirect({}); setFailed(true); });
   }, [open, id, lang]);
 
-  const page = PAGE[product.brand] || 'H';
   const url = ch => `${window.location.origin}/w/n/${no}?c=${ch.toLowerCase()}${lang === 'ky' ? '' : `&lang=${lang}`}`;
   const copy = (key, text) => navigator.clipboard?.writeText(text).then(() => { setCopied(key); setTimeout(() => setCopied(''), 1500); }).catch(() => {});
 
@@ -78,7 +76,7 @@ export default function StoryLinks({ product }) {
             <div key={ch.key} style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '7px 0', borderTop: '1px solid #eef2f7' }}>
               <div style={{ flex: 1, minWidth: 0 }}>
                 <div style={{ fontSize: 13, fontWeight: 700 }}>{ch.label}{clicks[ch.key] ? <span style={{ fontWeight: 500, color: '#94a3b8' }}> · нажали {clicks[ch.key]}</span> : null}</div>
-                <code style={{ fontSize: 11.5, color: '#475569', wordBreak: 'break-all' }}>#{page}-{ch.key}-{no}</code>
+                <code style={{ fontSize: 11.5, color: '#475569', wordBreak: 'break-all' }}>#{ch.key}-{no}</code>
               </div>
               <div style={{ display: 'flex', flexDirection: 'column', gap: 4, flexShrink: 0 }}>
                 <button type="button" style={BTN} onClick={() => copy(ch.key, url(ch.key))}>{copied === ch.key ? '✓ Скопировано' : 'Ссылка'}</button>

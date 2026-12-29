@@ -13,7 +13,7 @@ const { productByRef } = require('./leadNo');
 const LeadDeal = require('../models/LeadDeal');
 const LeadSourceState = require('../models/LeadSourceState');
 const { connect, readChats, Busy } = require('./adSync/bitrix');
-const { codeFromChat, dealFields, label, CHANNELS, PAGE_NAME } = require('./leadCode');
+const { codeFromChat, dealFields, label, pageOf, CHANNELS, PAGE_NAME } = require('./leadCode');
 const { signOf } = require('./stockBases');
 
 const SITE_URL = process.env.SITE_URL || 'https://matkasym-site.onrender.com';
@@ -59,6 +59,8 @@ async function inspect(dealId, { b24 = connect() } = {}) {
   if (!found) return { ...base, status: 'nocode' };
   if (found.old) return { ...base, status: 'old', found };
   const product = await productOf(found.ref);
+  // В новых кодах буквы страницы нет — страница по каталогу товара
+  if (product && !found.page) found.page = pageOf(product.brand);
   return { ...base, status: product ? 'done' : 'nosku', found, product: product && { _id: product._id, sku: product.sku, leadNo: product.leadNo, name: product.fullName || product.name, image: product.images?.[0] || '' }, fields: dealFields(found, product && (product.fullName || product.name)), comment: commentText(found, product) };
 }
 

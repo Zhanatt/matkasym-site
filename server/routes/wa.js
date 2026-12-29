@@ -16,7 +16,7 @@ const Brand   = require('../models/Brand');
 const { whatsappLink, setWhatsappLink, orderPhone } = require('../lib/postCaption');
 const { normLang } = require('../lib/postLang');
 const LeadClick = require('../models/LeadClick');
-const { codeOf, channelOf, CHANNELS } = require('../lib/leadCode');
+const { codeOf, channelOf, pageOf, CHANNELS } = require('../lib/leadCode');
 const { ensureLeadNo } = require('../lib/leadNo');
 
 // Сборщики превью (Instagram подгружает ссылку, чтобы нарисовать стикер) — не люди, нажатием не считаем
@@ -29,7 +29,7 @@ function countClick(req, code, product, channel) {
   const id = code.slice(1);
   LeadClick.updateOne({ _id: id }, {
     $inc: { clicks: 1, [`daily.${dayKey()}`]: 1 },
-    $set: { lastClickAt: new Date(), sku: product.sku || '', product: product._id, page: id[0], channel },
+    $set: { lastClickAt: new Date(), sku: product.sku || '', product: product._id, page: pageOf(product.brand), channel },
   }, { upsert: true }).catch(e => console.error('[wa] нажатие не записано:', e.message));
 }
 
@@ -71,7 +71,7 @@ async function sendToWhatsapp(req, res, product, platform, lang) {
   const channel = channelOf(req.query.c);
   if (channel) {
     const no = await ensureLeadNo(product);
-    const code = codeOf({ brand: product.brand, page: String(req.query.p || '').toUpperCase(), channel, ref: no });
+    const code = codeOf({ channel, ref: no });
     if (code) {
       countClick(req, code, product, channel);
       return res.redirect(302, whatsappLink(product, lang, CHANNELS[channel].platform, code));

@@ -32,13 +32,15 @@ const channelOf = c => { const k = String(c || '').trim().toUpperCase(); return 
 const cleanSku = sku => String(sku || '').trim().replace(/[\s#]+/g, '');
 
 /** ref — номер товара на сайте (или артикул в старых кодах) */
-function codeOf({ brand, page, channel, ref, sku }) {
+// Код без буквы страницы (#ST-152): страницу сайт берёт из карточки товара. brand/page не нужны, оставлены для старых вызовов
+function codeOf({ channel, ref, sku }) {
   const ch = channelOf(channel), s = cleanSku(ref ?? sku);
   if (!ch || !s) return '';
-  return `#${PAGE_NAME[page] ? page : pageOf(brand)}-${ch}-${s}`;
+  return `#${ch}-${s}`;
 }
 
-const CODE_RE = /#([HSK])-(ST|AD|PO|TG|BIO)-([^\s#[\]()<>"'«»,;!?]+)/i;
+// Буква страницы необязательна: в первых кодах она была (#H-ST-MKS-…)
+const CODE_RE = /#(?:([HSK])-)?(ST|AD|PO|TG|BIO)-([^\s#[\]()<>"'«»,;!?]+)/i;
 
 /** Первый код в тексте чата. Точку в конце предложения в артикул не берём. */
 function parseCode(text) {
@@ -47,8 +49,8 @@ function parseCode(text) {
     const old = Object.keys(OLD_TAGS).find(t => String(text || '').includes(t));
     return old ? { old: true, platform: OLD_TAGS[old] } : null;
   }
-  const page = m[1].toUpperCase(), channel = m[2].toUpperCase(), ref = m[3].replace(/[.:]+$/, '');
-  return { code: `#${page}-${channel}-${ref}`, page, channel, ref };
+  const page = (m[1] || '').toUpperCase(), channel = m[2].toUpperCase(), ref = m[3].replace(/[.:]+$/, '');
+  return { code: `#${page ? `${page}-` : ''}${channel}-${ref}`, page, channel, ref };
 }
 
 const FIRST = 12;                               // код ищем в первых сообщениях чата
@@ -72,17 +74,21 @@ function codeFromChat(chat) {
 }
 
 /** Что пишем в стандартные поля сделки. Поле «Источник» (линия Wazzup) не трогаем: по нему работает «Реклама». */
+// found.page: из кода (старые коды) или из бренда товара — leadSource ставит его до записи
 function dealFields(found, productName) {
-  const ch = CHANNELS[found.channel];
+  const ch = CHANNELS[found.channel], page = PAGE_NAME[found.page] || '';
   return {
     UTM_SOURCE:   ch.source,
     UTM_MEDIUM:   ch.medium,
-    UTM_CAMPAIGN: PAGE_NAME[found.page].toLowerCase(),
+    UTM_CAMPAIGN: page.toLowerCase(),
     UTM_CONTENT:  found.ref,
-    SOURCE_DESCRIPTION: `${ch.label} ${PAGE_NAME[found.page]}${productName ? ` · ${productName}` : ''} (${found.code})`,
+    SOURCE_DESCRIPTION: `${label(found)}${productName ? ` · ${productName}` : ''} (${found.code})`,
   };
 }
 
-const label = found => `${CHANNELS[found.channel].label} ${PAGE_NAME[found.page]}`;
+function label(found) {
+  const page = PAGE_NAME[found.page];
+  return page ? `${CHANNELS[found.channel].label} ${page}` : CHANNELS[found.channel].label;
+}
 
 module.exports = { PAGE_BY_BRAND, PAGE_NAME, CHANNELS, OLD_TAGS, pageOf, channelOf, codeOf, parseCode, codeFromChat, dealFields, label, cleanSku };
