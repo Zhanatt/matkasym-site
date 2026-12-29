@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import { Link, Navigate, useSearchParams } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
@@ -25,6 +25,8 @@ const TABS = [
   ['none',  'Нет в 1С', 'На сайте эти товары есть, а в 1С их нет. По каждому решите: найти, внести в 1С или скрыть с сайта. Скрытое не удаляется, вернуть можно здесь же.'],
 ];
 
+const EMPTY = { pairs: [], dups: [], asks: [], none: [], one: [], todo: [], off: [], aside: [], left: 0, partial: [] };
+
 export default function AdminStockLinks() {
   const { user } = useAuth();
   if (!canOpenStockFeed(user?.role)) return <Navigate to="/admin" replace />;
@@ -32,43 +34,97 @@ export default function AdminStockLinks() {
 }
 
 function Page() {
-  const [data, setData]   = useState(null);
+  const [raw, setRaw]     = useState(null);       // список, как его прислал сервер
   const [fresh, setFresh] = useState(0);          // товары 1С без карточки: их заводят в «Сортировке»
-  const [busy, setBusy]   = useState(false);
+  const [gone, setGone]   = useState(() => new Map()); // метка → когда сервер записал решение (Infinity — ещё пишет)
+  const [doing, setDoing] = useState(() => new Set()); // id решений, которые сейчас отменяются
   const [note, setNote]   = useState(null);       // { ok, text, id } — id решения, его можно отменить
   const [all, setAll]     = useState(false);      // окно «Связать все»
   const [find, setFind]   = useState(null);       // { card, base, not? } — ищем товар в 1С руками
   const [params, setParams] = useSearchParams();
+  const marksOf = useRef(new Map());              // id решения → метки, которые оно спрятало
+  const loading = useRef(false);
+  const again   = useRef(false);
   const known = TABS.map(t => t[0]);
   const tab = [...known, 'history'].includes(params.get('tab')) ? params.get('tab') : null;
 
-  const load = useCallback(() => adminLinks().then(r => setData(r.data))
-    .catch(e => { setData(old => old || { pairs: [], dups: [], asks: [], none: [], one: [], todo: [], off: [], aside: [], left: 0, partial: [] }); setNote({ ok: false, text: errorText(e, 'Не загрузилось. Обновите страницу.') }); }), []);
+  // Список сервер считает долго, поэтому кнопки его не ждут: карточка прячется сразу, список обновляется в фоне.
+  // Пока идёт один пересчёт, второй не начинаем, а повторяем один раз после. Решение, записанное уже после
+  // начала пересчёта, в его ответе может не учитываться: такая карточка остаётся спрятанной до следующего.
+  const load = useCallback(async () => {
+    if (loading.current) { again.current = true; return; }
+    loading.current = true;
+    try {
+      do {
+        again.current = false;
+        const started = performance.now();
+        try {
+          const r = await adminLinks();
+          setRaw(r.data);
+          setGone(old => { const n = new Map([...old].filter(([, at]) => at >= started)); return n.size === old.size ? old : n; });
+        } catch (e) {
+          setRaw(old => old || EMPTY);
+          setNote({ ok: false, text: errorText(e, 'Не загрузилось. Обновите страницу.') });
+        }
+      } while (again.current);
+    } finally { loading.current = false; }
+  }, []);
   useEffect(() => {
     load();
     adminStockReview().then(r => setFresh(r.data.reduce((n, x) => n + x.newItems.filter(i => !i.isGroup).length, 0))).catch(() => {});
   }, [load]);
 
-  // fn → { id, text }: что сделали и чем это отменить
-  const act = async fn => {
-    setBusy(true); setNote(null);
-    try { const r = await fn(); setNote({ ok: true, ...r }); }
-    catch (e) { setNote({ ok: false, text: errorText(e, 'Сайт не ответил. Обновите страницу и проверьте, что изменилось.') }); }
-    await load();
-    setBusy(false);
+  const mark   = list => setGone(old => { const n = new Map(old); list.forEach(t => n.set(t, Infinity)); return n; });
+  const saved  = list => { const at = performance.now(); setGone(old => { const n = new Map(old); list.forEach(t => { if (n.get(t) === Infinity) n.set(t, at); }); return n; }); };
+  const unmark = list => setGone(old => { const n = new Map(old); list.forEach(t => n.delete(t)); return n; });
+
+  // marks — что спрятать сразу; fn → { id, text }: что сделали и чем это отменить. Не вышло — карточка вернётся.
+  const act = (marks, fn) => {
+    const list = marks.filter(Boolean);
+    mark(list); setNote(null);
+    fn().then(r => {
+      saved(list);
+      if (r.id && list.length) marksOf.current.set(r.id, list);
+      setNote({ ok: true, ...r });
+    }, e => {
+      unmark(list);
+      setNote({ ok: false, text: errorText(e, 'Сайт не ответил. Обновите страницу и проверьте, что изменилось.') });
+    }).finally(load);
   };
-  const link  = (card, row) => act(async () => { const { data: d } = await adminLinkCard({ base: row.base, card: card.id, code: row.code, name: row.name }); return { id: d.id, text: `Связано: ${card.name}` }; });
-  const no    = (base, card, rows) => act(async () => { const { data: d } = await adminLinkNo({ base, card: card.id, rows: rows.map(r => ({ code: r.code, name: r.name })) }); return { id: d.id, text: 'Больше не предложим' }; });
-  const keep  = (d, k, h, photos) => act(async () => { const { data: r } = await adminLinkMerge({ keep: k.id, hide: h.id, base: d.base, row: d.row, photos }); return { id: r.id, text: `Осталась «${r.name}», на ней ${r.stock} ${k.unit}` }; });
-  const apart = (a, b) => act(async () => { const { data: d } = await adminLinkApart(a.id, b.id); return { id: d.id, text: 'Запомнили: это разные товары' }; });
-  const ack   = x => act(async () => { const { data: d } = await adminLinkAck(x.base, x.card.id); return { id: d.id, text: 'Убрали из списка' }; });
-  const hide  = x => act(async () => { const { data: d } = await adminLinkHide(x.card.id); return { id: d.id, text: `Скрыто с сайта: ${x.card.name}` }; });
-  const todo  = x => act(async () => { const { data: d } = await adminLinkTodo(x.card.id); return { id: d.id, text: `В списке «Внести в 1С»: ${x.card.name}` }; });
-  const undo  = id => act(async () => { const { data: d } = await adminLinkUndo(id); return { text: d.skipped ? `Отменено. Не тронуты, их уже меняли: ${d.skipped}` : 'Отменено' }; });
-  const linkAll = items => { setAll(false); act(async () => {
+  const link  = (card, row) => act([`${row.base}|${card.id}`], async () => { const { data: d } = await adminLinkCard({ base: row.base, card: card.id, code: row.code, name: row.name }); return { id: d.id, text: `Связано: ${card.name}` }; });
+  const no    = (base, card, rows) => act([`${base}|${card.id}`], async () => { const { data: d } = await adminLinkNo({ base, card: card.id, rows: rows.map(r => ({ code: r.code, name: r.name })) }); return { id: d.id, text: 'Больше не предложим' }; });
+  const keep  = (d, k, h, photos) => act([d.key, `c|${h.id}`], async () => { const { data: r } = await adminLinkMerge({ keep: k.id, hide: h.id, base: d.base, row: d.row, photos }); return { id: r.id, text: `Осталась «${r.name}», на ней ${r.stock} ${k.unit}` }; });
+  const apart = x => act([x.key], async () => { const { data: d } = await adminLinkApart(x.a.id, x.b.id); return { id: d.id, text: 'Запомнили: это разные товары' }; });
+  const ack   = x => act([x.key], async () => { const { data: d } = await adminLinkAck(x.base, x.card.id); return { id: d.id, text: 'Убрали из списка' }; });
+  const hide  = x => act([x.key], async () => { const { data: d } = await adminLinkHide(x.card.id); return { id: d.id, text: `Скрыто с сайта: ${x.card.name}` }; });
+  const todo  = x => act([x.key], async () => { const { data: d } = await adminLinkTodo(x.card.id); return { id: d.id, text: `В списке «Внести в 1С»: ${x.card.name}` }; });
+  // Отмена возвращает то, что решение спрятало. key — строка, с которой отменили: она уходит из своего списка сразу
+  const undo  = (id, key) => {
+    if (doing.has(id)) return;
+    setDoing(old => new Set(old).add(id));
+    act([key], async () => {
+      try {
+        const { data: d } = await adminLinkUndo(id);
+        unmark(marksOf.current.get(id) || []); marksOf.current.delete(id);
+        return { text: d.skipped ? `Отменено. Не тронуты, их уже меняли: ${d.skipped}` : 'Отменено' };
+      } finally { setDoing(old => { const n = new Set(old); n.delete(id); return n; }); }
+    });
+  };
+  const linkAll = items => { setAll(false); act(items.map(x => x.key), async () => {
     const { data: d } = await adminLinkAll(items.map(x => ({ base: x.base, card: x.card.id, code: x.row.code, name: x.row.name })));
     return { id: d.id, text: `Связано: ${d.done}${d.failed.length ? `. Не вышло: ${d.failed.length}. ${d.failed[0]}` : ''}` };
   }); };
+
+  // Список без спрятанного: счётчики на вкладках уменьшаются сразу
+  const data = useMemo(() => {
+    if (!raw || !gone.size) return raw;
+    const shown = x => ![x.key, x.card && `c|${x.card.id}`, x.a && `c|${x.a.id}`, x.b && `c|${x.b.id}`].some(t => t && gone.has(t));
+    const view = { ...raw };
+    ['pairs', 'dups', 'asks', 'none', 'one', 'todo', 'off'].forEach(k => { view[k] = raw[k].filter(shown); });
+    const left = l => l.pairs.length + l.dups.length + l.asks.length + l.none.length + l.off.filter(x => x.back).length;
+    view.left = Math.max(0, raw.left - (left(raw) - left(view)));
+    return view;
+  }, [raw, gone]);
 
   if (!data) return <div className="feed-note">Загружаю…</div>;
   // Без выбора открываем первую вкладку, где есть работа
@@ -95,19 +151,19 @@ function Page() {
       {data.partial.length > 0 && open !== 'history' && <div className="feed-card lk-soon">Список ещё неполный: сайт ждёт свежие остатки из 1С ({data.partial.join(' и ')}). Они приходят каждые два часа, с 9:00 до 19:15.</div>}
 
       {open === 'pairs' && list.length > 1 && (
-        <button type="button" className="feed-btn feed-btn--on lk-all" disabled={busy} onClick={() => setAll(true)}>Связать все {list.length}</button>
+        <button type="button" className="feed-btn feed-btn--on lk-all" onClick={() => setAll(true)}>Связать все {list.length}</button>
       )}
       {open !== 'history' && !list.length && <div className="feed-card">✅ Всё разобрано</div>}
 
       {open === 'pairs' && list.map(x => (
         <Two key={x.key} left={<Side where="На сайте" x={x.card} />} right={<Side where="В 1С" x={x.row} />} foot={<After card={x.card} row={x.row} />}>
-          <button type="button" className="feed-btn feed-btn--on" disabled={busy} onClick={() => link(x.card, x.row)}>Связать</button>
-          <button type="button" className="feed-btn" disabled={busy} onClick={() => no(x.base, x.card, [x.row])}>Не тот товар</button>
-          <button type="button" className="feed-btn" disabled={busy} onClick={() => setFind(x)}>Найти другой</button>
+          <button type="button" className="feed-btn feed-btn--on" onClick={() => link(x.card, x.row)}>Связать</button>
+          <button type="button" className="feed-btn" onClick={() => no(x.base, x.card, [x.row])}>Не тот товар</button>
+          <button type="button" className="feed-btn" onClick={() => setFind(x)}>Найти другой</button>
         </Two>
       ))}
 
-      {open === 'dups' && list.map(x => <Dup key={x.key} x={x} busy={busy} onKeep={(k, h, photos) => keep(x, k, h, photos)} onApart={() => apart(x.a, x.b)} />)}
+      {open === 'dups' && list.map(x => <Dup key={x.key} x={x} onKeep={(k, h, photos) => keep(x, k, h, photos)} onApart={() => apart(x)} />)}
 
       {open === 'asks' && list.map(x => (
         <Two key={x.key} title={x.question} left={<Side where="На сайте" x={x.card} />}
@@ -115,41 +171,41 @@ function Page() {
             <div className="lk-options">
               <span className="lk-where">В 1С</span>
               {x.rows.map(r => (
-                <button key={r.code + r.name} type="button" className="lk-option" disabled={busy} onClick={() => link(x.card, r)}>
+                <button key={r.code + r.name} type="button" className="lk-option" onClick={() => link(x.card, r)}>
                   <Name x={r} /><small>{r.stock} {r.unit} · {r.baseLabel}</small><b>Вот этот</b>
                 </button>
               ))}
             </div>
           )} foot={x.rows.length === 1 && <After card={x.card} row={x.rows[0]} />}>
-          {x.rows.length === 1 && <button type="button" className="feed-btn feed-btn--on" disabled={busy} onClick={() => link(x.card, x.rows[0])}>Да, один товар</button>}
-          <button type="button" className="feed-btn" disabled={busy} onClick={() => no(x.base, x.card, x.rows)}>{x.rows.length === 1 ? 'Нет, разные' : 'Ни один'}</button>
-          <button type="button" className="feed-btn" disabled={busy} onClick={() => setFind(x)}>Найти другой</button>
+          {x.rows.length === 1 && <button type="button" className="feed-btn feed-btn--on" onClick={() => link(x.card, x.rows[0])}>Да, один товар</button>}
+          <button type="button" className="feed-btn" onClick={() => no(x.base, x.card, x.rows)}>{x.rows.length === 1 ? 'Нет, разные' : 'Ни один'}</button>
+          <button type="button" className="feed-btn" onClick={() => setFind(x)}>Найти другой</button>
         </Two>
       ))}
 
       {open === 'none' && <>
         {list.map(x => (
           <Row key={x.key} x={x}>
-            <button type="button" className="feed-btn" disabled={busy} onClick={() => setFind(x)}>Найти в 1С</button>
-            <button type="button" className="feed-btn" disabled={busy} onClick={() => todo(x)}>Оставить, внесу в 1С</button>
-            <button type="button" className="feed-btn" disabled={busy} onClick={() => hide(x)}>Скрыть с сайта</button>
+            <button type="button" className="feed-btn" onClick={() => setFind(x)}>Найти в 1С</button>
+            <button type="button" className="feed-btn" onClick={() => todo(x)}>Оставить, внесу в 1С</button>
+            <button type="button" className="feed-btn" onClick={() => hide(x)}>Скрыть с сайта</button>
           </Row>
         ))}
         <Group title="Внести в 1С" hint="Эти товары остались на сайте. Когда они появятся в 1С, уйдут из списка сами." list={data.todo} open>
           {x => <Row key={x.key} x={x} sub={by(x)}>
-            <button type="button" className="feed-btn" disabled={busy} onClick={() => setFind(x)}>Найти в 1С</button>
-            <button type="button" className="feed-btn" disabled={busy} onClick={() => undo(x.id)}>Убрать из списка</button>
+            <button type="button" className="feed-btn" onClick={() => setFind(x)}>Найти в 1С</button>
+            <button type="button" className="feed-btn" onClick={() => undo(x.id, x.key)}>Убрать из списка</button>
           </Row>}
         </Group>
         <Group title="Скрыты с сайта" hint="Покупатели их не видят. Карточка, фото и описание целы." list={data.off} open={data.off.some(x => x.back)}>
           {x => <Row key={x.key} x={x} sub={x.back ? `появился в 1С (${x.back})` : by(x)}>
-            {x.id && <button type="button" className={`feed-btn ${x.back ? 'feed-btn--on' : ''}`} disabled={busy} onClick={() => undo(x.id)}>Вернуть на сайт</button>}
+            {x.id && <button type="button" className={`feed-btn ${x.back ? 'feed-btn--on' : ''}`} onClick={() => undo(x.id, x.key)}>Вернуть на сайт</button>}
           </Row>}
         </Group>
         <Group title="Есть в одной базе 1С, а в другой нет" hint="Остаток у них верный. Если товар должен быть и во второй базе, найдите его там." list={data.one}>
           {x => <Row key={x.key} x={x} sub={`есть в ${x.linked}, нет в ${x.baseLabel}`}>
-            <button type="button" className="feed-btn" disabled={busy} onClick={() => setFind(x)}>Найти в 1С</button>
-            <button type="button" className="feed-btn" disabled={busy} onClick={() => ack(x)}>Так и есть</button>
+            <button type="button" className="feed-btn" onClick={() => setFind(x)}>Найти в 1С</button>
+            <button type="button" className="feed-btn" onClick={() => ack(x)}>Так и есть</button>
           </Row>}
         </Group>
         {data.aside.map(a => (
@@ -159,19 +215,19 @@ function Page() {
         ))}
       </>}
 
-      {open === 'history' && <History key={note?.id || note?.text || ''} busy={busy} onUndo={undo} />}
+      {open === 'history' && <History key={note?.id || note?.text || ''} doing={doing} onUndo={undo} />}
 
       {note && (
         <div className={`sort-dock lk-toast ${note.ok ? '' : 'lk-toast--bad'}`} role="status">
           <span className="feed-grow">{note.ok ? '✅' : '❌'} {note.text}</span>
-          {note.id && <button type="button" className="feed-btn" disabled={busy} onClick={() => undo(note.id)}>Отменить</button>}
+          {note.id && <button type="button" className="feed-btn" disabled={doing.has(note.id)} onClick={() => undo(note.id)}>Отменить</button>}
           <button type="button" className="feed-x" aria-label="Закрыть" onClick={() => setNote(null)}>×</button>
         </div>
       )}
 
       {all && <AllPairs list={data.pairs} onClose={() => setAll(false)} onGo={linkAll} />}
-      {find && <FindRow x={find} busy={busy} onClose={() => setFind(null)}
-        onLink={r => { setFind(null); link(find.card, r); }} onKeep={(d, k, h, photos) => { setFind(null); keep(d, k, h, photos); }} />}
+      {find && <FindRow x={find} onClose={() => setFind(null)}
+        onLink={r => { setFind(null); link(find.card, r); }} onKeep={(d, k, h, photos) => { setFind(null); keep({ ...d, key: find.key }, k, h, photos); }} />}
     </div>
   );
 }
@@ -250,7 +306,7 @@ const After = ({ card, row }) => (row.after !== card.stock
   : <div className="lk-after">Остаток на сайте не изменится</div>);
 
 // Перед тем как спрятать вторую карточку: что с неё перейдёт и что останется только на ней
-function Dup({ x, busy, onKeep, onApart }) {
+function Dup({ x, onKeep, onApart }) {
   const [step, setStep] = useState(null);       // { me, other, plan } — выбрали, но ещё не сделали
   const [photos, setPhotos] = useState(true);
   const [wait, setWait] = useState(false);
@@ -283,20 +339,20 @@ function Dup({ x, busy, onKeep, onApart }) {
           {!plan.moves.length && !plan.left.length && !thumbs.length && !plan.prices.length && <p>На второй карточке нет ничего нового.</p>}
           <small>Скрытая карточка не удаляется, вернуть её можно в «Истории».</small>
         </div>}>
-        <button type="button" className="feed-btn feed-btn--on" disabled={busy} onClick={() => { setStep(null); onKeep(me, other, photos && thumbs.length > 0); }}>Оставить эту, вторую скрыть</button>
-        <button type="button" className="feed-btn" disabled={busy} onClick={() => setStep(null)}>Назад</button>
+        <button type="button" className="feed-btn feed-btn--on" onClick={() => { setStep(null); onKeep(me, other, photos && thumbs.length > 0); }}>Оставить эту, вторую скрыть</button>
+        <button type="button" className="feed-btn" onClick={() => setStep(null)}>Назад</button>
       </Two>
     );
   }
   const side = (me, other) => (
     <Side where="На сайте" x={me} chip={x.best === me.id ? 'лучше эту' : ''}>
       {me.draft ? <small>{me.off ? 'скрыта с сайта' : 'ещё не на сайте'}</small>
-        : <button type="button" className={`feed-btn ${x.best === me.id ? 'feed-btn--on' : ''}`} disabled={busy || wait} onClick={() => choose(me, other)}>Оставить эту</button>}
+        : <button type="button" className={`feed-btn ${x.best === me.id ? 'feed-btn--on' : ''}`} disabled={wait} onClick={() => choose(me, other)}>Оставить эту</button>}
     </Side>
   );
   return (
     <Two left={side(x.a, x.b)} right={side(x.b, x.a)} foot={<div className="lk-after">Останется одна карточка, на ней <b>{x.sum} {x.a.unit}</b><Of of={x.of} stock={x.sum} />{error && <p className="lk-warn">{error}</p>}</div>}>
-      {onApart && <button type="button" className="feed-btn" disabled={busy} onClick={onApart}>Это разные товары</button>}
+      {onApart && <button type="button" className="feed-btn" onClick={onApart}>Это разные товары</button>}
     </Two>
   );
 }
@@ -329,14 +385,14 @@ function AllPairs({ list, onClose, onGo }) {
 }
 
 // ── Найти товар в 1С руками. Он уже у другой карточки — значит, это дубль ───
-function FindRow({ x, busy, onClose, onLink, onKeep }) {
+function FindRow({ x, onClose, onLink, onKeep }) {
   const [twin, setTwin] = useState(null);
   return (
     <LinkPicker title={twin ? 'Этот товар уже у другой карточки' : 'Найти товар в 1С'} about={twin ? 'Выберите, какую карточку оставить. Вторая скроется.' : x.card.name} onClose={onClose}
       find={q => adminLinkRows(q, x.base)}
       pick={r => (r.ownerCard?.id === x.card.id ? { note: 'уже связан с этой карточкой' }
         : r.ownerCard ? { note: `у карточки «${r.owner}»`, button: 'Это он', go: () => setTwin(r) } : { button: 'Это он', go: () => onLink(r) })}>
-      {twin && <Dup busy={busy} onKeep={(k, h, photos) => onKeep({ base: twin.base, row: null }, k, h, photos)}
+      {twin && <Dup onKeep={(k, h, photos) => onKeep({ base: twin.base, row: null }, k, h, photos)}
         x={{ a: x.card, b: twin.ownerCard, best: x.card.img || !twin.ownerCard.img ? x.card.id : twin.ownerCard.id, ...merged(x.card, twin.ownerCard) }} />}
     </LinkPicker>
   );
@@ -344,7 +400,7 @@ function FindRow({ x, busy, onClose, onLink, onKeep }) {
 
 // ── История ─────────────────────────────────────────────────────────────────
 const DID = { link: 'Связано', merge: 'Осталась одна карточка', no: 'Не тот товар', apart: 'Разные товары', ack: 'Нет в 1С', hide: 'Скрыто с сайта', todo: 'Внести в 1С' };
-function History({ busy, onUndo }) {
+function History({ doing, onUndo }) {
   const [list, setList] = useState(null);
   const [error, setError] = useState(false);
   useEffect(() => { adminLinksHistory().then(r => setList(r.data)).catch(() => setError(true)); }, []);
@@ -356,7 +412,7 @@ function History({ busy, onUndo }) {
       <div className="feed-line">
         <span className="feed-grow"><b>{DID[a.type]}: {a.title}</b>
           <small>{a.by}, {when(a.at)}{a.undoneAt && ` · отменено: ${a.undoneBy}, ${when(a.undoneAt)}`}</small></span>
-        {!a.undoneAt && <button type="button" className="feed-btn" disabled={busy} onClick={() => onUndo(a.id)}>Отменить</button>}
+        {!a.undoneAt && <button type="button" className="feed-btn" disabled={doing.has(a.id)} onClick={() => onUndo(a.id)}>Отменить</button>}
       </div>
       {a.lines.length > 0 && (a.lines.length > 3
         ? <details><summary>Показать {a.lines.length}</summary>{a.lines.map((l, i) => <div key={i}>{l}</div>)}</details>
