@@ -13,6 +13,7 @@ import { isTubes, pipesLabel } from '../../utils/tubes';
 import TechSheetDownload from './TechSheetDownload';
 import SearchSelect from '../../components/SearchSelect';
 import { variantLabel } from '../../utils/variantKey';
+import StoryLinks from '../../components/StoryLinks';
 
 // Прайсы, которые комплект складывает по деталям. Порядок тот же, что в шапке.
 const KIT_TIERS = [
@@ -986,6 +987,9 @@ export default function AdminProductModal({ product, onClose, onDeleted, onSaved
                       </button>
                     )}
                   </div>
+
+                  {/* Ссылка для сторис: WhatsApp с кодом источника #H-ST-артикул */}
+                  {product._id && <StoryLinks product={product} />}
 
                   {/* Причина паузы */}
                   {product.pauseNote && (

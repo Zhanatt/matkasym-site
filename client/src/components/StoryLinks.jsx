@@ -55,11 +55,12 @@ export default function StoryLinks({ product }) {
             ))}
           </div>
           {CHANNELS.map(ch => (
-            <div key={ch.key} style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '5px 0', borderTop: '1px solid #eef2f7' }}>
-              <div style={{ width: 110, fontSize: 13, fontWeight: 700 }}>{ch.label}</div>
-              <code style={{ fontSize: 12, color: '#475569', flex: 1 }}>#{page}-{ch.key}-{sku}</code>
-              <span style={{ fontSize: 11, color: '#94a3b8', minWidth: 70, textAlign: 'right' }}>{clicks[ch.key] ? `нажали ${clicks[ch.key]}` : ''}</span>
-              <button type="button" style={BTN} onClick={() => copy(ch.key)}>{copied === ch.key ? '✓ Скопировано' : 'Скопировать'}</button>
+            <div key={ch.key} style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '7px 0', borderTop: '1px solid #eef2f7' }}>
+              <div style={{ flex: 1, minWidth: 0 }}>
+                <div style={{ fontSize: 13, fontWeight: 700 }}>{ch.label}{clicks[ch.key] ? <span style={{ fontWeight: 500, color: '#94a3b8' }}> · нажали {clicks[ch.key]}</span> : null}</div>
+                <code style={{ fontSize: 11.5, color: '#475569', wordBreak: 'break-all' }}>#{page}-{ch.key}-{sku}</code>
+              </div>
+              <button type="button" style={{ ...BTN, flexShrink: 0 }} onClick={() => copy(ch.key)}>{copied === ch.key ? '✓ Скопировано' : 'Скопировать'}</button>
             </div>
           ))}
         </div>
