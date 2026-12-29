@@ -79,6 +79,21 @@ async function applyOne(dealId) {
   return { ...info, written: true };
 }
 
+/** Свежие сделки WhatsApp и что нашлось в чате — без записи. Для проверки из админки. */
+async function scan({ hours = 3, limit = 15, now = new Date() } = {}) {
+  const b24 = connect();
+  if (!b24) throw new Error('Нет ключа Битрикса для чтения чатов (BITRIX_ADS_WEBHOOK)');
+  const since = new Date(now - hours * 3600e3);
+  const deals = (await b24.list('crm.deal.list', { '>=DATE_CREATE': since.toISOString() }, ['ID', 'DATE_CREATE', 'SOURCE_ID']))
+    .filter(d => /^WZ/i.test(d.SOURCE_ID || '')).slice(-limit).reverse();
+  const out = [];
+  for (const d of deals) {
+    try { const i = await inspect(d.ID, { b24 }); out.push({ dealId: i.dealId, created: i.created, status: i.status, code: i.found?.code || '', product: i.product?.name || '' }); }
+    catch (e) { if (e instanceof Busy) break; out.push({ dealId: String(d.ID), created: d.DATE_CREATE, status: 'error', error: e.message }); }
+  }
+  return out;
+}
+
 let running = false;
 /** Проход по свежим сделкам WhatsApp. Работает только когда включено. */
 async function sweep({ now = new Date() } = {}) {
@@ -115,4 +130,4 @@ async function sweep({ now = new Date() } = {}) {
   return out;
 }
 
-module.exports = { codeFromChat, commentText, inspect, write, applyOne, sweep, CHANNELS, PAGE_NAME };
+module.exports = { codeFromChat, commentText, inspect, scan, write, applyOne, sweep, CHANNELS, PAGE_NAME };

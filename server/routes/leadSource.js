@@ -1,12 +1,12 @@
 // Источник лида из WhatsApp (lib/leadSource.js, коды lib/leadCode.js).
 //   GET  /clicks/:sku — нажатия ссылок товара по каналам (все роли админки)
-//   остальное — только владелец: состояние, проверка сделки, запись одной сделки, включение автоматики
+//   остальное — только владелец: состояние, свежие сделки без записи (/scan), проверка сделки, запись одной сделки, включение автоматики
 const express = require('express');
 const { protect, admin, viewer } = require('../middleware/auth');
 const LeadClick = require('../models/LeadClick');
 const LeadDeal = require('../models/LeadDeal');
 const LeadSourceState = require('../models/LeadSourceState');
-const { inspect, applyOne } = require('../lib/leadSource');
+const { inspect, applyOne, scan } = require('../lib/leadSource');
 
 const router = express.Router();
 router.use(protect);
@@ -27,6 +27,11 @@ router.get('/state', async (req, res) => {
 
 router.post('/check', async (req, res) => {
   try { res.json(await inspect(req.body?.deal)); }
+  catch (e) { res.status(400).json({ message: e.message }); }
+});
+
+router.post('/scan', async (req, res) => {
+  try { res.json(await scan({ hours: Math.min(Number(req.body?.hours) || 3, 24) })); }
   catch (e) { res.status(400).json({ message: e.message }); }
 });
 

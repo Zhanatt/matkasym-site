@@ -16,6 +16,7 @@ export default function LeadSourcePanel() {
   const [result, setResult] = useState(null);
   const [busy, setBusy] = useState('');
   const [error, setError] = useState('');
+  const [fresh, setFresh] = useState(null);
 
   const load = () => api.get('/admin/lead-source/state').then(r => setState(r.data)).catch(e => setError(e.response?.data?.message || 'Не удалось загрузить'));
   useEffect(() => { load(); }, []);
@@ -23,6 +24,12 @@ export default function LeadSourcePanel() {
   const run = async (kind) => {
     setError(''); setResult(null); setBusy(kind);
     try { setResult((await api.post(`/admin/lead-source/${kind}`, { deal })).data); load(); }
+    catch (e) { setError(e.response?.data?.message || 'Ошибка'); }
+    finally { setBusy(''); }
+  };
+  const scan = async () => {
+    setError(''); setBusy('scan');
+    try { setFresh((await api.post('/admin/lead-source/scan', { hours: 3 })).data); }
     catch (e) { setError(e.response?.data?.message || 'Ошибка'); }
     finally { setBusy(''); }
   };
@@ -48,6 +55,15 @@ export default function LeadSourcePanel() {
         </span>
         <button style={BTN} disabled={!state || busy} onClick={toggle}>{state?.live ? 'Выключить' : 'Включить'}</button>
         {state?.lastSweep && <span style={{ fontSize: 12, color: '#999' }}>последняя проверка {fmt(state.lastSweep)}{state.lastError ? ` · ${state.lastError}` : ''}</span>}
+      </div>
+
+      <div style={{ marginBottom: 14 }}>
+        <button style={BTN} disabled={!!busy} onClick={scan}>{busy === 'scan' ? 'Читаю чаты…' : 'Сделки WhatsApp за 3 часа'}</button>
+        {fresh && (fresh.length ? fresh.map(f => (
+          <div key={f.dealId} onClick={() => { setDeal(f.dealId); setResult(null); }} style={{ fontSize: 12, color: '#555', padding: '4px 0', borderTop: '1px solid #f1f5f9', cursor: 'pointer' }}>
+            {fmt(f.created)} · сделка {f.dealId} · {STATUS[f.status] || f.status}{f.code ? ` · ${f.code}` : ''}{f.product ? ` · ${f.product}` : ''}{f.error ? ` · ${f.error}` : ''}
+          </div>
+        )) : <div style={{ fontSize: 12, color: '#999', marginTop: 6 }}>За 3 часа сделок WhatsApp нет.</div>)}
       </div>
 
       <div style={{ fontSize: 12, fontWeight: 700, color: '#666', marginBottom: 6 }}>Проверить одну сделку</div>
