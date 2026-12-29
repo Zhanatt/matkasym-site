@@ -71,8 +71,10 @@ ol.ads-list { list-style: decimal; }
 .ads-price span { display: block; font-size: 15px; font-weight: 700; color: #475569; }
 .ads-price b { display: block; font-size: clamp(52px, 11vw, 76px); font-weight: 800; line-height: 1.1; letter-spacing: -.02em; color: #15803d; }
 .ads-price small { color: #64748b; font-size: 13px; }
-.ads-price i, .ads-five i, .ads-dr i { font-style: normal; font-size: .55em; font-weight: 700; letter-spacing: 0; }
+.ads-price i, .ads-five i, .ads-six i, .ads-dr i { font-style: normal; font-size: .55em; font-weight: 700; letter-spacing: 0; }
 .ads-five { grid-template-columns: repeat(5, 1fr); margin-bottom: 8px; }
+.ads-six { grid-template-columns: repeat(6, 1fr); margin-bottom: 8px; }
+.has-other .ads-dh, .has-other .ads-dr { grid-template-columns: minmax(0, 2.3fr) 1.1fr .8fr .8fr 1fr 1fr .7fr 1.3fr; }
 
 .ads-path ol { margin: 0; padding: 0; list-style: none; }
 .ads-path li { padding: 10px 0; }
@@ -130,13 +132,13 @@ button.ads-play { cursor: pointer; }
 .ads-noplay img { max-height: 62%; max-width: 80%; border-radius: 10px; }
 
 @media (max-width: 900px) {
-  .ads-five { grid-template-columns: repeat(2, 1fr); }
+  .ads-five, .ads-six { grid-template-columns: repeat(2, 1fr); }
   .ads-five > :last-child { grid-column: 1 / -1; }
 }
 @media (max-width: 760px) {
   .ads-tile b { font-size: 22px; }
   .ads-dh { display: none; }
-  .ads-dr { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px 8px; }
+  .ads-dr, .has-other .ads-dr { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px 8px; }
   .ads-dn, .ads-sn { grid-column: 1 / -1; }
   .ads-dr > span { text-align: left; }
   .ads-dr > span::before { content: attr(data-t); display: block; font-size: 11.5px; font-weight: 500; line-height: 1.2; color: #64748b; }

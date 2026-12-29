@@ -22,9 +22,10 @@ export default function AdReportMonth({ asOf, auto, months, m, onPick }) {
         <b>{kgs(m.cost)}</b>
         {m.cost == null && <small>Не хватает данных, чтобы посчитать</small>}
       </div>
-      <div className="ads-tiles ads-five">
+      <div className={`ads-tiles ${m.other == null ? 'ads-five' : 'ads-six'}`}>
         <Tile label="Потратили" value={kgs(m.spent)} note={usd(m.usd)} />
-        <Tile blue label="Лиды" value={int(m.leads)} />
+        <Tile blue label="Лиды с таргета" value={int(m.leads)} />
+        {m.other != null && <Tile label="Остальные" value={int(m.other)} note="без рекламы этой страницы" />}
         <Tile label="Обработано" value={int(m.worked)} note={wait > 0 && `${int(wait)} ждут ответа`} />
         <Tile label="Успешка" value={int(m.sold)} />
         <Tile label="Сумма успешки" value={none ? '—' : kgs(m.som)} note={m.noSum > 0 && `у ${int(m.noSum)} сумма не заполнена`} />

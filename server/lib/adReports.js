@@ -132,7 +132,7 @@ function shareOut(whole, parts) {
  * когда клиент написал, поэтому дни складываются в цифры месяца, а ролики — в цифры дня, до сома.
  * Лиды, по которым ролик не виден, идут последней строкой без названия (ad: null).
  */
-function daysOf(days, l, known, spent) {
+function daysOf(days, l, known, spent, other = null) {
   const d = days.filter(r => r.spent_usd || l.some(x => x.date === r.date && x.from === r.ad));   // включена, но не показывалась — не строка
   const dates = [...new Set([...d, ...l].map(r => r.date))].sort(), usdOf = rows => cents(sum(rows, 'spent_usd')), got = l.length > 0;
   const line = (rows, money) => { const n = k => (got ? sum(rows, k) : null), deals = n('deals'); return { spent: money, leads: deals, cost: money && deals ? Math.round(money / deals) : null, worked: got ? deals - n('fresh') : null, sold: n('sold'), som: got ? cents(n('sold_som')) : null, noSum: n('sold_nosum') }; };
@@ -142,7 +142,7 @@ function daysOf(days, l, known, spent) {
     const som = money[i] == null ? names.map(() => null) : shareOut(money[i], names.map(a => usdOf(dd.filter(r => r.ad === a)))), lost = ll.filter(r => !known.has(r.from));
     const ads = names.map((ad, k) => ({ ad, ...line(ll.filter(r => r.from === ad), som[k]) })).sort((a, b) => (b.leads || 0) - (a.leads || 0) || (b.spent || 0) - (a.spent || 0));
     if (lost.length) ads.push({ ad: null, ...line(lost, null) });
-    return { date, open: dd.some(r => r.complete !== 'yes'), ...line(ll, money[i]), ads };
+    return { date, open: dd.some(r => r.complete !== 'yes'), ...line(ll, money[i]), other: other ? sum(other.filter(r => r.date === date), 'deals') : null, ads };
   }).reverse();
 }
 
@@ -151,10 +151,11 @@ const STEPS = { wrote: 'Написали нам', bitrix: 'Попал в Бит�
  * Месяц с 1 числа: расход в сомах, лиды с рекламы, сколько обработано и продано, цена лида и путь клиента.
  * Продажу считаем у того месяца, когда клиент пришёл, а не когда заплатил. Нет таблицы — null, а не ноль.
  */
-function monthsOf({ days, leads = [], months = [], steps = [] }, known) {
+function monthsOf({ days, leads = [], months = [], steps = [], bitrixads = [] }, known) {
+  const others = bitrixads.filter(r => r.kind === NO_AD);   // сделки в воронке направления не с его рекламы
   const keys = [...new Set([...days, ...leads].map(r => r.date.slice(0, 7)))].sort();
   return keys.map(month => {
-    const in_ = r => r.date.startsWith(month), d = days.filter(in_), l = leads.filter(in_), info = months.find(m => m.month === month);
+    const in_ = r => r.date.startsWith(month), d = days.filter(in_), l = leads.filter(in_), o = others.filter(in_), info = months.find(m => m.month === month);
     const sent = steps.filter(s => s.month === month), usd = cents(sum(d, 'spent_usd')), spent = info ? Math.round(usd * info.rate) : null;
     const clicks = has(d, 'wa_clicks') ? sum(d, 'wa_clicks') : null, people = d.length ? sum(d, 'people') : null;
     const got = l.length > 0, n = k => (got ? sum(l, k) : null), all = n('deals'), fresh = n('fresh'), sold = n('sold');
@@ -164,8 +165,8 @@ function monthsOf({ days, leads = [], months = [], steps = [] }, known) {
     if (got) path.push(row('bitrix', all, people == null ? null : people - all), row('worked', all - fresh, fresh), row('sold', sold, n('closed'), { open: n('open') - fresh }));
     return {
       month, from: [...d, ...l].reduce((m, r) => (r.date < m ? r.date : m), `${month}-99`), usd, spent, rate: info?.rate ?? null, rateDate: info?.rate_date || null, note: info?.note || '',
-      leads: all, worked: got ? all - fresh : null, sold, som: n('sold_som') == null ? null : cents(n('sold_som')), noSum: n('sold_nosum'),
-      cost: spent != null && all ? Math.round(spent / all) : null, path, days: daysOf(d, l, known, spent),
+      leads: all, other: bitrixads.length ? sum(o, 'deals') : null, worked: got ? all - fresh : null, sold, som: n('sold_som') == null ? null : cents(n('sold_som')), noSum: n('sold_nosum'),
+      cost: spent != null && all ? Math.round(spent / all) : null, path, days: daysOf(d, l, known, spent, bitrixads.length ? o : null),
     };
   });
 }
@@ -223,7 +224,7 @@ function build({ days, crm, bitrix, bitrixads, result, sales = [], won = [], won
 
   return {
     since: days.reduce((m, d) => (d.date < m ? d.date : m), days[0].date), until: last(days), dealsUntil: last(bitrixads) > stageDate ? last(bitrixads) : stageDate,
-    months: monthsOf({ days, leads, months, steps: byStep }, new Set(names)),
+    months: monthsOf({ days, leads, months, steps: byStep, bitrixads }, new Set(names)),
     // Все успешные сделки направления, с рекламы и без неё; repeat — из них похожие на автоповтор. null — не загружены
     won: won.length ? { note: wonNote, days: won.map(r => ({ date: r.date, sold: r.sold, som: r.sold_som, noSum: r.sold_nosum, repeat: r.repeat || 0, repeatSom: r.repeat_som || 0, note: r.note })) } : null,
     total, sales: result.map(r => ({ from: r.from, ...salesOf([r]) })), lastDay: day(done), today: day(open), split, path, losses: steps.filter(s => !isTodo(s)), todo: steps.filter(isTodo).flatMap(s => s.rows.map(r => r.reason)),
