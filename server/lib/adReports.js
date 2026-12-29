@@ -134,7 +134,8 @@ function shareOut(whole, parts) {
  */
 function daysOf(days, l, known, spent, other = null) {
   const d = days.filter(r => r.spent_usd || l.some(x => x.date === r.date && x.from === r.ad));   // включена, но не показывалась — не строка
-  const dates = [...new Set([...d, ...l].map(r => r.date))].sort(), usdOf = rows => cents(sum(rows, 'spent_usd')), got = l.length > 0;
+  const dates = [...new Set([...d, ...l, ...(other || [])].map(r => r.date))].sort(),   // день только с «остальными» — тоже строка, чтобы дни сходились с месяцем
+    usdOf = rows => cents(sum(rows, 'spent_usd')), got = l.length > 0;
   const line = (rows, money) => { const n = k => (got ? sum(rows, k) : null), deals = n('deals'); return { spent: money, leads: deals, cost: money && deals ? Math.round(money / deals) : null, worked: got ? deals - n('fresh') : null, sold: n('sold'), som: got ? cents(n('sold_som')) : null, noSum: n('sold_nosum') }; };
   const money = spent == null ? dates.map(() => null) : shareOut(spent, dates.map(x => usdOf(d.filter(r => r.date === x))));
   return dates.map((date, i) => {
