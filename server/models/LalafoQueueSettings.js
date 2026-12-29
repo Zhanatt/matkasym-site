@@ -12,6 +12,8 @@ const lalafoQueueSettingsSchema = new mongoose.Schema({
   // auto — нажимает само.
   mode:        { type: String, enum: ['confirm', 'auto'], default: 'confirm' },
   city:        { type: String, default: 'Бишкек' },
+  // Абзац в конце каждого объявления: коротко о компании. Без телефонов и ссылок.
+  adFooter:    { type: String, default: 'Производитель MATKASYM, Бишкек. Собственное производство.' },
   // Лимиты lalafoClub: сколько активных объявлений можно держать в категории.
   // active ведёт владелец (сверяет с кабинетом Лалафо), сайт прибавляет 1 за каждое размещённое.
   limits: [{

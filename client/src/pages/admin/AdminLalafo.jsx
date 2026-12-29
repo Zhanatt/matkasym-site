@@ -293,6 +293,10 @@ function Schedule({ settings, onSaved }) {
         </label>
         <label>Город по умолчанию<input className="llf-input" value={f.city} onChange={e => setF({ ...f, city: e.target.value })} /></label>
       </div>
+      <label>Последний абзац каждого объявления (о компании, без телефонов и ссылок)
+        <textarea className="llf-input" rows={2} value={f.adFooter} onChange={e => setF({ ...f, adFooter: e.target.value })} />
+      </label>
+      <p className="llf-muted">Текст объявления собирается сам: название с ключевыми словами, «Характеристики», «Размеры», описание, «Где подойдёт» и этот абзац. Первую строку Лалафо берёт в заголовок, поэтому она до 70 знаков.</p>
       <button className="llf-btn llf-btn--main" disabled={busy} onClick={save}>Сохранить расписание</button>
     </div>
   );
@@ -300,7 +304,7 @@ function Schedule({ settings, onSaved }) {
 
 const pick = s => ({
   perDay: s.perDay, windowStart: s.windowStart, windowEnd: s.windowEnd,
-  manual: !!s.intervalMin, intervalMin: s.intervalMin || '', mode: s.mode, city: s.city,
+  manual: !!s.intervalMin, intervalMin: s.intervalMin || '', mode: s.mode, city: s.city, adFooter: s.adFooter || '',
 });
 
 /** Лимиты lalafoClub по категориям */

@@ -130,4 +130,4 @@ async function unpublish({ externalId }) {
   return { ok: true };
 }
 
-module.exports = { publish, unpublish, buildItem, PRICE_LABEL };
+module.exports = { publish, unpublish, buildItem, PRICE_LABEL, isPublicSpec };

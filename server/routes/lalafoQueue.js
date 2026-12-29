@@ -13,7 +13,8 @@ const { protect, canExportLalafo } = require('../middleware/auth');
 const Product  = require('../models/Product');
 const Queue    = require('../models/LalafoQueue');
 const Settings = require('../models/LalafoQueueSettings');
-const { buildItem } = require('../lib/publishers/lalafo');
+const { buildItem, isPublicSpec } = require('../lib/publishers/lalafo');
+const { lalafoAdText } = require('../lib/lalafoAdTemplate');
 const S = require('../lib/lalafoSchedule');
 
 const DESCRIPTION_MAX = 6000;     // лимит поля «Описание» на Лалафо
@@ -118,7 +119,7 @@ admin.post('/items', async (req, res) => {
       const category = String(req.body.category || mapped?.category || '').trim();
       added.push(await Queue.create({
         product: p._id, sku: built.sku, title: built.title,
-        description: adText(built), photos: built.photos,
+        description: lalafoAdText(p, { isPublicSpec, footer: s.adFooter }), photos: built.photos,
         price: /^\d+$/.test(built.price) ? +built.price : null,
         category,
         limitGroup: S.limitGroupFor(category, s.limits) || mapped?.limitGroup || '',
@@ -192,6 +193,7 @@ admin.put('/settings', async (req, res) => {
     if (b.mode) s.mode = b.mode === 'auto' ? 'auto' : 'confirm';
     if (b.city != null) s.city = String(b.city).trim() || 'Бишкек';
     if (b.enabled != null) s.enabled = !!b.enabled;
+    if (b.adFooter != null) s.adFooter = String(b.adFooter).replace(/https?:\/\/\S+/g, '').trim().slice(0, 500);
     if (Array.isArray(b.limits)) {
       s.limits = b.limits
         .filter(l => String(l.group || '').trim())
