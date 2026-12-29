@@ -52,7 +52,10 @@ async function inspect(dealId, { b24 = connect() } = {}) {
   if (!deal) throw new Error(`Сделки ${id} нет или к ней нет доступа`);
   const chat = (await readChats(b24, [{ _id: id, created: new Date(deal.DATE_CREATE) }])).get(id);
   const found = codeFromChat(chat);
-  const base = { dealId: id, created: deal.DATE_CREATE, source: deal.SOURCE_ID || '', chatError: chat?.error || '', messages: (chat?.messages || []).length };
+  // Что есть в сделке, если код не нашёлся: виды дел и число комментариев — видно, откуда читать
+  const acts = await b24.one('crm.activity.list', { filter: { OWNER_ID: id, OWNER_TYPE_ID: 2 }, select: ['ID', 'PROVIDER_ID', 'PROVIDER_TYPE_ID'] }).catch(() => []) || [];
+  const kinds = [...new Set(acts.map(x => `${x.PROVIDER_ID}/${x.PROVIDER_TYPE_ID}`))].join(', ');
+  const base = { dealId: id, created: deal.DATE_CREATE, source: deal.SOURCE_ID || '', chatError: chat?.error || '', messages: (chat?.messages || []).length, comments: (chat?.comments || []).length, kinds };
   if (!found) return { ...base, status: 'nocode' };
   if (found.old) return { ...base, status: 'old', found };
   const product = await productOf(found.sku);
