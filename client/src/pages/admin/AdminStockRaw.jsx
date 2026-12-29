@@ -3,7 +3,7 @@ import { Link, Navigate } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
 import { adminStockRaw } from '../../api';
 import './StockFeed.css';
-import './OldPrices.css';
+import './StockRaw.css';
 
 // «Справочник 1С»: весь справочник Matkasym из последней посылки — сырьё, крепёж и товары,
 // с остатком и тремя ценами 1С (server/lib/stockRaw.js). Только смотреть. Видит только владелец.
@@ -43,18 +43,18 @@ function Page() {
       </div>
       {error && <div className="feed-error">{error}</div>}
 
-      <div className="old-tools">
+      <div className="raw-tools">
         <input type="search" value={q} onChange={e => setQ(e.target.value)} placeholder="Название, код или папка" aria-label="Поиск" />
       </div>
 
       {!data && !error && <div className="feed-note">Загружаю…</div>}
       {data && !data.at && <div className="feed-card">Справочник появится после следующей выгрузки из 1С.</div>}
       {data?.at && (
-        <div className="feed-items old-list">
+        <div className="feed-items raw-list">
           {!data.items.length && <div className="feed-item">Ничего не нашлось</div>}
           {data.items.map(r => (
             <div key={`${r.code}|${r.name}`} className="feed-item">
-              <span className="old-name">
+              <span className="raw-name">
                 <b>{r.name}</b>
                 <small>код {r.code || '—'} · {r.folder || 'без папки'}{r.goods ? '' : ' · сырьё/деталь'}</small>
                 <small>Остаток {r.stock} {r.unit} · розн. {som(r.retail)} · опт. {som(r.wholesale)} · дил. {som(r.dealer)}</small>

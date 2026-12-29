@@ -1,0 +1,7 @@
+/* «Справочник 1С Matkasym» */
+.raw-tools { display: flex; gap: 8px; margin: 4px 0 10px; }
+.raw-tools input { flex: 1; min-width: 0; padding: 9px 12px; border-radius: 8px; border: 1.5px solid #e2e8f0; background: #fff; font: inherit; font-size: 16px; }
+.raw-list { background: #fff; margin-top: 12px; }
+.raw-list .feed-item { flex-wrap: nowrap; align-items: flex-start; }
+.raw-name { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.raw-name small { display: block; font-size: 12px; color: #64748b; margin-top: 2px; }
