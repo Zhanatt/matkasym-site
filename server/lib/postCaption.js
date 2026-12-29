@@ -24,11 +24,14 @@ const ORDER_WHATSAPP_SHAAR = digitsOnly(process.env.WHATSAPP_ORDER_PHONE_SHAAR |
 // Трафик HOME из Instagram ведут отдельно от остального: свой номер — это ещё
 // и своя линия в Wazzup, по которой видно, сколько принесли истории и посты.
 const ORDER_WHATSAPP_HOME_INST = digitsOnly(process.env.WHATSAPP_ORDER_PHONE_HOME_INST || '996502902905');
+// KYZMAT (металл и услуги цеха) — свой номер, своя линия Wazzup. Номер дал Жанат 29.12.2026.
+const ORDER_WHATSAPP_KYZMAT = digitsOnly(process.env.WHATSAPP_ORDER_PHONE_KYZMAT || '996505985969');
 
 // Номер по бренду товара и площадке. Бренд может не прийти вовсе (пост «без
 // товара», свободный текст) — тогда общий номер, как было до разделения.
 function orderPhone(p, platform) {
   if (p?.brand === 'matkasym-shaar') return ORDER_WHATSAPP_SHAAR;
+  if (p?.brand === 'matkasym-kyzmat') return ORDER_WHATSAPP_KYZMAT;
   if (platform === 'instagram' && p?.brand === 'matkasym-home') return ORDER_WHATSAPP_HOME_INST;
   return ORDER_WHATSAPP;
 }
@@ -248,13 +251,15 @@ function postTitle(p, lang = 'ru') {
 }
 
 // Текст первого сообщения клиента в WhatsApp: что заказывает + метка площадки.
-function orderMessage(p, lang = DEFAULT_LANG, platform) {
-  return `${phrases(lang).orderText}: ${postTitle(p, lang)}\n\n${trafficTag(platform)}`;
+// code — код источника лида (#H-ST-1234, lib/leadCode.js). Он заменяет метку площадки:
+// по нему Битрикс узнаёт и площадку, и страницу, и товар.
+function orderMessage(p, lang = DEFAULT_LANG, platform, code) {
+  return `${phrases(lang).orderText}: ${postTitle(p, lang)}\n\n${code || trafficTag(platform)}`;
 }
 
 // Ссылка «Заказать товар» — открывает WhatsApp с готовым текстом заказа.
-function whatsappLink(p, lang = DEFAULT_LANG, platform) {
-  return `https://wa.me/${orderPhone(p, platform)}?text=${encodeURIComponent(orderMessage(p, lang, platform))}`;
+function whatsappLink(p, lang = DEFAULT_LANG, platform, code) {
+  return `https://wa.me/${orderPhone(p, platform)}?text=${encodeURIComponent(orderMessage(p, lang, platform, code))}`;
 }
 
 // Площадки, где заказ идёт только через личку: ссылки в посте нет.
@@ -453,4 +458,4 @@ function buildCustomCaption(products, opts = {}) {
   return lines.join('\n');
 }
 
-module.exports = { buildCaption, buildCustomCaption, setWhatsappLink, ctaLine, priceLine, extractNameParams, withTypePrefix, htmlToPlain, formatPhone, visibleLength, postTitle, setLabel, whatsappLink, adaptCaption, DIRECT_ONLY_PLATFORMS, esc, ORDER_WHATSAPP, ORDER_WHATSAPP_SHAAR, ORDER_WHATSAPP_HOME_INST, orderPhone, orderMessage, TRAFFIC_TAGS };
+module.exports = { buildCaption, buildCustomCaption, setWhatsappLink, ctaLine, priceLine, extractNameParams, withTypePrefix, htmlToPlain, formatPhone, visibleLength, postTitle, setLabel, whatsappLink, adaptCaption, DIRECT_ONLY_PLATFORMS, esc, ORDER_WHATSAPP, ORDER_WHATSAPP_SHAAR, ORDER_WHATSAPP_HOME_INST, ORDER_WHATSAPP_KYZMAT, orderPhone, orderMessage, TRAFFIC_TAGS };

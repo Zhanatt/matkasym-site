@@ -8,12 +8,29 @@
 //
 // Метка источника подставляется по площадке (?s=inst|tg|fb), чтобы в WhatsApp
 // было видно, откуда пришёл лид: из истории Instagram или из канала.
+// ?c=st|ad|po|tg|bio — вместо метки код #H-ST-1234 (страница, канал, артикул), нажатия считаются.
 
 const express = require('express');
 const Product = require('../models/Product');
 const Brand   = require('../models/Brand');
 const { whatsappLink, setWhatsappLink, orderPhone } = require('../lib/postCaption');
 const { normLang } = require('../lib/postLang');
+const LeadClick = require('../models/LeadClick');
+const { codeOf, channelOf, CHANNELS } = require('../lib/leadCode');
+
+// Сборщики превью (Instagram подгружает ссылку, чтобы нарисовать стикер) — не люди, нажатием не считаем
+const BOT_RE = /bot|crawl|spider|facebookexternalhit|facebookcatalog|preview|slurp|curl|wget/i;
+const dayKey = (d = new Date()) => new Date(d.getTime() + 6 * 3600 * 1000).toISOString().slice(0, 10);
+
+// Нажатие считаем, но редирект клиента от записи не зависит: ошибка базы не должна мешать написать
+function countClick(req, code, product, channel) {
+  if (BOT_RE.test(req.get('user-agent') || '')) return;
+  const id = code.slice(1);
+  LeadClick.updateOne({ _id: id }, {
+    $inc: { clicks: 1, [`daily.${dayKey()}`]: 1 },
+    $set: { lastClickAt: new Date(), sku: product.sku, page: id[0], channel },
+  }, { upsert: true }).catch(e => console.error('[wa] нажатие не записано:', e.message));
+}
 
 const router = express.Router();
 
@@ -62,6 +79,17 @@ router.get('/:sku', async (req, res) => {
     if (!product) {
       console.warn(`[wa] товар не найден по артикулу «${sku}» — редирект без текста`);
       return res.redirect(302, `https://wa.me/${orderPhone(null, platform)}`);
+    }
+
+    // ?c=st — ссылка с кодом источника (#H-ST-1234): по нему Битрикс узнаёт страницу, канал и товар.
+    // Без c работает как раньше, с меткой площадки: такие ссылки уже стоят в старых постах.
+    const channel = channelOf(req.query.c);
+    if (channel) {
+      const code = codeOf({ brand: product.brand, page: String(req.query.p || '').toUpperCase(), channel, sku: product.sku });
+      if (code) {
+        countClick(req, code, product, channel);
+        return res.redirect(302, whatsappLink(product, lang, CHANNELS[channel].platform, code));
+      }
     }
 
     return res.redirect(302, whatsappLink(product, lang, platform));

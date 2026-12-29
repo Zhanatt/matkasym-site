@@ -37,6 +37,7 @@ app.use('/api/admin/stock-links', require('./routes/stockLinks'));   // карт
 app.use('/api/admin/old-prices', require('./routes/oldPrices'));     // старые цены, которых нет в 1С, только владелец — ДО /api/admin
 app.use('/api/admin/ad-reports', require('./routes/adReports'));     // отчёты по рекламе, владелец и дизайнер — ДО /api/admin
 app.use('/api/admin/video', require('./routes/videoChecklist'));     // чеклист видео, все роли админки — ДО /api/admin
+app.use('/api/admin/lead-source', require('./routes/leadSource')); // источник лида WhatsApp по коду, владелец — ДО /api/admin
 app.use('/api/stock-feed', stockFeed.hook);            // сюда шлёт скрипт с сервера 1С, по ключу
 app.use('/api/site-changes', siteChanges.hook);       // отчёты воркфлоу, по секрету
 app.use('/api/admin',    require('./routes/admin'));
@@ -90,6 +91,8 @@ app.get(['/api/cron/tick', '/api/telegram-queue/tick'], async (req, res) => {
   });
   // «Реклама» догоняет то, что пропустила, пока сайт спал. Ответа не ждём: проход бывает дольше таймаута пинга
   require('./lib/adSync').ping().catch(e => console.error('[adSync] ping failed:', e.message));
+  // Источник лида: код из первого сообщения WhatsApp → в сделку. Работает, только если владелец включил
+  require('./lib/leadSource').sweep().catch(e => console.error('[leadSource] sweep failed:', e.message));
   res.json({ ok: true, shopReplies, feedSilence, stockReminder });
 });
 

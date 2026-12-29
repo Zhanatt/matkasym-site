@@ -1,0 +1,81 @@
+/**
+ * Код источника лида в первом сообщении WhatsApp: #H-ST-1234.
+ *
+ *   H / S / K     — страница: HOME, SHAAR, KYZMAT (по бренду товара)
+ *   ST AD PO TG BIO — канал: сторис, таргет, пост, Telegram, шапка профиля
+ *   1234          — артикул товара на сайте (Product.sku)
+ *
+ * Клиент жмёт ссылку /w/<артикул>?c=st, у него открывается WhatsApp с готовым текстом и этим кодом.
+ * Битрикс получает текст в чат, сайт находит код и пишет в сделку источник и товар (lib/leadSource.js).
+ * Без базы и сети — проверяется `node --test server/tests/leadCode.test.js`.
+ */
+
+const PAGE_BY_BRAND = { 'matkasym-home': 'H', 'matkasym-shaar': 'S', 'matkasym-kyzmat': 'K' };
+const PAGE_NAME = { H: 'HOME', S: 'SHAAR', K: 'KYZMAT' };
+
+// Порядок — порядок кнопок в карточке товара
+const CHANNELS = {
+  ST:  { label: 'Сторис',        source: 'instagram', medium: 'stories',  platform: 'instagram' },
+  AD:  { label: 'Таргет',        source: 'instagram', medium: 'ads',      platform: 'instagram' },
+  PO:  { label: 'Пост',          source: 'instagram', medium: 'post',     platform: 'instagram' },
+  TG:  { label: 'Telegram',      source: 'telegram',  medium: 'post',     platform: 'telegram'  },
+  BIO: { label: 'Шапка профиля', source: 'instagram', medium: 'bio',      platform: 'instagram' },
+};
+
+// Прежние метки ссылок /w/?s=… — товара в них нет, только площадка
+const OLD_TAGS = { '#inst_matrix': 'instagram', '#tg_matrix': 'telegram', '#fb_matrix': 'facebook' };
+
+const pageOf = brand => PAGE_BY_BRAND[brand] || 'H';
+const channelOf = c => { const k = String(c || '').trim().toUpperCase(); return CHANNELS[k] ? k : null; };
+
+/** Артикул в коде: без пробелов и решёток, иначе код не разобрать обратно */
+const cleanSku = sku => String(sku || '').trim().replace(/[\s#]+/g, '');
+
+function codeOf({ brand, page, channel, sku }) {
+  const ch = channelOf(channel), s = cleanSku(sku);
+  if (!ch || !s) return '';
+  return `#${PAGE_NAME[page] ? page : pageOf(brand)}-${ch}-${s}`;
+}
+
+const CODE_RE = /#([HSK])-(ST|AD|PO|TG|BIO)-([^\s#[\]()<>"'«»,;!?]+)/i;
+
+/** Первый код в тексте чата. Точку в конце предложения в артикул не берём. */
+function parseCode(text) {
+  const m = String(text || '').match(CODE_RE);
+  if (!m) {
+    const old = Object.keys(OLD_TAGS).find(t => String(text || '').includes(t));
+    return old ? { old: true, platform: OLD_TAGS[old] } : null;
+  }
+  const page = m[1].toUpperCase(), channel = m[2].toUpperCase(), sku = m[3].replace(/[.:]+$/, '');
+  return { code: `#${page}-${channel}-${sku}`, page, channel, sku };
+}
+
+const FIRST = 5;   // код ищем в первых сообщениях клиента
+
+/** Код из первых сообщений клиента в чате Битрикса. Системные сообщения и ответы менеджера пропускаем. */
+function codeFromChat(chat) {
+  const own = (chat?.messages || []).filter(m => !m.sys).sort((a, b) => a.id - b.id).slice(0, FIRST);
+  let old = null;
+  for (const m of own) {
+    const f = parseCode(m.text);
+    if (f && !f.old) return f;
+    if (f && !old) old = f;
+  }
+  return old;
+}
+
+/** Что пишем в стандартные поля сделки. Поле «Источник» (линия Wazzup) не трогаем: по нему работает «Реклама». */
+function dealFields(found, productName) {
+  const ch = CHANNELS[found.channel];
+  return {
+    UTM_SOURCE:   ch.source,
+    UTM_MEDIUM:   ch.medium,
+    UTM_CAMPAIGN: PAGE_NAME[found.page].toLowerCase(),
+    UTM_CONTENT:  found.sku,
+    SOURCE_DESCRIPTION: `${ch.label} ${PAGE_NAME[found.page]}${productName ? ` · ${productName}` : ''} (${found.code})`,
+  };
+}
+
+const label = found => `${CHANNELS[found.channel].label} ${PAGE_NAME[found.page]}`;
+
+module.exports = { PAGE_BY_BRAND, PAGE_NAME, CHANNELS, OLD_TAGS, pageOf, channelOf, codeOf, parseCode, codeFromChat, dealFields, label, cleanSku };

@@ -1,5 +1,7 @@
 import { useState, useEffect } from 'react';
 import api from '../../api';
+import { useAuth } from '../../context/AuthContext';
+import LeadSourcePanel from '../../components/LeadSourcePanel';
 
 // Короткие ссылки для био Instagram: /go/<имя> засчитывает переход и ведёт дальше.
 // Здесь видно, сколько людей перешло, и можно поменять, куда ссылка ведёт.
@@ -26,6 +28,7 @@ function Stat({ value, label, big }) {
 }
 
 export default function AdminLinks() {
+  const { user } = useAuth();
   const [links,   setLinks]   = useState([]);
   const [loading, setLoading] = useState(true);
   const [error,   setError]   = useState('');
@@ -160,6 +163,7 @@ export default function AdminLinks() {
       ) : (
         <button style={BTN} onClick={() => setDraft({ slug: '', title: '', target: '' })}>+ Добавить ссылку</button>
       ))}
+      {user?.role === 'owner' && <LeadSourcePanel />}
     </div>
   );
 }
