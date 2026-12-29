@@ -259,6 +259,15 @@ export const adminUpdateReceiveAlert    = (id, data) => api.put(`/admin/receive-
 
 // Порядок категорий в сете — настройка витрины, правится из панели сета
 // Выгрузка сета на Лалафо — xlsx приходит файлом, поэтому responseType blob
+// Очередь публикаций на Лалафо (публикует расширение Chrome из lalafo-extension/)
+export const lalafoQueue         = () => api.get('/admin/lalafo-queue');
+export const lalafoQueueProducts = (q) => api.get('/admin/lalafo-queue/products', { params: { q } });
+export const lalafoQueueAdd      = (productIds, category) => api.post('/admin/lalafo-queue/items', { productIds, category });
+export const lalafoQueueEdit     = (id, data) => api.patch(`/admin/lalafo-queue/items/${id}`, data);
+export const lalafoQueueRemove   = (id) => api.delete(`/admin/lalafo-queue/items/${id}`);
+export const lalafoQueueReorder  = (ids) => api.post('/admin/lalafo-queue/reorder', { ids });
+export const lalafoQueueSettings = (data) => api.put('/admin/lalafo-queue/settings', data);
+export const lalafoQueueToken    = () => api.post('/admin/lalafo-queue/token');
 export const socialExportLalafoSet = (brand, set) =>
   api.get('/admin/lalafo/export-set', { params: { brand, set }, responseType: 'blob' });
 

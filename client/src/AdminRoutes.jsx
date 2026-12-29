@@ -36,6 +36,7 @@ import AdminStockLinks    from './pages/admin/AdminStockLinks';
 import AdminVideo         from './pages/admin/AdminVideo';
 import AdminSort          from './pages/admin/AdminSort';
 import AdminAdReports     from './pages/admin/AdminAdReports';
+import AdminLalafo        from './pages/admin/AdminLalafo';
 import AdminShopRequests  from './pages/admin/AdminShopRequests';
 import AdminLinks         from './pages/admin/AdminLinks';
 
@@ -84,6 +85,7 @@ export default function AdminRoutes() {
         <Route path="video" element={<AdminVideo />} />
         <Route path="sort" element={<AdminSort />} />
         <Route path="ads" element={<AdminAdReports />} />
+        <Route path="lalafo" element={<AdminLalafo />} />
         <Route element={<AdminSalesLayout />}>
           <Route path="sales-chart"          element={<AdminSalesChart />} />
           <Route path="sales-chart/:setSlug" element={<AdminSetSalesChart />} />

@@ -1,0 +1,47 @@
+/* «Лалафо»: очередь публикаций. Сделана под телефон */
+.llf-page { max-width: 900px; padding-bottom: 40px; color: #1f2933; font-size: 14.5px; line-height: 1.5; }
+.llf-page h2 { font-size: 17px; font-weight: 800; margin: 0 0 12px; color: #111; }
+.llf-sub { font-size: 14px; margin: 16px 0 6px; color: #475569; }
+.llf-card { background: #fff; border: 1px solid var(--admin-line, #e5e7eb); border-radius: 14px; padding: 16px; margin-bottom: 12px; }
+.llf-muted { color: #64748b; font-size: 13px; }
+.llf-row { display: flex; gap: 10px; align-items: flex-start; margin-top: 8px; }
+.llf-between { justify-content: space-between; align-items: center; }
+.llf-wrap { flex-wrap: wrap; }
+.llf-grow { flex: 1; min-width: 0; }
+.llf-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 10px; margin-bottom: 10px; }
+.llf-page label { display: flex; flex-direction: column; gap: 4px; font-size: 13px; color: #475569; margin-bottom: 8px; }
+.llf-page label.llf-check { flex-direction: row; align-items: center; gap: 8px; }
+.llf-input { width: 100%; box-sizing: border-box; padding: 9px 11px; min-height: 42px; border: 1.5px solid #e2e8f0; border-radius: 10px; font: inherit; color: #111; background: #fff; }
+textarea.llf-input { min-height: 120px; resize: vertical; }
+.llf-num { max-width: 90px; }
+.llf-btn { padding: 9px 15px; min-height: 42px; border-radius: 10px; border: 1.5px solid #e2e8f0; background: #fff; color: #475569; font: inherit; font-weight: 700; cursor: pointer; white-space: nowrap; }
+.llf-btn:disabled { opacity: .5; cursor: default; }
+.llf-btn--main { background: #2d7a3a; border-color: #2d7a3a; color: #fff; }
+.llf-icon { width: 34px; height: 34px; border-radius: 8px; border: 1px solid #e2e8f0; background: #fff; cursor: pointer; font-size: 15px; }
+.llf-actions { display: flex; gap: 4px; flex-wrap: wrap; justify-content: flex-end; max-width: 120px; }
+.llf-on { color: #16a34a; }
+.llf-off { color: #b45309; }
+.llf-error { padding: 12px 14px; border-radius: 10px; background: #fff0f0; border: 1.5px solid #e74c3c; color: #c0392b; font-weight: 600; margin-bottom: 12px; }
+.llf-warn { color: #92400e; background: #fffbeb; border-radius: 10px; padding: 10px 14px; margin: 10px 0 0; }
+.llf-note { white-space: pre-line; background: #f1f5f9; border-radius: 10px; padding: 10px 14px; }
+.llf-rec { background: #f0fdf4; border-radius: 10px; padding: 10px 14px; margin: 0 0 10px; }
+.llf-red { color: #c0392b; }
+.llf-found { max-height: 320px; overflow: auto; border: 1px solid #eef2f6; border-radius: 10px; margin-top: 8px; }
+.llf-found-row { flex-direction: row !important; align-items: center !important; gap: 10px !important; padding: 8px 10px; margin: 0 !important; border-bottom: 1px solid #f1f5f9; cursor: pointer; color: #111 !important; }
+.llf-found-row img, .llf-thumb, .llf-noimg { width: 48px; height: 48px; object-fit: cover; border-radius: 8px; background: #f1f5f9; flex-shrink: 0; display: inline-block; }
+.llf-found-row small { display: block; color: #64748b; }
+.llf-found-row.is-dim { opacity: .5; }
+.llf-item { border-top: 1px solid #f1f5f9; padding: 8px 0; }
+.llf-item:first-of-type { border-top: none; }
+.llf-badge { display: inline-block; font-size: 11.5px; font-weight: 700; padding: 1px 8px; border-radius: 99px; background: #e2e8f0; color: #475569; }
+.llf-badge.is-ok { background: #dcfce7; color: #166534; }
+.llf-badge.is-busy { background: #dbeafe; color: #1e40af; }
+.llf-badge.is-bad { background: #fee2e2; color: #991b1b; }
+.llf-edit { background: #f8fafc; border-radius: 10px; padding: 12px; margin-top: 8px; }
+.llf-table { width: 100%; border-collapse: collapse; margin-bottom: 6px; }
+.llf-table th { text-align: left; font-size: 12px; color: #64748b; font-weight: 600; padding: 4px; }
+.llf-table td { padding: 3px 4px; }
+.llf-token { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.llf-token code { background: #f1f5f9; padding: 8px 10px; border-radius: 8px; word-break: break-all; }
+.llf-token small { flex-basis: 100%; color: #b45309; }
+@media (max-width: 600px) { .llf-table th:nth-child(4), .llf-table td:nth-child(4) { display: none; } }

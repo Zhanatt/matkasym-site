@@ -27,6 +27,8 @@ const NAV_ALL = [
   { to: '/admin/users',     label: 'Пользователи',       icon: '👥', roles: ['owner', 'editor', 'viewer','designer'], badge: 'pending' },
   { to: '/admin/history',     label: 'История',           icon: '📜', roles: ['owner','editor','warehouse','designer'] },
   { to: '/admin/ads',         label: 'Реклама', icon: '📣', roles: AD_REPORT_ROLES },
+  // Очередь публикаций на Лалафо (публикует расширение Chrome). Доступ — как у выгрузки на Лалафо
+  { to: '/admin/lalafo',      label: 'Лалафо', icon: '🟢', roles: ['owner','designer'] },
   { to: '/admin/sales-chart', label: 'Продажи', icon: '📈', roles: ['owner','editor','viewer','designer'] },
 ];
 
@@ -153,6 +155,7 @@ export default function AdminLayout() {
             if (user.role === KONSTRUKTOR) return n.roles.includes(user.role); // у конструктора только каталог, видео и чертежи
             if (n.to === '/admin/buffer-stock') return true;     // обзор буфера виден всем в админке
             if (n.to === '/admin/users' && user.canViewUsers) return true;
+            if (n.to === '/admin/lalafo' && user.canExportLalafo) return true;
             return n.roles.includes(user.role);
           }).map(n => {
             const to = typeof n.to === 'function' ? n.to(user.role) : n.to;

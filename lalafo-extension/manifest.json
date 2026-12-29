@@ -1,0 +1,44 @@
+{
+  "manifest_version": 3,
+  "name": "Маткасым → Лалафо",
+  "version": "1.0.0",
+  "description": "Публикует объявления из очереди сайта Маткасым на lalafo.kg по расписанию.",
+  "permissions": [
+    "alarms",
+    "storage",
+    "tabs",
+    "notifications"
+  ],
+  "host_permissions": [
+    "https://lalafo.kg/*",
+    "https://matkasym-site.onrender.com/*",
+    "https://*.matkasym.com/*",
+    "https://res.cloudinary.com/*"
+  ],
+  "optional_host_permissions": [
+    "https://*/*",
+    "http://localhost/*"
+  ],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "https://lalafo.kg/ad/post*"
+      ],
+      "js": [
+        "content.js"
+      ],
+      "run_at": "document_idle"
+    }
+  ],
+  "action": {
+    "default_title": "Маткасым → Лалафо",
+    "default_popup": "popup.html"
+  },
+  "options_page": "popup.html",
+  "icons": {
+    "128": "icon.png"
+  }
+}

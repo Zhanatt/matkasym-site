@@ -38,6 +38,9 @@ app.use('/api/admin/old-prices', require('./routes/oldPrices'));     // стар
 app.use('/api/admin/ad-reports', require('./routes/adReports'));     // отчёты по рекламе, владелец и дизайнер — ДО /api/admin
 app.use('/api/admin/video', require('./routes/videoChecklist'));     // чеклист видео, все роли админки — ДО /api/admin
 app.use('/api/admin/lead-source', require('./routes/leadSource')); // источник лида WhatsApp по коду, владелец — ДО /api/admin
+const lalafoQueue = require('./routes/lalafoQueue');           // очередь Лалафо: админка — ДО /api/admin
+app.use('/api/admin/lalafo-queue', lalafoQueue.admin);
+app.use('/api/lalafo-ext', lalafoQueue.ext);                      // расширение Chrome, по ключу
 app.use('/api/stock-feed', stockFeed.hook);            // сюда шлёт скрипт с сервера 1С, по ключу
 app.use('/api/site-changes', siteChanges.hook);       // отчёты воркфлоу, по секрету
 app.use('/api/admin',    require('./routes/admin'));
