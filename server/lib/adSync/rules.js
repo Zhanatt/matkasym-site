@@ -12,13 +12,13 @@
 const { bday } = require('./attribute');
 
 const LETTER = { S: 'shaar', H: 'home', K: 'kyzmat' };
-// Воронки Битрикса: main — где направление ведёт новых клиентов, won — где отмечают продажи, read — где читаем чаты
+// Воронки Битрикса: main — воронка «лиды навигаторов» направления, только по ней считаем лиды с рекламы и остальные; won — где отмечают продажи, read — где читаем чаты
 const FUNNELS = {
   shaar:  { main: ['43'], won: ['43', '69'] },
   home:   { main: ['0'], won: ['0', '49', '41', '77', '81'] },
-  kyzmat: { main: ['51', '73'], won: ['51', '73'] },
+  kyzmat: { main: ['51'], won: ['51', '73'] },
 };
-const READ = ['0', '43', '51', '73', '15'];
+const READ = ['0', '43', '51'];   // чаты читаем только в воронках навигаторов
 
 class BadRules extends Error {}
 const low = s => String(s).trim().toLowerCase();

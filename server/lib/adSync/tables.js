@@ -127,7 +127,8 @@ function tables({ rules, picks, units, days, deals, stages = {}, names = {}, rat
   for (const d of leads) d.sale = sold.get(d._id) || null;
 
   for (const [brand, funnel] of Object.entries(FUNNELS)) {
-    const L = LETTERS[brand], mine = leads.filter(d => d.ad[0] === L), from = d => d.ad.slice(2), file = files[brand] || {};
+    // Лиды с рекламы и остальные — только из воронки навигаторов направления (funnel.main). Лид с чужой рекламы там идёт в «остальные», а сделки других воронок не считаем
+    const L = LETTERS[brand], mine = leads.filter(d => d.ad[0] === L && funnel.main.includes(d.cat)), from = d => d.ad.slice(2), file = files[brand] || {};
     const spend = group(days.filter(d => sort.ads.get(d.adId)?.[0] === L && (d.spent || d.people || d.clicks)), d => `${d.date} ${sort.ads.get(d.adId)}`,
       d => ({ date: d.date, ad: sort.ads.get(d.adId).slice(2), people: 0, spent_usd: 0, complete: d.date < today ? 'yes' : 'no', reach: 0, views3s: 0, thruplay: 0, wa_clicks: 0 }),
       (z, d) => { z.people += d.people; z.spent_usd = Math.round((z.spent_usd + d.spent) * 100) / 100; z.reach += d.reach; z.views3s += d.views; z.thruplay += d.thru; z.wa_clicks += d.clicks; }).sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));

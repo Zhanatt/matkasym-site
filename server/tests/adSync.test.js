@@ -137,18 +137,17 @@ const shaar = async () => (await sync.views()).get('shaar')?.view;
 
 bitrix.connect.gap = 0;
 
-test('первый проход собирает страницу: расход, лиды из любой воронки, продажа по телефону, причины', async () => {
+test('первый проход собирает страницу: расход, лиды только из воронки навигаторов, продажа по телефону, причины', async () => {
   await reset(); await sync.tick();
   const s = await sync.status(true);
   assert.deepEqual([s.on, s.bitrix.ok, s.meta.ok, s.setup.bitrix.left, s.setup.fresh, s.setup.rate.rate], [true, true, true, 0, [], 70.5]);
   const v = await shaar(), m = v.months.reduce((a, x) => ({ usd: a.usd + x.usd, leads: a.leads + (x.leads || 0), worked: a.worked + (x.worked || 0), sold: a.sold + (x.sold || 0), som: a.som + (x.som || 0) }), { usd: 0, leads: 0, worked: 0, sold: 0, som: 0 });
-  assert.deepEqual(m, { usd: 3.5, leads: 4, worked: 2, sold: 1, som: 1500 }, 'сделка 4 из чужой воронки — тоже лид, продажа 9 нашлась по телефону сделки 2');
+  assert.deepEqual(m, { usd: 3.5, leads: 3, worked: 2, sold: 1, som: 1500 }, 'сделка 4 в воронке HOME — не лид SHAAR, продажа 9 нашлась по телефону сделки 2');
   assert.deepEqual([v.total.people, v.total.clicks, v.ads.length, v.ads[0].title, v.ads[0].active, v.ads[0].thru], [5, 21, 1, 'Лейка садовая', true, 12]);
   assert.deepEqual(v.won.days.map(d => [d.sold, d.som]), [[1, 1500]]);
   assert.deepEqual(v.stages.list, [{ stage: 'Новое обращение', deals: 2 }, { stage: 'В работе', deals: 1 }]);
   assert.deepEqual(v.sources.other.map(x => x.from), ['Звонки и сделки, заведённые вручную']);
   assert.ok(v.losses.some(l => l.rows.some(r => r.reason === 'Клиент перестал отвечать.' && r.n === 1)));
-  assert.match(v.months.map(x => x.path.find(p => p.key === 'worked')?.why).join(), /попали в чужую воронку/);
   const all = JSON.stringify([...Object.values(models)].map(t => [...t.rows.values()]));
   assert.ok(!/Имя Клиента|700123456|996|Сколько стоит лейка"|Здравствуйте|sekret|vydumannyj/.test(all.replace(/"rules":"(?:[^"\\]|\\.)*"/, '')), 'ни имён, ни телефонов, ни переписки, ни ключей в базе');
 });
@@ -160,7 +159,7 @@ test('дальше читаем только новое: старые чаты �
   Object.assign(world.deals[0], { STAGE_ID: 'C43:WORK', DATE_MODIFY: new Date().toISOString() });
   world.calls = []; await sync.tick();
   const v = await shaar();
-  assert.deepEqual([v.total.deals, v.stages.list], [5, [{ stage: 'Новое обращение', deals: 2 }, { stage: 'В работе', deals: 2 }]]);
+  assert.deepEqual([v.total.deals, v.stages.list], [4, [{ stage: 'Новое обращение', deals: 2 }, { stage: 'В работе', deals: 2 }]]);
   assert.equal(+read(), +was); assert.ok(world.calls.length <= 7, `запросов ${world.calls.length}`);
   world.calls = []; await sync.tick(); assert.equal(world.calls.length, 0, 'рано — не спрашиваем');
 });
