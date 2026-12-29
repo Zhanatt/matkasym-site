@@ -25,7 +25,7 @@ const models = {
     StockFeedRun: { find: () => q(JSON.parse(JSON.stringify(runs)).map(r => ({ ...r, createdAt: new Date(r.createdAt) }))), countDocuments: async f => (f['prices.status'] ? 3 : 1) },
   },
   '../models/StockBackup': { find: () => q([]), exists: async () => false },
-  "../models/StockDirectory": {},   '../models/Product': {}, '../models/StockLog': {}, '../models/PriceLog': {}, '../models/OldPrice': {}, '../models/StockReview': {},
+  "../models/StockDirectory": {}, "../models/StockRaw": {},   '../models/Product': {}, '../models/StockLog': {}, '../models/PriceLog': {}, '../models/OldPrice': {}, '../models/StockReview': {},
   './media': {}, './telegram': {}, './shopNotify': {},
 };
 const load = Module._load;

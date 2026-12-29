@@ -424,3 +424,24 @@ test('прайс Excel: немного пропавших убираем, неп
   const db = many(50);
   assert.equal(excelClears(db, 'makein', 'retail', new Set()).clear.length, 0, 'у SHAAR чужой прайс ничего не чистит');
 });
+
+test('справочник 1С: сырьё без карточки хранится с остатком и тремя ценами, карточки не трогает; цены не пришли — остаются прошлые', async () => {
+  const s = await stand(db());
+  const w = w1();
+  w.items.push({ code: 'Ш1', name: 'Шпингалет 80 мм', path: ['3 СЫРЬЕ И МАТЕРИАЛЫ', 'Фурнитура'], qty: { [RAW]: 120 }, price: { [T.retail]: 50, [T.wholesale]: 40, [T.dealer]: 35 } });
+  const before = JSON.stringify(s.state.db);
+  await s.exchange(w);
+  assert.equal(JSON.stringify(s.state.db), before, 'карточки сайта целы');
+  const one = name => s.state.raw.matkasym.items.find(i => i.name === name);
+  assert.deepEqual([one('Шпингалет 80 мм').stock, one('Шпингалет 80 мм').retail, one('Шпингалет 80 мм').wholesale, one('Шпингалет 80 мм').dealer, one('Шпингалет 80 мм').goods], [120, 50, 40, 35, false]);
+  assert.equal(one('Сырьё').retail, 7);
+  assert.equal(one('Урна F1').wholesale, 12000);
+
+  const bad = w1();
+  bad.items.push({ ...w.items.at(-1), qty: { [RAW]: 100 } });
+  bad.prices = { ...bad.prices, denied: true };
+  await s.exchange(bad);
+  assert.equal(one('Шпингалет 80 мм').stock, 100, 'остаток новый');
+  assert.equal(one('Шпингалет 80 мм').retail, 50, 'цена прошлая');
+  assert.ok(s.state.raw.matkasym.pricesNote);
+});

@@ -1,0 +1,74 @@
+/**
+ * Справочник 1С целиком, с остатками и ценами: сырьё, крепёж, комплектующие и товары.
+ * Сайт остальное отбрасывает (lib/stockDirectory.js, lib/feedPrices.js берут только своё), а отделу
+ * разработки нужно и сырьё. Пока только база Matkasym. На карточки, остатки и цены сайта отсюда
+ * ничего не пишется, ошибка здесь посылке не мешает.
+ *
+ *   stock       — сумма по всем складам посылки (9 ГП, ГП Шаар, склад сырья), минус считаем нулём
+ *   byWarehouse — остаток по каждому складу, в порядке warehouses
+ *   goods       — товар ли это для раздела «Связи с 1С» (не сырьё, не услуга, не деталь)
+ *   retail, wholesale, dealer — цены 1С в сомах, 0 — цены этого типа нет
+ */
+const StockRaw = require('../models/StockRaw');
+const { NOT_GOODS, PART_NAME } = require('./stockDirectory');
+
+const RAW_BASES = ['matkasym'];
+const KEYS = ['retail', 'wholesale', 'dealer'];        // порядок цен в строке посылки: [номер товара, розн., опт., дилер.]
+const r2 = n => Math.round(n * 100) / 100;
+
+/** Строки справочника. prices — { номер товара: [розн., опт., дилер.] } или null, если цены не взяли */
+function toRows(batch, prices, old) {
+  const was = new Map((old || []).map(i => [`${i.code}|${i.name}`, i]));
+  return batch.items.map(([code, name, folder, qty, unit], i) => {
+    const path = folder >= 0 ? batch.folders[folder] : [];
+    const row = {
+      code: code.trim(), name: name.trim(), folder: path.join(' / '), unit: String(unit || '').trim(),
+      stock: r2(qty.reduce((n, q) => n + Math.max(0, q), 0)), byWarehouse: qty.map(r2),
+      goods: !(PART_NAME.test(name) || path.some(f => NOT_GOODS.test(f))),
+    };
+    const p = prices ? prices[i] || [0, 0, 0] : KEYS.map(k => was.get(`${row.code}|${row.name}`)?.[k] || 0);
+    KEYS.forEach((k, at) => { row[k] = p[at]; });
+    return row;
+  });
+}
+
+/** Цены посылки по номеру строки. Испорчены или не все — null: оставим прошлые */
+function pricesOf(raw, count) {
+  if (!raw || raw.error || !Array.isArray(raw.rows) || !Array.isArray(raw.types)) return null;
+  const ok = raw.rows.every(r => Array.isArray(r) && r.length === 4 && Number.isInteger(r[0]) && r[0] >= 0 && r[0] < count
+    && r.slice(1).every(n => Number.isFinite(n) && n >= 0));
+  if (!ok) return null;
+  const out = {};
+  for (const r of raw.rows) out[r[0]] = r.slice(1).map(r2);
+  return out;
+}
+
+/** batch — разобранная посылка, raw — её цены как прислал скрипт */
+async function save(batch, raw) {
+  if (!RAW_BASES.includes(batch.base)) return null;
+  const prices = pricesOf(raw, batch.items.length);
+  const old = prices ? null : await StockRaw.findOne({ base: batch.base }).lean();
+  const now = new Date();
+  const set = {
+    at: now, readAt: batch.readAt || null, warehouses: batch.warehouses, items: toRows(batch, prices, old?.items),
+    pricesAt: prices ? now : old?.pricesAt || null,
+    pricesNote: prices ? '' : raw?.error ? String(raw.error).slice(0, 300) : raw ? 'Цены в посылке испорчены.' : 'Скрипт 1С не прислал цены.',
+  };
+  await StockRaw.updateOne({ base: batch.base }, { $set: set }, { upsert: true });
+  return set;
+}
+
+const words = q => String(q || '').toLowerCase().replace(/ё/g, 'е').split(/\s+/).filter(Boolean);
+const flat  = s => String(s || '').toLowerCase().replace(/ё/g, 'е');
+
+/** Поиск по названию, коду или папке. → { at, pricesAt, pricesNote, warehouses, total, items } */
+async function search(q, { base = 'matkasym', limit = 50 } = {}) {
+  const d = await StockRaw.findOne({ base }).lean();
+  if (!d) return { at: null, pricesAt: null, pricesNote: '', warehouses: [], total: 0, items: [] };
+  const list = words(q);
+  const found = d.items.filter(i => list.every(w => flat(`${i.name} ${i.code} ${i.folder}`).includes(w)));
+  return { at: d.at, readAt: d.readAt, pricesAt: d.pricesAt, pricesNote: d.pricesNote, warehouses: d.warehouses,
+    total: found.length, items: found.slice(0, Math.min(Math.max(1, Number(limit) || 50), 500)) };
+}
+
+module.exports = { RAW_BASES, save, search, toRows, pricesOf };

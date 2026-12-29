@@ -32,6 +32,7 @@ import AdminRequestsLayout from './pages/admin/AdminRequestsLayout';
 import AdminReceiveAlerts from './pages/admin/AdminReceiveAlerts';
 import AdminStockFeed     from './pages/admin/AdminStockFeed';
 import AdminOldPrices     from './pages/admin/AdminOldPrices';
+import AdminStockRaw      from './pages/admin/AdminStockRaw';
 import AdminStockLinks    from './pages/admin/AdminStockLinks';
 import AdminVideo         from './pages/admin/AdminVideo';
 import AdminSort          from './pages/admin/AdminSort';
@@ -81,6 +82,7 @@ export default function AdminRoutes() {
         <Route path="links" element={<AdminLinks />} />
         <Route path="stock-feed" element={<AdminStockFeed />} />
         <Route path="old-prices" element={<AdminOldPrices />} />
+        <Route path="stock-raw" element={<AdminStockRaw />} />
         <Route path="stock-links" element={<AdminStockLinks />} />
         <Route path="video" element={<AdminVideo />} />
         <Route path="sort" element={<AdminSort />} />

@@ -139,6 +139,8 @@ function makeStand(db, libDir = path.join(__dirname, '../lib'), { withFeed = fal
     stubs['../models/StockFeed'] = feedModels(state);
     state.directory = {};
     stubs['../models/StockDirectory'] = { updateOne: async (f, u) => { state.directory[f.base] = clone(u.$set); }, findOne: f => ({ lean: async () => clone(state.directory[f.base]) }) };
+    state.raw = {};
+    stubs['../models/StockRaw'] = { updateOne: async (f, u) => { state.raw[f.base] = clone(u.$set); }, findOne: f => ({ lean: async () => clone(state.raw[f.base]) }) };
     state.priceLogs = [];
     stubs['../models/OldPrice'] = oldPriceModel(state);
     stubs['../models/PriceLog'] = {
@@ -160,6 +162,7 @@ function makeStand(db, libDir = path.join(__dirname, '../lib'), { withFeed = fal
   const pricesFile = path.join(libDir, 'feedPrices.js');
   if (withFeed) delete require.cache[require.resolve(pricesFile)];
   if (withFeed) delete require.cache[require.resolve(path.join(libDir, 'stockDirectory.js'))];
+  if (withFeed) delete require.cache[require.resolve(path.join(libDir, 'stockRaw.js'))];
   if (withFeed) delete require.cache[require.resolve(path.join(libDir, 'oldPrices.js'))];
   const feed = withFeed ? wrap(() => require(feedFile)) : null;
   const prices = withFeed ? wrap(() => require(pricesFile)) : null;

@@ -30,4 +30,4 @@ function toItems(batch) {
 
 const save = batch => StockDirectory.updateOne({ base: batch.base }, { $set: { at: new Date(), items: toItems(batch) } }, { upsert: true });
 
-module.exports = { save, toItems };
+module.exports = { save, toItems, NOT_GOODS, PART_NAME };

@@ -34,7 +34,8 @@ const stockFeed = require('./routes/stockFeed');       // остатки, кот
 app.use('/api/admin/stock-feed', stockFeed.admin);
 app.use('/api/admin/product-sort', require('./routes/productSort')); // товары по сетам и категориям — ДО /api/admin
 app.use('/api/admin/stock-links', require('./routes/stockLinks'));   // карточки и товары 1С — тоже ДО /api/admin
-app.use('/api/admin/old-prices', require('./routes/oldPrices'));     // старые цены, которых нет в 1С, только владелец — ДО /api/admin
+app.use('/api/admin/old-prices', require('./routes/oldPrices'));
+app.use('/api/admin/stock-raw', require('./routes/stockRaw'));       // весь справочник 1С с ценами, сырьё тоже, только владелец — ДО /api/admin     // старые цены, которых нет в 1С, только владелец — ДО /api/admin
 app.use('/api/admin/ad-reports', require('./routes/adReports'));     // отчёты по рекламе, владелец и дизайнер — ДО /api/admin
 app.use('/api/admin/video', require('./routes/videoChecklist'));     // чеклист видео, все роли админки — ДО /api/admin
 app.use('/api/admin/lead-source', require('./routes/leadSource')); // источник лида WhatsApp по коду, владелец — ДО /api/admin

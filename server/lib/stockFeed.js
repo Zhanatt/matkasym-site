@@ -19,6 +19,7 @@ const { keyOfName } = require('./tubes');
 const { parsePrices, handlePrices, describePrices, dropOldUndo } = require('./feedPrices');
 const { withDrafts } = require('./drafts');
 const stockDirectory = require('./stockDirectory');
+const stockRaw = require('./stockRaw');
 const { StockFeed, StockFeedRun } = require('../models/StockFeed');
 const Product     = require('../models/Product');
 const StockBackup = require('../models/StockBackup');
@@ -88,7 +89,7 @@ function parseBatch(raw, base) {
   const by = new Date(at.length ? b.awaitBy : NaN), wait = by - Date.now();
   const readAt = new Date(b.readAt);
   return {
-    ...b, totals, every, at, awaitBy: wait > -3600e3 && wait < 3 * 86400e3 ? by : null, prices: parsePrices(b.prices, b.items, base), readAt: isNaN(readAt) ? null : readAt,
+    ...b, rawPrices: b.prices, totals, every, at, awaitBy: wait > -3600e3 && wait < 3 * 86400e3 ? by : null, prices: parsePrices(b.prices, b.items, base), readAt: isNaN(readAt) ? null : readAt,
     stocked: b.items.filter(i => i[3].some(q => q > 0)).length,
   };
 }
@@ -242,6 +243,8 @@ async function handle(feed, raw, dryRun) {
 
   // Весь список товаров — разделу «Связи с 1С»: дальше строки с нулём отсеются. Остаткам его ошибка не мешает
   if (!dryRun && BASES[base].matchBy !== 'tube') await stockDirectory.save(batch).catch(e => console.error('[stockDirectory]', e.message));
+  // Весь справочник с ценами, сырьё тоже — для отдела разработки (lib/stockRaw.js). На посылку не влияет
+  if (!dryRun && BASES[base].matchBy !== 'tube') await stockRaw.save(batch, batch.rawPrices).catch(e => console.error('[stockRaw]', e.message));
 
   const cards = await Product.find({ isKit: { $ne: true } }, '_id stockByBase codeByBase').lean();
   const owned = new Set(cards.map(p => String(p.codeByBase?.[base] || '').trim()).filter(Boolean));
