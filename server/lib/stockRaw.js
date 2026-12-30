@@ -8,6 +8,7 @@
  *   byWarehouse — остаток по каждому складу, в порядке warehouses
  *   goods       — товар ли это для раздела «Связи с 1С» (не сырьё, не услуга, не деталь)
  *   retail, wholesale, dealer — цены 1С в сомах, 0 — цены этого типа нет
+ *   other       — остальные типы цен того же регистра 1С (закупочная и др.), в порядке otherTypes; нет ни одной — поля нет
  */
 const StockRaw = require('../models/StockRaw');
 const { NOT_GOODS, PART_NAME } = require('./stockDirectory');
@@ -16,8 +17,9 @@ const RAW_BASES = ['matkasym'];
 const KEYS = ['retail', 'wholesale', 'dealer'];        // порядок цен в строке посылки: [номер товара, розн., опт., дилер.]
 const r2 = n => Math.round(n * 100) / 100;
 
-/** Строки справочника. prices — { номер товара: [розн., опт., дилер.] } или null, если цены не взяли */
-function toRows(batch, prices, old) {
+/** Строки справочника. prices — { номер товара: [розн., опт., дилер.] } или null, если цены не взяли;
+ *  other — { types, prices: { номер товара: [цены] } } или null: тогда остальные цены прошлые */
+function toRows(batch, prices, old, other) {
   const was = new Map((old || []).map(i => [`${i.code}|${i.name}`, i]));
   return batch.items.map(([code, name, folder, qty, unit], i) => {
     const path = folder >= 0 ? batch.folders[folder] : [];
@@ -28,6 +30,8 @@ function toRows(batch, prices, old) {
     };
     const p = prices ? prices[i] || [0, 0, 0] : KEYS.map(k => was.get(`${row.code}|${row.name}`)?.[k] || 0);
     KEYS.forEach((k, at) => { row[k] = p[at]; });
+    const o = other ? other.prices[i] : was.get(`${row.code}|${row.name}`)?.other;
+    if (o?.some(n => n > 0)) row.other = o;
     return row;
   });
 }
@@ -43,14 +47,33 @@ function pricesOf(raw, count) {
   return out;
 }
 
-/** batch — разобранная посылка, raw — её цены как прислал скрипт */
-async function save(batch, raw) {
+/** Остальные типы цен посылки. Испорчены или не пришли (старый скрипт) — null: оставим прошлые */
+function otherOf(raw, count) {
+  if (!raw || raw.error || !Array.isArray(raw.types) || !Array.isArray(raw.rows) || raw.types.length > 50) return null;
+  const n = raw.types.length;
+  const okTypes = raw.types.every(t => t && typeof t.name === 'string' && t.name.trim());
+  const okRows = raw.rows.every(r => Array.isArray(r) && r.length === n + 1 && Number.isInteger(r[0]) && r[0] >= 0 && r[0] < count
+    && r.slice(1).every(x => Number.isFinite(x) && x >= 0));
+  if (!okTypes || !okRows) return null;
+  const prices = {};
+  for (const r of raw.rows) prices[r[0]] = r.slice(1).map(r2);
+  const types = raw.types.map(t => ({ name: t.name.trim().slice(0, 100), currency: String(t.currency || '').trim().slice(0, 30),
+    som: t.som !== 0 && t.som !== false, count: Number.isInteger(t.count) ? t.count : 0 }));
+  return { types, prices };
+}
+
+/** batch — разобранная посылка, raw — её цены как прислал скрипт, rawOther — остальные типы цен */
+async function save(batch, raw, rawOther) {
   if (!RAW_BASES.includes(batch.base)) return null;
   const prices = pricesOf(raw, batch.items.length);
-  const old = prices ? null : await StockRaw.findOne({ base: batch.base }).lean();
+  const other = otherOf(rawOther, batch.items.length);
+  const old = prices && other ? null : await StockRaw.findOne({ base: batch.base }).lean();
   const now = new Date();
   const set = {
-    at: now, readAt: batch.readAt || null, warehouses: batch.warehouses, items: toRows(batch, prices, old?.items),
+    at: now, readAt: batch.readAt || null, warehouses: batch.warehouses,
+    items: toRows(batch, prices, old?.items, other),
+    otherTypes: other ? other.types : old?.otherTypes || [],
+    otherNote: other ? '' : rawOther?.error ? String(rawOther.error).slice(0, 300) : rawOther ? 'Другие цены в посылке испорчены.' : 'Скрипт 1С старый, другие типы цен не прислал.',
     pricesAt: prices ? now : old?.pricesAt || null,
     pricesNote: prices ? '' : raw?.error ? String(raw.error).slice(0, 300) : raw ? 'Цены в посылке испорчены.' : 'Скрипт 1С не прислал цены.',
   };
@@ -64,11 +87,11 @@ const flat  = s => String(s || '').toLowerCase().replace(/ё/g, 'е');
 /** Поиск по названию, коду или папке. → { at, pricesAt, pricesNote, warehouses, total, items } */
 async function search(q, { base = 'matkasym', limit = 50 } = {}) {
   const d = await StockRaw.findOne({ base }).lean();
-  if (!d) return { at: null, pricesAt: null, pricesNote: '', warehouses: [], total: 0, items: [] };
+  if (!d) return { at: null, pricesAt: null, pricesNote: '', otherTypes: [], otherNote: '', warehouses: [], total: 0, items: [] };
   const list = words(q);
   const found = d.items.filter(i => list.every(w => flat(`${i.name} ${i.code} ${i.folder}`).includes(w)));
-  return { at: d.at, readAt: d.readAt, pricesAt: d.pricesAt, pricesNote: d.pricesNote, warehouses: d.warehouses,
+  return { at: d.at, readAt: d.readAt, pricesAt: d.pricesAt, pricesNote: d.pricesNote, otherTypes: d.otherTypes || [], otherNote: d.otherNote || '', warehouses: d.warehouses,
     total: found.length, items: found.slice(0, Math.min(Math.max(1, Number(limit) || 50), 500)) };
 }
 
-module.exports = { RAW_BASES, save, search, toRows, pricesOf };
+module.exports = { RAW_BASES, save, search, toRows, pricesOf, otherOf };
