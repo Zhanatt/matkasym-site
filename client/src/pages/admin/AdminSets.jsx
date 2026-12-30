@@ -1273,6 +1273,18 @@ function getPrice(product, mode) {
 // Пустая цена: владельцу на её месте старая, остальным прочерк. Казахстан со своими ценами, там старых нет
 function Price({ product, mode, country, short }) {
   const price = getPrice(product, mode);
+  // Акция, как на странице товара: сверху мелко зачёркнутая старая, под ней розничная — белым жирным на красной плашке
+  if (mode === 'retail' && country !== 'KZ' && price > 0 && product.priceStrike > price) return (
+    <span style={{ display: 'inline-flex', flexDirection: 'column', alignItems: 'flex-start', verticalAlign: 'middle' }}>
+      <span style={{ fontSize: short ? 10 : 11, fontWeight: 700, color: '#4d4d4d', textDecoration: 'line-through', lineHeight: 1.2 }}>
+        {fmtPrice(product.priceStrike, country)}
+      </span>
+      <span style={{ marginTop: 2, background: '#e10523', color: '#fff', fontWeight: 800, lineHeight: 1.1,
+        padding: short ? '1px 6px' : '3px 8px', borderRadius: 5, whiteSpace: 'nowrap' }}>
+        {fmtPrice(price, country)}
+      </span>
+    </span>
+  );
   return price > 0 || country === 'KZ' ? fmtPrice(price, country) : <OldPrice id={product._id} type={mode} short={short} otherwise="—" />;
 }
 function getPriceLabel(mode) {

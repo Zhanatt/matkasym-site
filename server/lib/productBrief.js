@@ -5,9 +5,10 @@ const Product = require('../models/Product');
 // Список сета рисует карточку: фото, название, цену, остаток и пару характеристик.
 // Полный товар — описание, вся галерея, ТЗ, цены по базам — весит вчетверо больше
 // и нужен только в самой карточке, а её открывают по клику и грузят отдельно.
+// priceStrike — зачёркнутая старая цена: список сета рисует её над ценой, как страница товара (задача №43).
 const BRIEF_FIELDS = [
   'name', 'fullName', 'sku', 'brand', 'set', 'setLevel', 'color', 'category', 'dimensions', 'unit',
-  'price', 'priceWholesale', 'priceDealer', 'priceCost', 'costCurrency', 'priceUndefined', 'currency',
+  'price', 'priceWholesale', 'priceDealer', 'priceStrike', 'priceCost', 'costCurrency', 'priceUndefined', 'currency',
   'stock', 'stockByBase', 'inBase', 'inStock', 'stockStatus', 'bufferStock',
   'isOnOrder', 'inTransit', 'inTransitQty', 'pendingReceive', 'pendingReceiveQty',
   'productStatus', 'isKit', 'kitType', 'kitParts', 'isSupplied', 'supplier', 'maker', 'hideInPdf', 'separateCard','pdfGroup', 'pdfVariant', 'pdfSeries', 'pdfNote', 'pdfRange', 'pdfOrder', 'pdfPage', 'pdfRangeExtra', 'isNew', 'hasVideo',
