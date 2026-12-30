@@ -89,10 +89,11 @@ const BLOCKS = {
 };
 
 // ── Данные ─────────────────────────────────────────────────────────────────
+const { saleTag, wasText, SALE_CSS } = require('../lib/catalogLayout');
 const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 const money = n => n > 0 ? `${n.toLocaleString('ru-RU').replace(/ |,/g, ' ')} сом` : 'индивидуальный';
 const priceText = m => `${m.from && m.price ? 'от ' : ''}${money(m.price)}`;
-const tag = n => `<span class="tag">${money(n)}</span>`;
+const tag = (n, was) => (was > n && n > 0 ? saleTag(n, was) : `<span class="tag">${money(n)}</span>`);
 const dimRows = d => [['Ширина', d[0]], ['Глубина', d[1]], ['Высота', d[2]]].filter(([, v]) => v).map(([k, v]) => [k, `${v} см`]);
 
 // ── Вёрстка ────────────────────────────────────────────────────────────────
@@ -113,7 +114,7 @@ function modelCol(m) {
     <div class="m-photo dim" data-w="${d[0] || ''}" data-d="${d[1] || ''}" data-h="${d[2] || ''}"${m.hs ? ` data-g="${m.g}" data-hs="${m.hs}"` : ''}><img src="${cut(m.photo, 900)}" alt=""></div>
     <div class="m-name">${esc(m.v)}</div>
     <div class="m-desc">${esc(m.desc)}</div>
-    <div class="m-prices"><div class="m-pr"><span>Цена</span>${tag(m.price)}</div></div>
+    <div class="m-prices"><div class="m-pr"><span>Цена</span>${tag(m.price, m.was)}</div></div>
   </div>`;
 }
 const block = b => `<article class="series${b.fixed ? ' series--fixed' : ''}"${b.photoH ? ` style="--ph:${b.photoH}mm"` : ''}>${head(b)}<div class="mdls" style="--n:${b.items.length}">${b.items.map(modelCol).join('')}</div></article>`;
@@ -190,6 +191,9 @@ window.addEventListener('load', () => {
 
 const CSS = `
 ${FONT_CSS}
+${SALE_CSS}
+/* колонки и таблицы узкие — цена по акции крупнее обычной, но не во весь размер */
+.tag.tag--sale { font-size:11pt; padding:1.6mm 2.4mm; }
 @page { size: A4; margin: 0; }
 * { box-sizing: border-box; margin: 0; padding: 0; }
 :root { --ink:#000; --text:#4d4d4d; --mute:#7d96a0; --metal:#7d96a0; --line:#dfe5e7; --red:#e10523; --pad:16mm; }
@@ -362,7 +366,7 @@ h2 { font-family:Montserrat, Helvetica, sans-serif; font-weight:600; font-size:1
   for (const [k, p] of Object.entries(P)) {
     const d = byId[p.id]; if (!d) throw new Error('нет товара ' + p.v);
     if (!d.images?.length) throw new Error('нет фото ' + p.v);
-    M[k] = { ...p, key: k, photo: p.photo || d.images[0], price: p.price ?? (d.price || 0), doc: d };
+    M[k] = { ...p, key: k, photo: p.photo || d.images[0], price: p.price ?? (d.price || 0), was: d.priceStrike || 0, doc: d };
   }
   // 30.11.2026: у Seyil, Skeit Park и FAN главное фото — 3D-рендер в R2 (Cloudinary отключён, R2 не трансформирует).
   // Белые поля и тень обрезаем локально (порог 60), в HTML — путь от файла страницы. cut/room такие пути не меняют
@@ -462,7 +466,7 @@ h2 { font-family:Montserrat, Helvetica, sans-serif; font-weight:600; font-size:1
   const rowsHtml = (items, n = items.length) => `<div class="rows" style="grid-template-rows:repeat(${n}, minmax(0,1fr))">${items.map(m => `<article class="row">
       <div class="row-photo dim" data-w="${m.dims[0] || ''}" data-d="${m.dims[1] || ''}" data-h="${m.dims[2] || ''}"><img src="${cut(m.photo, 1400)}" alt=""></div>
       <div class="row-text"><h3 class="kb-h">${esc(m.v)}</h3><p class="m-desc">${esc(m.desc)}</p>
-        <dl class="dl">${dimText(m.dims)}<dt>Цена</dt><dd>${tag(m.price)}</dd></dl></div>
+        <dl class="dl">${dimText(m.dims)}<dt>Цена</dt><dd>${tag(m.price, m.was)}</dd></dl></div>
     </article>`).join('')}</div>`;
   const headOf = b => `<div class="s-head"><div><div class="s-kind">${esc(b.kind)}</div><h2>${esc(b.name)}</h2></div><p class="s-lead">${esc(b.lead)}</p></div>`;
   // 5. Со спинкой: Seyil, JYLUU, Yngai
@@ -477,7 +481,7 @@ h2 { font-family:Montserrat, Helvetica, sans-serif; font-weight:600; font-size:1
       <div class="ail-text">
         <div><div class="s-kind">Круглая скамейка</div><h2>Ailana</h2></div>
         <p class="s-lead">Скамейка по кругу вокруг дерева или клумбы: деревянная спинка в центре, сиденье по всей окружности.</p>
-        <dl class="dl"><dt>Диаметр</dt><dd>300 см</dd><dt>Высота</dt><dd>80 см</dd><dt>Цена</dt><dd>${tag(ail.price)}</dd></dl>
+        <dl class="dl"><dt>Диаметр</dt><dd>300 см</dd><dt>Высота</dt><dd>80 см</dd><dt>Цена</dt><dd>${tag(ail.price, ail.was)}</dd></dl>
       </div>
     </article>`));
   // 8. С навесом — строками
@@ -489,7 +493,7 @@ h2 { font-family:Montserrat, Helvetica, sans-serif; font-weight:600; font-size:1
       <div class="ail-text">
         <div><div class="s-kind">Скамейка с навесом</div><h2>ES ALUU</h2></div>
         <p class="s-lead">${esc(es.desc)}: тень летом и укрытие от дождя.</p>
-        <dl class="dl">${dimText(es.dims)}<dt>Цена</dt><dd>${tag(es.price)}</dd></dl>
+        <dl class="dl">${dimText(es.dims)}<dt>Цена</dt><dd>${tag(es.price, es.was)}</dd></dl>
       </div>
     </article>`));
   // 8. Освещение: три высоких фонаря, каждый во всю высоту колонки (просил пользователь 31.10.2026;
@@ -513,7 +517,7 @@ h2 { font-family:Montserrat, Helvetica, sans-serif; font-weight:600; font-size:1
     <div class="lamps" style="gap:${GAP}mm">${lamps.map(({ m, r }) => `<div class="lamp" style="width:${(r * LH).toFixed(1)}mm">
       <div class="lamp-img" style="height:${LH.toFixed(1)}mm"><img src="${lampUrl(m)}" alt=""></div>
       <div class="m-name">${esc(m.v)}</div><div class="m-desc">${esc([hText(m), m.desc].filter(Boolean).join(' · '))}</div>
-      <div class="lamp-price">${tag(m.price)}</div></div>`).join('')}</div>`));
+      <div class="lamp-price">${tag(m.price, m.was)}</div></div>`).join('')}</div>`));
   };
   await lampPage(B.light, true);
   await lampPage(B.light2, false); // 30.11.2026: новые модели — свой лист
@@ -525,7 +529,7 @@ h2 { font-family:Montserrat, Helvetica, sans-serif; font-weight:600; font-size:1
     <div class="nm">
       <div class="nm-photo"><img src="${cut(nm.photo, 1400)}" alt=""></div>
       <div class="nm-side">
-        <dl class="dl"><dt>Высота</dt><dd>80 см</dd><dt>Сечение</dt><dd>20 × 20 см</dd><dt>Корпус</dt><dd>металл</dd><dt>Цена</dt><dd>${tag(nm.price)}</dd></dl>
+        <dl class="dl"><dt>Высота</dt><dd>80 см</dd><dt>Сечение</dt><dd>20 × 20 см</dd><dt>Корпус</dt><dd>металл</dd><dt>Цена</dt><dd>${tag(nm.price, nm.was)}</dd></dl>
         <div class="nm-room"><img src="${room(pic('nurjolMini', 1), 1200)}" alt=""></div>
       </div>
     </div>`));
