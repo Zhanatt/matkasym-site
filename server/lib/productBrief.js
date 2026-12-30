@@ -40,4 +40,23 @@ async function attachKitPrices(products) {
   });
 }
 
-module.exports = { BRIEF_FIELDS, attachKitPrices };
+// Плашка размера на фото карточки (client/src/utils/cardSize.mjs) читает размер и
+// объём из характеристик, а в кратком списке их только две первые — «Габариты»
+// восьмой строкой до карточки не доходили, и плашки не было (ARCHA, 30.12.2026).
+// Поэтому краткому товару добавляем sizeSpecs — только характеристики с размером
+// и объёмом. Ключ тот же, что SIZE_SPEC_KEY в cardSize.mjs (тест cardSize.test.js сверяет).
+const SIZE_SPEC_KEY = /габарит|размер|высот|глубин|объ[её]м|вместимост|отделени|секци/i;
+async function attachSizeSpecs(products) {
+  if (!products.length) return;
+  const full = await Product.find({ _id: { $in: products.map(p => p._id) } }).select('specs').lean();
+  const byId = new Map(full.map(d => [String(d._id), d.specs || []]));
+  products.forEach(p => {
+    const own = new Set((p.specs || []).map(s => s.key));
+    const extra = (byId.get(String(p._id)) || [])
+      .filter(s => SIZE_SPEC_KEY.test(s?.key || '') && String(s?.value ?? '').trim() && !own.has(s.key))
+      .map(s => ({ key: s.key, value: s.value }));
+    if (extra.length) p.sizeSpecs = extra;
+  });
+}
+
+module.exports = { BRIEF_FIELDS, attachKitPrices, attachSizeSpecs, SIZE_SPEC_KEY };

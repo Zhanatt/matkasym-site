@@ -40,7 +40,7 @@ const { excelClears, findPrice, priceUpdate, showcaseField } = require('../lib/p
 const oldPrices = require('../lib/oldPrices');
 const { setMatch, viewForSet, SET_VIEW_FIELDS } = require('../lib/setView');
 const { attachUrnVolume } = require('../lib/urnVolume');
-const { BRIEF_FIELDS, attachKitPrices } = require('../lib/productBrief');
+const { BRIEF_FIELDS, attachKitPrices, attachSizeSpecs } = require('../lib/productBrief');
 const { resolveFile } = require('../lib/catalogFiles');
 const { canSeeBases, hideBases, dropBases } = require('../lib/baseFields');
 const { COST_LABEL, keepCost } = require('../lib/purchasePrice');
@@ -336,6 +336,8 @@ router.get('/products', async (req, res) => {
     ]);
     // Объём урн — для плашки на фото; в brief-выборке нет нужных характеристик
     if (brief === '1') await attachUrnVolume(products);
+    // Размер для плашки на фото: в кратком товаре только две характеристики
+    if (brief === '1') await attachSizeSpecs(products);
     if (brief === '1') {
       await attachKitPrices(products);
       // Состав нужен был только для суммы: без populate это голые id, а карточка
@@ -533,6 +535,25 @@ router.post('/products/pdf-details', async (req, res) => {
     const ids = (req.body?.ids || []).filter(id => mongoose.Types.ObjectId.isValid(id)).slice(0, 2000);
     const products = await Product.find({ _id: { $in: ids } }).select('specs images').slice('images', 6).lean();
     res.json({ products });
+  } catch (e) {
+    res.status(500).json({ error: mongoErr(e) });
+  }
+});
+
+// GET /admin/products/size-gaps — товары, у которых на фото карточки не будет
+// плашки: ни размера, ни объёма нигде в данных (габариты, характеристики, название).
+// Считает та же функция, что рисует плашку (client/src/utils/cardSize.mjs). Только владелец.
+router.get('/products/size-gaps', async (req, res) => {
+  if (!isOwner(req.user)) return res.status(403).json({ error: 'Только владелец' });
+  try {
+    const { badgeOf } = await import('../../client/src/utils/cardSize.mjs');
+    const list = await Product.find({ productStatus: { $ne: 'kit_part' }, category: { $ne: 'kit-part' }, pendingReceive: { $ne: true } })
+      .select('name fullName sku brand set category dimensions specs productStatus').lean();
+    const gaps = list.filter(p => !badgeOf(p)).map(p => ({
+      _id: p._id, name: p.fullName || p.name, sku: p.sku || '', brand: p.brand || '', set: p.set || '',
+      category: p.category || '', status: p.productStatus || '',
+    }));
+    res.json({ total: list.length, withoutBadge: gaps.length, products: gaps });
   } catch (e) {
     res.status(500).json({ error: mongoErr(e) });
   }

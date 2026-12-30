@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { useAuth } from '../context/AuthContext';
+import { cardBadge } from '../utils/cardSize.mjs';
 
 export const STATUS_BADGE = {
   for_sale:       null,
@@ -49,134 +50,22 @@ export function SupplierBadge({ product, size = 'normal' }) {
   );
 }
 
-// Размер стеллажа или шкафа поверх фото, в правом нижнем углу — как значок IKEA
-// сверху. Стеллажи ADIK одной серии на снимках не отличить (A3 и A5 — только
-// высотой), шкафы AICHUROK — тоже, без размера на карточке их путают.
-const SHELVING  = /стеллаж|adik/i;
-const CABINET   = /шкаф|тумб|kiyimbox|постамат/i;
-const NOT_WHOLE = /рама|ножк|каркас|кронштейн|электрощит/i;   // детали, а не изделие
-const SIZE_IN_NAME = /(\d+(?:[.,]\d+)?)\s*[xх×*]\s*(\d+(?:[.,]\d+)?)(?:\s*[xх×*]\s*(\d+(?:[.,]\d+)?))?/i;
-const AXIS = { h: 'h', w: 'w', d: 'd', в: 'h', ш: 'w', г: 'd' };
+// Плашка размера (у урн — объёма) в правом нижнем углу фото. Вся логика —
+// в utils/cardSize.mjs, общая для всех страниц и для теста server/tests/cardSize.test.js.
+export { shelvingSize, homeSize, variantRowSize } from '../utils/cardSize.mjs';
 
-// «H1850*W900*D400» → [900, 400, 1850]: ширина × глубина × высота, как у стеллажей.
-// Буква оси должна стоять перед числом вплотную: «ШПК-310» — не ширина.
-function sizeParts(str) {
-  const ax = {};
-  for (const m of String(str).matchAll(/(?:^|[^a-zа-яё])([hwdвшг])\s*(\d{2,5})/gi)) ax[AXIS[m[1].toLowerCase()]] = +m[2];
-  if (ax.h && ax.w) return [ax.w, ax.d, ax.h].filter(Boolean);
-  const m = String(str).match(SIZE_IN_NAME);
-  const parts = m ? [m[1], m[2], m[3]].filter(Boolean).map(v => +String(v).replace(',', '.')) : null;
-  // «H1031×460×620» — буквой подписана одна высота, и она первая: переносим её в конец
-  if (parts?.length === 3 && ax.h && parts[0] === ax.h) return [parts[1], parts[2], parts[0]];
-  return parts;
-}
-
-export function shelvingSize(product) {
-  const name = product?.fullName || product?.name || '';
-  const cat  = product?.category || '';
-  const fits = (SHELVING.test(name) || /^adik/i.test(cat) || CABINET.test(name) || /шкаф|тумб/i.test(cat))
-            && !NOT_WHOLE.test(name) && !/электрощит/i.test(cat);
-  if (!fits) return '';
-  // Габариты карточки, а если их не завели — из названия («Шкаф 2300х500х385»)
-  const parts = sizeParts(product.dimensions || '') || sizeParts(name);
-  if (!parts) return '';
-  // Шкафы заведены в миллиметрах, стеллажи — в сантиметрах; на плашке всё в см.
-  // Больше пяти метров — это склеенные цифры («1859х900500»), такое не показываем.
-  const max = Math.max(...parts);
-  if (max > 5000) return '';
-  const cm = max >= 300 ? parts.map(v => Math.round(v / 10)) : parts;
-  return cm.join('×');
-}
-
-// Размер для любого товара HOME — так же плашкой на фото, как у стеллажей:
-// габариты карточки, иначе характеристика «Габариты/Размер», иначе размер из
-// названия («Коврик 60*90»). Миллиметры («мм» или числа от 300) — в сантиметры.
-// Свободный текст («выс. 12 см, Ø 6,5 см») показываем как есть, если он короткий.
-const fmtNum = v => String(Math.round(v * 10) / 10).replace('.', ',');
-function toCm(parts, text) {
-  const max = Math.max(...parts);
-  if (max > 5000) return '';
-  const mm = /мм|mm/i.test(text) || max >= 300;
-  return (mm ? parts.map(v => Math.round(v / 10)) : parts).map(fmtNum).join('×');
-}
-export function homeSize(product) {
-  if (product?.brand !== 'matkasym-home') return '';
-  const dims = String(product.dimensions || '').trim();
-  const specVal = (product.specs || []).find(s => /габарит|размер/i.test(s?.key || '') && !/упаков/i.test(s?.key || ''))?.value || '';
-  for (const src of [dims, specVal]) {
-    const parts = sizeParts(src);
-    if (parts && parts.length >= 2) return { text: toCm(parts, src), cm: true };
-  }
-  if (dims && dims.length <= 24) return { text: dims, cm: false };
-  // Стремянки: габаритов нет, но в характеристиках есть «Высота» и «Глубина (разнос опор)»
-  if (/стремянк/i.test(`${product.name || ''} ${product.category || ''}`)) {
-    const num = re => {
-      const v = (product.specs || []).find(s => re.test(s?.key || ''))?.value;
-      const m = String(v ?? '').match(/\d+(?:[.,]\d+)?/);
-      return m ? +m[0].replace(',', '.') : null;
-    };
-    const h = num(/высот/i), d = num(/глубин/i);
-    if (h && d) return { text: [d, h].map(fmtNum).join('×'), cm: true };
-  }
-  const nameParts = sizeParts(product.name || '');
-  if (nameParts && nameParts.length >= 2) return { text: toCm(nameParts, product.name), cm: true };
-  return '';
-}
-
-// Плашка в правом нижнем углу фото: у стеллажей — размер, у урн и баков — объём
-// (у сортировочных общий, по всем секциям). Объём считает сервер — поле volume.
-// variants — все товары склеенной карточки: если размеры у них разные (коврики
-// 60*90, 50*80, 90*90), плашку не показываем — размеры и так видны строками снизу.
-const sizeKey = p => shelvingSize(p) || homeSize(p)?.text || '';
-
-// Размер варианта для строки под карточкой, когда плашку спрятали: у вариантов
-// размеры разные, а строки различаются только цветом (гладильные доски ECO —
-// белая 104×34×78, чёрная 103×31×80) — иначе размер не виден нигде.
-// Размер уже есть в подписи строки («60*90») — не дублируем.
-const HAS_SIZE = /\d\s*[xх×*]\s*\d/i;
-export function variantRowSize(product, variants, label) {
-  if (!variants || variants.length < 2 || new Set(variants.map(sizeKey)).size < 2) return '';
-  if (HAS_SIZE.test(String(label || ''))) return '';
-  const shelf = shelvingSize(product);
-  if (shelf) return `${shelf} см`;
-  const home = homeSize(product);
-  if (!home || !home.text) return '';
-  return home.cm ? `${home.text} см` : home.text;
-}
-
-export function SizeBadge({ product, variants = null }) {
-  if (variants && variants.length > 1 && new Set(variants.map(sizeKey)).size > 1) return null;
-  const size = shelvingSize(product);
-  if (!size && product?.volume) {
-    return (
-      <div title="Объём" style={{
-        background: 'rgba(255,255,255,.92)', color: '#1c1e21', borderRadius: 6, padding: '3px 7px',
-        fontSize: 11, fontWeight: 700, whiteSpace: 'nowrap', boxShadow: '0 1px 4px rgba(0,0,0,.15)',
-      }}>
-        {product.volume}
-      </div>
-    );
-  }
-  const home = !size && !product?.volume ? homeSize(product) : '';
-  if (home && home.text) {
-    return (
-      <div title="Габариты" style={{
-        background: 'rgba(255,255,255,.92)', color: '#1c1e21', borderRadius: 6, padding: '3px 7px',
-        fontSize: 11, fontWeight: 700, letterSpacing: .2, whiteSpace: 'nowrap',
-        boxShadow: '0 1px 4px rgba(0,0,0,.15)',
-      }}>
-        {home.text}{home.cm && <span style={{ fontWeight: 500, color: '#6b7280' }}> см</span>}
-      </div>
-    );
-  }
-  if (!size) return null;
+// product — главный товар карточки, variants — все товары склеенной карточки,
+// cover — товар, чьё фото стоит на карточке (если отличается от product).
+export function SizeBadge({ product, variants = null, cover = null }) {
+  const b = cardBadge(product, variants, cover);
+  if (!b) return null;
   return (
-    <div title="Габариты, см" style={{
+    <div title={b.kind === 'volume' ? 'Объём' : 'Габариты'} style={{
       background: 'rgba(255,255,255,.92)', color: '#1c1e21', borderRadius: 6, padding: '3px 7px',
       fontSize: 11, fontWeight: 700, letterSpacing: .2, whiteSpace: 'nowrap',
       boxShadow: '0 1px 4px rgba(0,0,0,.15)',
     }}>
-      {size} <span style={{ fontWeight: 500, color: '#6b7280' }}>см</span>
+      {b.text}{b.unit && <span style={{ fontWeight: 500, color: '#6b7280' }}> {b.unit}</span>}
     </div>
   );
 }

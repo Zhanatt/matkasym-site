@@ -2938,7 +2938,7 @@ function SetCatalogPanel({ brandKey, setSlug, onClose, accentOverride, titleOver
                             <div style={{ position: 'absolute', bottom: 6, right: 6 }}>
                               {/* Сравниваем размеры только у видимых вариантов: распроданный вариант
                                   с другими габаритами прятал плашку, а в строках размера не было */}
-                              <SizeBadge product={primary} variants={inStockVariants} />
+                              <SizeBadge product={primary} variants={inStockVariants} cover={cover} />
                             </div>
                           </div>
                           <div style={{ padding: '10px 11px' }}>
@@ -3032,7 +3032,7 @@ function SetCatalogPanel({ brandKey, setSlug, onClose, accentOverride, titleOver
                       )}
                       {/* Размер стеллажа — снизу справа, как значок IKEA сверху */}
                       <div style={{ position: 'absolute', bottom: 6, right: 6 }}>
-                        <SizeBadge product={primary} variants={variants} />
+                        <SizeBadge product={primary} variants={variants} cover={cover} />
                       </div>
                     </div>
                     <div style={{ padding: '10px 11px' }}>
@@ -3129,7 +3129,7 @@ function SetCatalogPanel({ brandKey, setSlug, onClose, accentOverride, titleOver
                         )}
                         {/* Размер стеллажа — снизу справа, как значок IKEA сверху */}
                         <div style={{ position: 'absolute', bottom: 6, right: 6 }}>
-                          <SizeBadge product={primary} variants={variants} />
+                          <SizeBadge product={primary} variants={variants} cover={cover} />
                         </div>
                       </div>
                       <div style={{ padding: '10px 11px' }}>

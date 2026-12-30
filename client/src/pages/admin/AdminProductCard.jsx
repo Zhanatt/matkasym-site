@@ -1,7 +1,7 @@
 import { cloudinaryOpt } from '../../utils/drive';
 import { signOf } from '../../utils/price';
 import OldPrice from '../../components/OldPrice';
-import { SupplierBadge, StatusBadge, ProductImageBadges } from '../../components/ProductBadges';
+import { SupplierBadge, StatusBadge, ProductImageBadges, SizeBadge } from '../../components/ProductBadges';
 
 const NO_PHOTO = '/logos/no-photo.png';
 
@@ -100,6 +100,10 @@ export default function AdminProductCard({ product, priceMode = 'retail', accent
             {product.sku}
           </div>
         )}
+        {/* Размер (у урн — объём), как в каталоге сета */}
+        <div style={{ position: 'absolute', bottom: 6, right: 6 }}>
+          <SizeBadge product={product} />
+        </div>
       </div>
       <div style={{ padding: '10px 11px' }}>
         <div style={{ fontSize: 12, fontWeight: 600, color: '#111', lineHeight: 1.3,
