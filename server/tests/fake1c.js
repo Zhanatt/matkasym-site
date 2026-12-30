@@ -41,13 +41,18 @@ function answerPhotos(world, text, params) {
   const p = world.photos;
   if (!p) return null;
   const list = new RegExp(`^ВЫБРАТЬ Тов\\.Наименование, Тов\\.${p.field} ИЗ Справочник\\.Номенклатура КАК Тов ГДЕ НЕ Тов\\.ЭтоГруппа И НЕ Тов\\.ПометкаУдаления И НЕ Тов\\.${p.field} = ЗНАЧЕНИЕ\\(${p.catalog.replace('.', '\\.')}\\.ПустаяСсылка\\)$`);
-  if (list.test(text)) return world.items.filter(it => p.files[it.name] && !it.deleted).map(it => [it.name, { file: it.name }]);
+  if (list.test(text)) return world.items.filter(it => p.files[it.name] && !it.deleted).map(it => {
+    const f = p.files[it.name], obj = { 'Хранилище': { 'Получить': () => ({ kind: 'Картинка', 'Формат': () => ({ name: f.ext.toUpperCase() }), 'ПолучитьДвоичныеДанные': () => blob(f, world.store) }) } };
+    return [it.name, { file: it.name, ...(p.old === 'object' ? { 'ПолучитьОбъект': () => obj } : {}) }];
+  });
   const f = params['Файл'] && p.files[params['Файл'].file];
   if (text === `ВЫБРАТЬ Ф.Расширение, Ф.ТипХраненияФайла ИЗ ${p.catalog} КАК Ф ГДЕ Ф.Ссылка = &Файл`) return [[f.ext, { name: 'ВИнформационнойБазе' }]];
   if (p.reg && text === `ВЫБРАТЬ Р.ДвоичныеДанныеФайла ИЗ РегистрСведений.${p.reg} КАК Р ГДЕ Р.Файл = &Файл`) return [[{ 'Получить': () => ({ kind: 'Двоичные данные', ...blob(f, world.store) }) }]];
   if (p.old && text === `ВЫБРАТЬ Ф.ВидДанных ИЗ ${p.catalog} КАК Ф ГДЕ Ф.Ссылка = &Файл`) return [[{ name: 'Изображение' }]];
+  // old: 'object' — запросом хранилище не открывается, только через объект (так бывает у 1С по COM)
+  const pic = () => ({ kind: 'Картинка', 'Формат': () => ({ name: f.ext.toUpperCase() }), 'ПолучитьДвоичныеДанные': () => blob(f, world.store) });
   if (p.old && text === `ВЫБРАТЬ Ф.Хранилище ИЗ ${p.catalog} КАК Ф ГДЕ Ф.Ссылка = &Файл`)
-    return [[{ 'Получить': () => ({ kind: 'Картинка', 'Формат': () => ({ name: f.ext.toUpperCase() }), 'ПолучитьДвоичныеДанные': () => blob(f, world.store) }) }]];
+    return [[p.old === 'object' ? { 'Получить': () => { throw new Error('Неверный тип значения'); } } : { 'Получить': pic }]];
   if (text === `ВЫБРАТЬ Ф.Расширение, КОЛИЧЕСТВО(*), КОЛИЧЕСТВО(РАЗЛИЧНЫЕ Ф.ВладелецФайла) ИЗ Справочник.НоменклатураПрисоединенныеФайлы КАК Ф ГДЕ НЕ Ф.ПометкаУдаления СГРУППИРОВАТЬ ПО Ф.Расширение`)
     return p.attached || [];
   return null;

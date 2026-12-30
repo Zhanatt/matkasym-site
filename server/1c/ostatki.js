@@ -862,25 +862,55 @@ function txt(ib, v) { return typeof v === 'number' || typeof v === 'string' ? St
 
 var PHOTO_SAMPLE = DIR + 'foto-proba';    // + расширение: первая картинка, чтобы увидеть её глазами
 
+/** Вызвать метод COM-объекта; не вышло — null и строка в log. Свойство без вызова у 1С проверять нельзя: падает */
+function tryCall(log, what, fn) {
+  try { var v = fn(); if (v === null || v === undefined) log.push(what + ': пусто'); return v === undefined ? null : v; }
+  catch (e) { log.push(what + ': ' + (trim(e.description || e.message) || 'ошибка').slice(0, 80)); return null; }
+}
+
+/** Байты в файл через Base64: последний способ, если Записать() у 1С не сработал */
+function saveBase64(text, path) {
+  var el = new ActiveXObject('Msxml2.DOMDocument.6.0')['createElement']('b');
+  el.dataType = 'bin.base64';
+  el.text = text;
+  var st = new ActiveXObject('ADODB.Stream');
+  st.Type = 1; st.Open(); st.Write(el.nodeTypedValue); st.SaveToFile(path, 2); st.Close();
+}
+
 /**
- * Что лежит в хранилище: { size, ext, data, kind }. В старых конфигурациях (УТ 10, БП 2.0) там Картинка,
- * байты у неё — ПолучитьДвоичныеДанные(); в новых — сразу ДвоичныеДанные. null — пусто.
+ * Что лежит в хранилище и как достать байты. Перебирает все способы за один прогон: в старых
+ * конфигурациях (УТ 10, БП 2.0) в ХранилищеЗначения лежит Картинка, в новых — ДвоичныеДанные.
+ * → { size, ext, saved, log }; size null — не достали, в log — что пробовали
  */
-function blobInfo(ib, v) {
-  if (v === null || v === undefined) return null;
-  var d = v, kind = '';
-  try { if (v['Получить']) d = v['Получить'](); } catch (e) {}
-  if (d === null || d === undefined) return null;
-  try { kind = trim(ib['String'](ib['ТипЗнч'](d))); } catch (e) {}
-  var ext = '';
-  try {
-    if (d['ПолучитьДвоичныеДанные']) {
-      try { var f = trim(ib['String'](d['Формат']())); ext = /png/i.test(f) ? 'png' : /gif/i.test(f) ? 'gif' : /bmp/i.test(f) ? 'bmp' : /jpe?g/i.test(f) ? 'jpg' : ''; } catch (e2) {}
-      d = d['ПолучитьДвоичныеДанные']();
+function blobInfo(ib, v, path) {
+  var log = [], out = { size: null, ext: '', saved: '', log: log };
+  if (v === null || v === undefined) { log.push('пусто'); return out; }
+  var got = tryCall(log, 'Получить()', function () { return v['Получить'](); });
+  var cands = got !== null ? [got, v] : [v];
+  for (var i = 0; i < cands.length && out.size === null; i++) {
+    var c = cands[i], dd = null, pic = null;
+    var kind = tryCall(log, 'ТипЗнч', function () { return trim(ib['String'](ib['ТипЗнч'](c))); });
+    if (kind) log.push('тип ' + kind);
+    // Картинка → ДвоичныеДанные
+    var bin = tryCall(log, 'ПолучитьДвоичныеДанные()', function () { return c['ПолучитьДвоичныеДанные'](); });
+    if (bin !== null) { pic = c; dd = bin; }
+    else if (tryCall(log, 'Размер()', function () { return c['Размер'](); }) !== null) dd = c;
+    if (!dd) continue;
+    out.size = Number(tryCall(log, 'Размер байтов', function () { return dd['Размер'](); })) || null;
+    if (pic) {
+      var f = tryCall(log, 'Формат()', function () { return trim(ib['String'](pic['Формат']())); }) || '';
+      out.ext = /png/i.test(f) ? 'png' : /gif/i.test(f) ? 'gif' : /bmp/i.test(f) ? 'bmp' : /jpe?g/i.test(f) ? 'jpg' : /tif/i.test(f) ? 'tif' : /emf|wmf/i.test(f) ? 'emf' : '';
     }
-    if (d && d['Размер']) return { size: Number(d['Размер']()), ext: ext, data: d, kind: kind };
-  } catch (e) {}
-  return { size: null, kind: kind || 'неизвестно что' };
+    if (!path) break;
+    var file = path + '.' + (out.ext || 'jpg');
+    if (tryCall(log, 'Записать()', function () { dd['Записать'](file); return 1; })) out.saved = file;
+    else if (pic && tryCall(log, 'Картинка.Записать()', function () { pic['Записать'](file); return 1; })) out.saved = file;
+    else {
+      var b64 = tryCall(log, 'Base64Строка()', function () { return String(ib['Base64Строка'](dd)); });
+      if (b64 && tryCall(log, 'запись Base64', function () { saveBase64(b64, file); return 1; })) out.saved = file;
+    }
+  }
+  return out;
 }
 
 /** Где лежат байты одной картинки и читаются ли. ref — справочник файлов { name, meta }, value — ссылка на файл */
@@ -893,13 +923,23 @@ function photoProbe(ib, ref, value) {
   each(['Расширение', 'ТипХраненияФайла', 'ВидДанных'], function (n) { if (attrs[n]) { cols.push(n); sel.push('Ф.' + n); } });
   if (cols.length) query(ib, 'ВЫБРАТЬ ' + sel.join(', ') + ' ИЗ ' + ref.name + ' КАК Ф ГДЕ Ф.Ссылка = &Файл', { 'Файл': value },
     function (r) { each(cols, function (n, i) { info.push((n === 'Расширение' ? 'формат ' : n === 'ВидДанных' ? 'вид ' : 'хранение ') + txt(ib, r(i))); }); });
-  // УТ 10, БП 2.0: байты прямо в справочнике
+  // УТ 10, БП 2.0: байты прямо в справочнике. Читаем тремя путями: запросом, через ссылку, через объект
   each(stores, function (n) {
-    if (got && got.size) return;
-    query(ib, 'ВЫБРАТЬ Ф.' + n + ' ИЗ ' + ref.name + ' КАК Ф ГДЕ Ф.Ссылка = &Файл', { 'Файл': value }, function (r) {
-      var b = blobInfo(ib, r(0));
-      inside.push(n + ': ' + (b ? b.kind + (b.size ? ', ' + Math.round(b.size / 1024) + ' КБ' : '') : 'пусто'));
-      if (b && b.size) got = b;
+    if (got) return;
+    var tries = [];
+    query(ib, 'ВЫБРАТЬ Ф.' + n + ' ИЗ ' + ref.name + ' КАК Ф ГДЕ Ф.Ссылка = &Файл', { 'Файл': value }, function (r) { tries.push(['запрос', r(0)]); });
+    var viaRef = [];
+    var a = tryCall(viaRef, 'ссылка.' + n, function () { return value[n]; });
+    if (a !== null) tries.push(['ссылка', a]);
+    var obj = tryCall(viaRef, 'ПолучитьОбъект()', function () { return value['ПолучитьОбъект'](); });
+    var b = obj !== null ? tryCall(viaRef, 'объект.' + n, function () { return obj[n]; }) : null;
+    if (b !== null) tries.push(['объект', b]);
+    if (viaRef.length) inside.push(viaRef.join('; '));
+    each(tries, function (t) {
+      if (got) return;
+      var r = blobInfo(ib, t[1], PHOTO_SAMPLE);
+      inside.push(n + ' (' + t[0] + '): ' + r.log.join('; '));
+      if (r.size) got = r;
     });
   });
   // БП 3.0: байты в регистре сведений «файл → двоичные данные»
@@ -911,18 +951,16 @@ function photoProbe(ib, ref, value) {
     eachMeta(reg['Ресурсы'], function (f) { if (!res && /двоичн|хранилищ/i.test(f['Имя'])) res = String(f['Имя']); });
     if (!res) return;
     query(ib, 'ВЫБРАТЬ Р.' + res + ' ИЗ РегистрСведений.' + reg['Имя'] + ' КАК Р ГДЕ Р.' + dim + ' = &Файл', { 'Файл': value }, function (r) {
-      var b = blobInfo(ib, r(0));
-      if (b && b.size) { got = b; info.push('лежит в регистре ' + reg['Имя']); }
+      var b = blobInfo(ib, r(0), PHOTO_SAMPLE);
+      if (b.size) { got = b; info.push('лежит в регистре ' + reg['Имя']); }
     });
   });
   if (!got) {
-    info.push('байты первой картинки не нашёл. ' + (inside.length ? 'В полях: ' + inside.join('; ') : 'Поля справочника: ' + all.join(', ')));
+    info.push('байты первой картинки не нашёл. ' + (inside.length ? 'Пробовал: ' + inside.join(' | ') : 'Поля справочника: ' + all.join(', ')));
     return info.join(', ');
   }
-  var line = 'первая картинка читается, ' + (got.ext ? got.ext + ', ' : '') + Math.round(got.size / 1024) + ' КБ';
-  try { var path = PHOTO_SAMPLE + '.' + (got.ext || 'jpg'); got.data['Записать'](path); line += ', сохранил её: ' + path; }
-  catch (e) { line += ' (сохранить для просмотра не вышло: ' + errText(e) + ')'; }
-  info.push(line);
+  info.push('первая картинка читается, ' + (got.ext ? got.ext + ', ' : '') + Math.round(got.size / 1024) + ' КБ' +
+    (got.saved ? ', сохранил её: ' + got.saved : ' (сохранить для просмотра не вышло: ' + got.log.join('; ') + ')'));
   return info.join(', ');
 }
 
