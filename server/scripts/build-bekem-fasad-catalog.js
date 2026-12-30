@@ -73,7 +73,7 @@ const EXTRA = `
 .rc-text p { color:var(--text); margin-top:2mm; }
 .rc-price { margin-top:4mm; }
 .rc-price:has(.sale) { margin-top:1.6mm; }
-.rc-text:has(.sale) .dl dt, .rc-text:has(.sale) .dl dd { padding-top:1.6mm; padding-bottom:1.6mm; }
+.rc-text:has(.sale) .dl dt, .rc-text:has(.sale) .dl dd { padding-top:1.2mm; padding-bottom:1.2mm; }
 /* колонки и таблицы узкие — цена по акции крупнее обычной, но не во весь размер */
 .tag.tag--sale { font-size:11pt; padding:1.6mm 2.4mm; }
 .duo { display:grid; grid-template-columns:1fr 1fr; gap:4mm; flex:0 0 auto; }

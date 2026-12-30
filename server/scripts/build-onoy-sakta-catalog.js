@@ -70,7 +70,7 @@ const BLOCKS = {
 };
 
 // ── Данные ─────────────────────────────────────────────────────────────────
-const { saleTag, wasText, SALE_CSS } = require('../lib/catalogLayout');
+const { saleTag, SALE_CSS } = require('../lib/catalogLayout');
 const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 const money = n => n > 0 ? `${n.toLocaleString('ru-RU').replace(/ |,/g, ' ')} сом` : 'индивидуальный';
 const tag = (n, was) => (was > n && n > 0 ? saleTag(n, was) : `<span class="tag">${money(n)}</span>`);

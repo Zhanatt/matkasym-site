@@ -8,6 +8,7 @@ import { cloudinaryOpt } from '../../utils/drive';
 import { getImageFile, prefetchImageFile, saveImageFiles } from '../../utils/saveImage';
 import { signOf } from '../../utils/price';
 import OldPrice, { useOldPrices } from '../../components/OldPrice';
+import SalePrice from '../../components/SalePrice';
 import { dimensionLabel, dimensionAxes } from '../../utils/dimensions';
 import { isTubes, pipesLabel } from '../../utils/tubes';
 import TechSheetDownload from './TechSheetDownload';
@@ -1045,7 +1046,9 @@ export default function AdminProductModal({ product, onClose, onDeleted, onSaved
                         <div key={p.label} style={{ background: '#f8fafc', border: `1px solid ${UI.lineSoft}`, borderRadius: 12, padding: '10px 14px' }}>
                           <div style={{ fontSize: 11.5, color: UI.label, fontWeight: 700 }}>{p.label}</div>
                           <div style={{ fontSize: 17, fontWeight: 800, color: UI.ink, marginTop: 2 }}>
-                            {p.value > 0 ? `${p.value.toLocaleString('ru')} ${signOf(localProduct)}` : <OldPrice id={product._id} type={p.type} />}
+                            {p.type === 'retail' && p.value > 0 && localProduct.priceStrike > p.value
+                              ? <SalePrice was={`${localProduct.priceStrike.toLocaleString('ru')} ${signOf(localProduct)}`} now={`${p.value.toLocaleString('ru')} ${signOf(localProduct)}`} size={17} />
+                              : p.value > 0 ? `${p.value.toLocaleString('ru')} ${signOf(localProduct)}` : <OldPrice id={product._id} type={p.type} />}
                           </div>
                         </div>
                       ))}

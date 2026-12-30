@@ -8,6 +8,7 @@ import { fetchImageFile, getImageFile, prefetchImageFile, saveImageFiles } from 
 import { CRM_STAGES } from './AdminProductForm';
 import { signOf } from '../../utils/price';
 import OldPrice from '../../components/OldPrice';
+import SalePrice from '../../components/SalePrice';
 import StoryLinks from '../../components/StoryLinks';
 import CommentWords from '../../components/CommentWords';
 import { dimensionLabel, dimensionAxes } from '../../utils/dimensions';
@@ -511,18 +512,11 @@ function Row({ label, value }) {
 
 function PriceCard({ label, type, value, product }) {
   if (!value && value !== 0) return null;
-  // Акция: сверху мелко зачёркнутая старая цена, под ней розничная — белым жирным на красной плашке
   const was = type === 'retail' && value > 0 && product.priceStrike > value ? product.priceStrike : 0;
   if (was) return (
     <div style={{ background: '#f7f6f3', borderRadius: 8, padding: '10px 14px' }}>
       <div style={{ fontSize: 11, color: 'var(--slate)', fontWeight: 600, marginBottom: 2 }}>{label}</div>
-      <div style={{ fontSize: 13, fontWeight: 700, color: '#4d4d4d', textDecoration: 'line-through', lineHeight: 1.2 }}>
-        {`${Number(was).toLocaleString('ru')} ${signOf(product)}`}
-      </div>
-      <div style={{ display: 'inline-block', marginTop: 4, background: '#e10523', color: '#fff', fontSize: 20, fontWeight: 800,
-        lineHeight: 1.1, padding: '4px 10px', borderRadius: 6, whiteSpace: 'nowrap' }}>
-        {`${Number(value).toLocaleString('ru')} ${signOf(product)}`}
-      </div>
+      <SalePrice was={`${Number(was).toLocaleString('ru')} ${signOf(product)}`} now={`${Number(value).toLocaleString('ru')} ${signOf(product)}`} size={18} />
     </div>
   );
   return (
