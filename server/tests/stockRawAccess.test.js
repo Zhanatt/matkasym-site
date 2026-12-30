@@ -16,7 +16,9 @@ const DOC = {
     retail: 10, wholesale: 777001, dealer: 777002, other: [777003, 777004] },
     { code: '0002', name: 'Вешалка MURAS', folder: '1 Готовая продукция/1640 / ХОУМ', unit: 'шт', stock: 9, byWarehouse: [9, 0], goods: true, retail: 0, wholesale: 980, dealer: 900 },
     { code: '0003', name: 'Покраска вешалки', folder: '1 Готовая продукция/1640 / ХОУМ', unit: 'шт', stock: 1, byWarehouse: [1, 0], goods: false, retail: 0, wholesale: 0, dealer: 0 },
-    { code: '0004', name: 'Рециркулятор', folder: '0 К удалению/ устаревшие', unit: 'шт', stock: 3, byWarehouse: [3, 0], goods: false, retail: 0, wholesale: 0, dealer: 0 }],
+    { code: '0004', name: 'Рециркулятор', folder: '0 К удалению/ устаревшие', unit: 'шт', stock: 3, byWarehouse: [3, 0], goods: false, retail: 0, wholesale: 0, dealer: 0 },
+    { code: '0005', name: 'Лист х/к 0,5', folder: 'металлы лист', unit: 'шт', stock: 40, byWarehouse: [0, 40], goods: true, retail: 0, wholesale: 0, dealer: 0 },
+    { code: '0006', name: 'Картон 5-сл.', folder: 'Картон / гофра', unit: 'шт', stock: 7, byWarehouse: [0, 7], goods: true, retail: 0, wholesale: 0, dealer: 0 }],
 };
 const lean = v => ({ lean: async () => v });
 const models = {
@@ -89,9 +91,17 @@ test('списки ролей на сервере и клиенте совпад
 
 test('готовой продукции в справочнике нет, только сырьё и детали', async () => {
   const d = JSON.parse((await ask('owner')).text);
-  assert.deepEqual(d.items.map(i => i.code), ['0001', '0004']);
-  assert.equal(d.total, 2);
+  assert.deepEqual(d.items.map(i => i.code), ['0001', '0004', '0005', '0006'], 'листы и картон на месте');
+  assert.equal(d.total, 4);
+  assert.deepEqual(d.folders.map(f => f.name), ['0 К удалению/ устаревшие', 'Картон / гофра', 'Крепеж', 'металлы лист']);
   const { isProduct } = require('../lib/stockRaw');
   assert.equal(isProduct({ goods: false, folder: '1 Готовая продукция/1640' }), true);
   assert.equal(isProduct({ goods: false, folder: '3 Основные материалы /сырье 1620 / 3 КРЕПЕЖИ' }), false);
+});
+
+test('выбор папки показывает только её и вложенные', async () => {
+  const r = await fetch(url + '/?folder=' + encodeURIComponent('Картон'), { headers: { Authorization: `Bearer ${jwt.sign({ id: 'konstruktor' }, 'test')}` } });
+  const d = await r.json();
+  assert.deepEqual(d.items.map(i => i.code), ['0006']);
+  assert.equal(d.folders.length, 4, 'список папок полный');
 });

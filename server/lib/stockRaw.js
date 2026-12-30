@@ -87,21 +87,33 @@ const words = q => String(q || '').toLowerCase().replace(/ё/g, 'е').split(/\s+
 const flat  = s => String(s || '').toLowerCase().replace(/ё/g, 'е');
 
 /** Готовая продукция: в справочнике её не показываем, только сырьё и детали (решение Жаната 30.12.2026).
- *  Продукция — это и товар по признаку goods, и всё из папки «… Готовая продукция …», даже деталь по названию */
+ *  Узнаём только по папке «… Готовая продукция …». Признак goods не годится: он считает товаром всё из папки
+ *  без слов «сырьё», «материал» и т. п., и так из справочника пропадали металлические листы и картон */
 const PRODUCT_FOLDER = /^\s*\d*\s*готов/i;
-const isProduct = i => i.goods === true || PRODUCT_FOLDER.test(i.folder || '');
+const isProduct = i => PRODUCT_FOLDER.test(i.folder || '');
 
-/** Поиск по названию, коду или папке, без готовой продукции. → { at, pricesAt, pricesNote, warehouses, total, items } */
-async function search(q, { base = 'matkasym', limit = 50 } = {}) {
+/** Папки справочника со счётом строк, по алфавиту: экран показывает их списком, чтобы найти раздел без поиска */
+function foldersOf(items) {
+  const n = new Map();
+  for (const i of items) n.set(i.folder || '', (n.get(i.folder || '') || 0) + 1);
+  return [...n].map(([name, count]) => ({ name, count })).sort((a, b) => a.name.localeCompare(b.name, 'ru', { numeric: true }));
+}
+
+/** Поиск по названию, коду или папке, без готовой продукции. folder — показать только эту папку и вложенные в неё.
+ *  → { at, pricesAt, pricesNote, warehouses, folders, total, items } */
+async function search(q, { base = 'matkasym', limit = 50, folder = '' } = {}) {
   const d = await StockRaw.findOne({ base }).lean();
-  if (!d) return { at: null, pricesAt: null, pricesNote: '', otherTypes: [], otherNote: '', warehouses: [], total: 0, items: [] };
+  if (!d) return { at: null, pricesAt: null, pricesNote: '', otherTypes: [], otherNote: '', warehouses: [], folders: [], total: 0, items: [] };
   const list = words(q);
-  const found = d.items.filter(i => !isProduct(i) && list.every(w => flat(`${i.name} ${i.code} ${i.folder}`).includes(w)));
+  const raw = d.items.filter(i => !isProduct(i));
+  const f = String(folder || '');
+  const inFolder = i => !f || i.folder === f || (i.folder || '').startsWith(`${f} / `);
+  const found = raw.filter(i => inFolder(i) && list.every(w => flat(`${i.name} ${i.code} ${i.folder}`).includes(w)));
   const shown = found.slice(0, Math.min(Math.max(1, Number(limit) || 50), 500));
   const pics = await photoUrls(base).catch(() => ({}));
   const items = shown.map(i => (pics[keyOf(i.code, i.name)] ? { ...i, photo: pics[keyOf(i.code, i.name)] } : i));
   return { at: d.at, readAt: d.readAt, pricesAt: d.pricesAt, pricesNote: d.pricesNote, otherTypes: d.otherTypes || [], otherNote: d.otherNote || '', warehouses: d.warehouses,
-    total: found.length, photos: Object.keys(pics).length, items };
+    folders: foldersOf(raw), total: found.length, photos: Object.keys(pics).length, items };
 }
 
 /**
@@ -109,7 +121,7 @@ async function search(q, { base = 'matkasym', limit = 50 } = {}) {
  * решение Жаната 30.12.2026). Другим ролям маршрут закрыт; на случай, если откроют, им — только без цен.
  */
 const SHARED_ROW = ['code', 'name', 'folder', 'unit', 'stock', 'byWarehouse', 'goods', 'photo'];
-const SHARED_TOP = ['at', 'readAt', 'warehouses', 'total', 'photos'];
+const SHARED_TOP = ['at', 'readAt', 'warehouses', 'folders', 'total', 'photos'];
 const FULL_ROLES = ['owner', 'designer', 'konstruktor'];
 const pick = (o, keys) => Object.fromEntries(keys.filter(k => o[k] !== undefined).map(k => [k, o[k]]));
 function forRole(data, user) {

@@ -31,16 +31,17 @@ export default function AdminStockRaw() {
 
 function Page({ feed }) {
   const [q, setQ]       = useState('');
+  const [folder, setFolder] = useState('');
   const [data, setData] = useState(null);
   const [error, setError] = useState('');
 
   useEffect(() => {
     let live = true;
-    const t = setTimeout(() => adminStockRaw(q.trim(), 100)
+    const t = setTimeout(() => adminStockRaw(q.trim(), 300, folder)
       .then(r => { if (live) { setData(r.data); setError(''); } })
       .catch(() => { if (live) setError('Не загрузилось. Обновите страницу.'); }), 300);
     return () => { live = false; clearTimeout(t); };
-  }, [q]);
+  }, [q, folder]);
 
   return (
     <div className="feed-page">
@@ -60,6 +61,14 @@ function Page({ feed }) {
       <div className="raw-tools">
         <input type="search" value={q} onChange={e => setQ(e.target.value)} placeholder="Название, код или папка" aria-label="Поиск" />
       </div>
+      {data?.folders?.length > 0 && (
+        <div className="raw-tools">
+          <select value={folder} onChange={e => setFolder(e.target.value)} aria-label="Папка">
+            <option value="">Все папки</option>
+            {data.folders.map(f => <option key={f.name} value={f.name}>{f.name || 'без папки'} ({f.count})</option>)}
+          </select>
+        </div>
+      )}
 
       {!data && !error && <div className="feed-note">Загружаю…</div>}
       {data && !data.at && <div className="feed-card">Справочник появится после следующей выгрузки из 1С.</div>}
