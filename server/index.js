@@ -37,7 +37,7 @@ app.use('/api/admin/stock-links', require('./routes/stockLinks'));   // карт
 app.use('/api/admin/old-prices', require('./routes/oldPrices'));
 app.use('/api/admin/stock-raw', require('./routes/stockRaw'));       // весь справочник 1С с ценами, сырьё тоже, владелец и конструктор — ДО /api/admin     // старые цены, которых нет в 1С, только владелец — ДО /api/admin
 app.use('/api/admin/ad-reports', require('./routes/adReports'));     // отчёты по рекламе, владелец и дизайнер — ДО /api/admin
-app.use('/api/admin/video', require('./routes/videoChecklist'));     // чеклист видео, все роли админки — ДО /api/admin
+app.use('/api/admin/video', require('./routes/videoChecklist'));     // чеклист видео, все роли админки, кроме конструктора — ДО /api/admin
 app.use('/api/admin/comment-bot', require('./routes/commentBot')); // кодовые слова из комментариев Instagram — ДО /api/admin
 app.use('/api/admin/lead-source', require('./routes/leadSource')); // источник лида WhatsApp по коду, владелец — ДО /api/admin
 const lalafoQueue = require('./routes/lalafoQueue');           // очередь Лалафо: админка — ДО /api/admin

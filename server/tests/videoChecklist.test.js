@@ -66,23 +66,24 @@ const load = Module._load;
 Module._load = (i, parent, main) => (i in models ? models[i] : load(i, parent, main));
 const video = require('../lib/videoChecklist'), router = require('../routes/videoChecklist');
 Module._load = load;
-const { ADMIN_ROLES } = require('../middleware/auth');
+const { ADMIN_ROLES, VIDEO_ROLES } = require('../middleware/auth');
 const ann = { _id: 'u1', name: 'Анна' }, bek = { _id: 'u2', name: 'Бек' };
 const today = () => video.dayOf(Date.now());
 test.beforeEach(reset);
 
-test('отмечают все роли админки, покупателям, закрытым входам и без входа закрыто', async () => {
+test('отмечают все роли админки, кроме конструктора; покупателям, закрытым входам и без входа закрыто', async () => {
   const app = express(); app.use(express.json()); app.use('/v', router);
   const server = app.listen(0); await new Promise(r => server.once('listening', r));
   const ask = (role, [m, p, body]) => fetch(`http://127.0.0.1:${server.address().port}/v${p}`, { method: m, body: body && JSON.stringify(body), headers: { 'Content-Type': 'application/json', ...(role ? { Authorization: `Bearer ${jwt.sign({ id: role }, 'test')}` } : {}) } }).then(r => r.status);
   const all = [['GET', '/'], ['GET', '/days?month=2026-12'], ['POST', '/tick', { id: id(1), day: '2026-12-01', done: true }]];
   try {
     for (const c of all) {
-      for (const r of ['user', 'banned', 'agent']) assert.equal(await ask(r, c), 403, r + c[1]);
+      for (const r of ['user', 'banned', 'agent', 'konstruktor']) assert.equal(await ask(r, c), 403, r + c[1]);
       assert.equal(await ask(null, c), 401);
     }
     assert.equal(days.length, 0, 'чужие ничего не отметили');
-    for (const r of ADMIN_ROLES) for (const c of all) assert.equal(await ask(r, c), 200, r + c[1]);
+    assert.deepEqual(VIDEO_ROLES, ADMIN_ROLES.filter(r => r !== 'konstruktor'));
+    for (const r of VIDEO_ROLES) for (const c of all) assert.equal(await ask(r, c), 200, r + c[1]);
     for (const body of [{}, { id: id(1), day: '2026-12-01' }, { id: id(1), day: '1.12.2026', done: true }, { id: id(1), day: '2026-02-30', done: true }, { id: 'x', day: '2026-12-01', done: true }, { id: { $ne: 1 }, day: '2026-12-01', done: true }]) {
       assert.equal(await ask('viewer', ['POST', '/tick', body]), 400, JSON.stringify(body));
     }

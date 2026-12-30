@@ -16,16 +16,19 @@ export const ADMIN_ROLES = ['owner', 'editor', 'viewer', 'navigator', 'warehouse
 export const canEnterAdmin = role => ADMIN_ROLES.includes(role);
 
 /**
- * Конструктор видит в Продакт матрице только «Каталог» (на чтение), «Видео», «Справочник 1С» и «Чертежи».
+ * Конструктор видит в Продакт матрице только «Каталог» (на чтение), «Справочник 1С» и «Чертежи». «Видео» ему закрыто.
  * Остальные страницы AdminLayout ему не открывает.
  */
 export const KONSTRUKTOR = 'konstruktor';
 export const KONSTRUKTOR_PATHS = [
-  '/admin/drawings', '/admin/video', '/admin/stock-raw', '/admin/sets', '/admin/all-catalog', '/admin/no-set', '/admin/nomenclature',
+  '/admin/drawings', '/admin/stock-raw', '/admin/sets', '/admin/all-catalog', '/admin/no-set', '/admin/nomenclature',
 ];
 export const konstruktorCanOpen = path =>
   KONSTRUKTOR_PATHS.some(p => path === p || path.startsWith(p + '/')) ||
   /^\/admin\/products\/[^/]+\/?$/.test(path) && !path.startsWith('/admin/products/new');
+
+/** «Видео» (чеклист съёмок): все роли админки, кроме конструктора (server: VIDEO_ROLES). */
+export const VIDEO_ROLES = ADMIN_ROLES.filter(r => r !== KONSTRUKTOR);
 
 /** Чертежи видят только конструкторы и владелец (server: DRAWING_ROLES). */
 export const DRAWING_ROLES = ['owner', KONSTRUKTOR];

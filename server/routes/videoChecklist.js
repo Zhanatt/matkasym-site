@@ -1,10 +1,10 @@
-/** /api/admin/video — таблица видео «товар × день». Открыт всем ролям админки: снимают и бывшие фронтмены (viewer, navigator).
+/** /api/admin/video — таблица видео «товар × день». Открыт всем ролям админки, кроме конструктора (VIDEO_ROLES): снимают и бывшие фронтмены (viewer, navigator).
  * Правила — lib/videoChecklist.js */
 const router = require('express').Router();
-const { protect, warehouse } = require('../middleware/auth');
+const { protect, video: videoRoles } = require('../middleware/auth');
 const video = require('../lib/videoChecklist');
 
-router.use(protect, warehouse);
+router.use(protect, videoRoles);
 const run = fn => async (req, res) => {
   try { res.json(await fn(req)); } catch (e) { res.status(400).json({ error: e.message }); }
 };

@@ -60,9 +60,18 @@ exports.viewer = (req, res, next) => {
 const ADMIN_ROLES = ['owner', 'editor', 'viewer', 'navigator', 'warehouse', 'purchaser', 'designer', 'konstruktor'];
 exports.ADMIN_ROLES = ADMIN_ROLES;
 
+// «Видео» (чеклист съёмок) — все роли админки, кроме конструктора (решение Жаната 30.12.2026).
+// Список ДОЛЖЕН совпадать с client/src/constants/roles.js → VIDEO_ROLES.
+const VIDEO_ROLES = ADMIN_ROLES.filter(r => r !== 'konstruktor');
+exports.VIDEO_ROLES = VIDEO_ROLES;
+exports.video = (req, res, next) => {
+  if (!VIDEO_ROLES.includes(req.user?.role)) return res.status(403).json({ message: 'Доступ запрещён' });
+  next();
+};
+
 // Чертежи — только владелец и конструкторы. Остальные роли админки их не видят.
 // Конструктор при этом в ADMIN_ROLES: ему нужен каталог на чтение (править товары
-// не даёт middleware editor), а в меню у него «Каталог», «Видео», «Справочник 1С» и «Чертежи».
+// не даёт middleware editor), а в меню у него «Каталог», «Справочник 1С» и «Чертежи».
 const DRAWING_ROLES = ['owner', 'konstruktor'];
 exports.DRAWING_ROLES = DRAWING_ROLES;
 exports.drawings = (req, res, next) => {
