@@ -6,14 +6,14 @@ const { runScript } = require('./fake1c');
 const photos = require('../lib/stockPhotos');
 
 const GP = '11. Склад ГП';
-const item = (code, name) => ({ code, name, path: ['Урны'], qty: { [GP]: 3 }, price: {} });
+const item = (code, name, path = ['3 КРЕПЕЖИ и КЛЮЧИ']) => ({ code, name, path, qty: { [GP]: 3 }, price: {} });
 const PHOTOS = { field: 'ОсновноеИзображение', catalog: 'Справочник.ХранилищеДополнительнойИнформации', old: true,
-  files: { 'Урна F1': { ext: 'jpg', size: 100, bytes: 'JPEG-F1' }, 'Урна F2': { ext: 'png', size: 200, bytes: 'PNG-F2', ver: 'v7' } } };
-const world = (p = PHOTOS) => ({ items: [item('1', 'Урна F1'), item('2', 'Урна F2'), item('3', 'Урна F3')], prices: { types: {} }, photos: p });
+  files: { 'Урна F1': { ext: 'jpg', size: 100, bytes: 'JPEG-F1' }, 'Урна F2': { ext: 'png', size: 200, bytes: 'PNG-F2', ver: 'v7' }, 'Вешалка NOVEL': { ext: 'jpg', size: 300 } } };
+const world = (p = PHOTOS) => ({ items: [item('1', 'Урна F1'), item('2', 'Урна F2'), item('3', 'Урна F3'), item('4', 'Вешалка NOVEL', ['Вешалки'])], prices: { types: {} }, photos: p });
 
-function exchange(mode, { need = '0,1', p, photoSite } = {}) {
+function exchange(mode, { need = '0,1', p, photoSite, settings } = {}) {
   const hits = [];
-  const r = runScript({ mode, world: world(p), site: q => {
+  const r = runScript({ mode, world: world(p), settings, site: q => {
     hits.push(q);
     if (/\/photos\/plan$/.test(q.url)) return photoSite ? photoSite(q) : { status: 200, headers: { 'X-Feed-Status': 'photos' }, body: `${need}\nКартинок в 1С: 2, прислать: ${need.split(',').filter(Boolean).length}` };
     if (/\/photos$/.test(q.url)) { const n = JSON.parse(q.body).photos.length; return { status: 200, headers: { 'X-Feed-Status': 'photos' }, body: `${n}\nСохранено картинок: ${n}` }; }
@@ -22,7 +22,7 @@ function exchange(mode, { need = '0,1', p, photoSite } = {}) {
   return { ...r, hits };
 }
 
-test('при отправке скрипт шлёт список картинок, а сами — только те, что просит сайт, base64 без переносов', () => {
+test('при отправке скрипт шлёт картинки только папок крепежа, список целиком, а сами — только те, что просит сайт, base64 без переносов', () => {
   const r = exchange('send');
   assert.equal(r.code, 0);
   const plan = r.hits.find(h => /\/photos\/plan$/.test(h.url));
@@ -32,7 +32,10 @@ test('при отправке скрипт шлёт список картино�
   assert.deepEqual(sent.map(x => x.slice(0, 4)), [['1', 'Урна F1', 'uid-1:v1', 'jpg'], ['2', 'Урна F2', 'uid-2:v7', 'png']]);
   assert.equal(Buffer.from(sent[1][4], 'base64').toString(), 'PNG-F2');
   assert.doesNotMatch(sent[0][4], /\s/);
-  assert.match(r.out, /Картинки: Картинок в 1С: 2, прислать: 2\. Отправлено картинок: 2, сайт сохранил: 2/);
+  assert.match(r.out, /Картинки \(папки: крепеж\): Картинок в 1С: 2, прислать: 2\. Отправлено картинок: 2, сайт сохранил: 2/);
+  // Строка в настройках меняет папки
+  const all = exchange('send', { settings: { 'Картинки из папок': 'крепеж; вешалки' } });
+  assert.deepEqual(JSON.parse(all.hits.find(h => /\/photos\/plan$/.test(h.url)).body).have.map(x => x[1]), ['Урна F1', 'Урна F2', 'Вешалка NOVEL']);
   // Остатки ушли раньше картинок
   assert.match(r.hits[0].url, /\/api\/stock-feed\/matkasym$/);
 });

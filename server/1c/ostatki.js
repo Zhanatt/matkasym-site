@@ -1030,6 +1030,7 @@ function readPhotos(ib, src) {
   return lines;
 }
 
+var PHOTO_FOLDERS = 'Картинки из папок', PHOTO_FOLDERS_DEF = 'крепеж';   // строка в nastroiki.txt: чьи картинки слать, по части названия папки
 var PHOTO_RUN_MAX = 400;                 // картинок за запуск: первая выгрузка растянется на несколько запусков
 var PHOTO_PACK    = 3 * 1024 * 1024;     // base64 в одной посылке
 
@@ -1064,16 +1065,22 @@ function photoPost(s, site, base, path, body) {
  * и какой версии», сайт отвечает, какие прислать. Шлём кусками, не больше PHOTO_RUN_MAX за запуск.
  * Только читает 1С. Ошибка здесь остаткам и ценам не мешает. → строка для окна и журнала
  */
-function syncPhotos(ib, s, src) {
+function syncPhotos(ib, s, src, batch) {
   var site = s['Адрес сайта'].replace(/\/+$/, ''), base = s[BASE];
   if (base !== 'matkasym') return '';
   try {
     var fields = photoFields(ib, src);
     if (!fields.length) return 'Картинки: в карточке товара нет поля с картинкой.';
-    var f = fields[0], have = [], refs = [];
+    var f = fields[0], have = [], refs = [], only = {}, words = list(s[PHOTO_FOLDERS] || PHOTO_FOLDERS_DEF);
+    var low = function (x) { return trim(x).toLowerCase().replace(/ё/g, 'е'); };
+    each(batch.items, function (it) {
+      var path = it[2] >= 0 ? batch.folders[it[2]].join(' / ') : '', ok = false;
+      each(words, function (w) { if (low(path).indexOf(low(w)) >= 0) ok = true; });
+      if (ok) only[it[0] + '\u0001' + it[1]] = 1;
+    });
     var from = ' ИЗ Справочник.' + src.items + ' КАК Тов ГДЕ НЕ Тов.ЭтоГруппа И НЕ Тов.ПометкаУдаления И НЕ Тов.' + f.field + ' = ЗНАЧЕНИЕ(' + f.ref.name + '.ПустаяСсылка)';
     var add = function (r, ver) {
-      if (!trim(r(1))) return;
+      if (!trim(r(1)) || !only[trim(r(0)) + '\u0001' + trim(r(1))]) return;
       var id = tryCall([], 'УИД', function () { return trim(ib['String'](r(2)['УникальныйИдентификатор']())); }) || '';
       have.push([trim(r(0)), trim(r(1)), id + (ver ? ':' + ver : '')]);
       refs.push(r(2));
@@ -1106,7 +1113,7 @@ function syncPhotos(ib, s, src) {
     var left = need.length - sent - skipped.length;
     lines.push('Отправлено картинок: ' + sent + ', сайт сохранил: ' + saved + (left > 0 ? ', остальные ' + left + ' — в следующие запуски' : ''));
     if (skipped.length) lines.push('Не прочитались в 1С: ' + skipped.join('; '));
-    return 'Картинки: ' + lines.join('. ');
+    return 'Картинки (папки: ' + words.join(', ') + '): ' + lines.join('. ');
   } catch (e) { return 'Картинки не отправлены, остаткам и ценам это не мешает: ' + errText(e); }
 }
 
@@ -1167,7 +1174,7 @@ function run(mode) {
     }
     say(lines.concat(prices.lines).join('\n') + '\nОтправляю на сайт...');
     var ok = deliver(s, b, mode).ok;
-    if (ok && mode !== 'try') { var pl = syncPhotos(ib, s, got.src); if (pl) say(pl); }
+    if (ok && mode !== 'try') { var pl = syncPhotos(ib, s, got.src, b); if (pl) say(pl); }
     else if (mode === 'try') say('Картинки уходят только при отправке (пункт 3) и по расписанию.');
     if (!tubes) return ok ? 0 : 1;
     say(tubes.lines.join('\n'));
