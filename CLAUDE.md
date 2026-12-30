@@ -9,6 +9,7 @@
 - **Frontend:** React + Vite, развёрнут на Render
 - **Backend:** Node.js + Express
 - **База данных:** MongoDB Atlas (НЕ локальная!)
+- **Картинки в 1С:** пункт 1 скрипта (проверка) печатает поле с картинкой в карточке товара, сколько заполнено и читаются ли байты (`readPhotos`). На сайт картинки пока не идут.
 - **Изображения:** Cloudflare R2 (media.matkasym.com, `server/lib/media.js`); Cloudinary отключён 24.11.2026, старые ссылки переносит `server/scripts/migrate-photos-r2.js`
 
 ## ВАЖНО: База данных

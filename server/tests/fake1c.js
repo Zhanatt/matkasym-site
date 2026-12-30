@@ -31,7 +31,27 @@ const field = (name, ...refs) => ({ 'Имя': name, 'Тип': { 'Типы': () =
 const CURRENCY = metaObj('Справочник.Валюты');
 const ITEMS = metaObj('Справочник.Номенклатура');
 const unitFields = w => w.units?.fields || { ЕдиницаИзмерения: 'Справочник.КлассификаторЕдиницИзмерения' };
-const itemsMeta = w => metaObj('Справочник.Номенклатура', Object.entries(unitFields(w)).map(([n, c]) => field(n, ...(c ? [metaObj(c)] : []))));
+// photos: { field, catalog, reg?, files: { название товара: { ext, size } }, attached?: [[расширение, файлов, товаров]] } — картинки в карточке
+const filesMeta = w => metaObj(w.photos.catalog, [field('Расширение'), field('ТипХраненияФайла')]);
+const itemsMeta = w => metaObj('Справочник.Номенклатура', Object.entries(unitFields(w)).map(([n, c]) => field(n, ...(c ? [metaObj(c)] : [])))
+  .concat(w.photos ? [field(w.photos.field, filesMeta(w))] : []));
+function answerPhotos(world, text, params) {
+  const p = world.photos;
+  if (!p) return null;
+  const list = new RegExp(`^ВЫБРАТЬ Тов\\.Наименование, Тов\\.${p.field} ИЗ Справочник\\.Номенклатура КАК Тов ГДЕ НЕ Тов\\.ЭтоГруппа И НЕ Тов\\.ПометкаУдаления И НЕ Тов\\.${p.field} = ЗНАЧЕНИЕ\\(${p.catalog.replace('.', '\\.')}\\.ПустаяСсылка\\)$`);
+  if (list.test(text)) return world.items.filter(it => p.files[it.name] && !it.deleted).map(it => [it.name, { file: it.name }]);
+  if (text === `ВЫБРАТЬ Ф.Расширение, Ф.ТипХраненияФайла ИЗ ${p.catalog} КАК Ф ГДЕ Ф.Ссылка = &Файл`) {
+    const f = p.files[params['Файл'].file];
+    return [[f.ext, { name: 'ВИнформационнойБазе' }]];
+  }
+  if (p.reg && text === `ВЫБРАТЬ Р.ДвоичныеДанныеФайла ИЗ РегистрСведений.${p.reg} КАК Р ГДЕ Р.Файл = &Файл`) {
+    const f = p.files[params['Файл'].file];
+    return [[{ 'Получить': () => ({ 'Размер': () => f.size }) }]];
+  }
+  if (text === `ВЫБРАТЬ Ф.Расширение, КОЛИЧЕСТВО(*), КОЛИЧЕСТВО(РАЗЛИЧНЫЕ Ф.ВладелецФайла) ИЗ Справочник.НоменклатураПрисоединенныеФайлы КАК Ф ГДЕ НЕ Ф.ПометкаУдаления СГРУППИРОВАТЬ ПО Ф.Расширение`)
+    return p.attached || [];
+  return null;
+}
 // Справочник один: трубы лежат в нём вместе со всеми, отдельный у них только счёт
 const catalog = w => w.items.concat(Array.isArray(w.tubes) ? w.tubes.filter(t => !w.items.some(i => i.code === t.code && i.name === t.name)) : []);
 function answerUnits(world, text) {
@@ -44,7 +64,8 @@ function answerUnits(world, text) {
 function priceMeta(world) {
   const plain = { 'Имя': 'КурсыВалют', 'Измерения': metaList([field('Валюта', CURRENCY)]), 'Ресурсы': metaList([field('Курс')]), 'Реквизиты': metaList([]) };
   const all = world.prices ? [world.prices, ...(world.prices.more || [])] : [];
-  return metaList([plain, ...all.map(p => {
+  const blobs = world.photos?.reg ? [{ 'Имя': world.photos.reg, 'Измерения': metaList([field('Файл', filesMeta(world))]), 'Ресурсы': metaList([field('ДвоичныеДанныеФайла')]), 'Реквизиты': metaList([]) }] : [];
+  return metaList([plain, ...blobs, ...all.map(p => {
     const full = p.type || 'Справочник.ТипыЦенНоменклатуры';
     const types = metaObj(full, p.currencyIn === 'type' ? [field('ВалютаЦены', CURRENCY)] : []);
     return { 'Имя': p.reg || 'ЦеныНоменклатуры', 'Измерения': metaList([field('ТипЦен', types), field('Номенклатура', ITEMS)].slice(0, p.noItem ? 1 : 2)),
@@ -75,6 +96,8 @@ function answer(world, text, params) {
   if (units) return units;
   const prices = answerPrices(world, text, params);
   if (prices) return prices;
+  const photos = answerPhotos(world, text, params);
+  if (photos) return photos;
   const byTubes = /Сч\.Код В \("1622"\)/.test(text);
   if (byTubes && typeof world.tubes === 'string') throw new Error(world.tubes);
   const items = byTubes ? world.tubes || [] : world.items, { accounts = ['1611', '1620', '1640', ...(world.tubes ? ['1622'] : [])] } = world;
@@ -128,7 +151,7 @@ function runScript({ mode, last = false, retry = false, pc = {}, input = '', wor
   };
   const connection = {
     'Метаданные': { 'РегистрыБухгалтерии': metaList([{ 'Имя': 'Хозрасчетный', 'ПланСчетов': { 'Имя': 'Хозрасчетный' } }]),
-      'РегистрыСведений': priceMeta(world), 'НайтиПоПолномуИмени': n => (n === 'Справочник.Номенклатура' ? itemsMeta(world) : undefined), 'НайтиПоТипу': t => (t === 'Число' ? undefined : t) },
+      'РегистрыСведений': priceMeta(world), 'НайтиПоПолномуИмени': n => (n === 'Справочник.Номенклатура' ? itemsMeta(world) : world.photos && n === world.photos.catalog ? filesMeta(world) : undefined), 'НайтиПоТипу': t => (t === 'Число' ? undefined : t) },
     'String': r => r.name,
     NewObject(kind) {
       if (kind === 'Массив') return { 'Добавить'() {} };

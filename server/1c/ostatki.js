@@ -855,6 +855,76 @@ function schedule(s, now) {
   return 0;
 }
 
+// ── Картинки товаров: пока только проверка (пункт 1), на сайт не идут ─────────
+
+/** Значение из 1С строкой: числа и строки как есть, остальное (перечисления) — через Строка() самой 1С */
+function txt(ib, v) { return typeof v === 'number' || typeof v === 'string' ? String(v) : trim(ib['String'](v)); }
+
+/** ХранилищеЗначения или ДвоичныеДанные → размер в байтах; null — пусто или не двоичные данные */
+function blobSize(v) {
+  if (v === null || v === undefined) return null;
+  try { var d = v['Получить'] ? v['Получить']() : v; return d && d['Размер'] ? Number(d['Размер']()) : null; }
+  catch (e) { return null; }
+}
+
+/** Где лежат байты одной картинки и читаются ли. ref — справочник файлов { name, meta }, value — ссылка на файл */
+function photoProbe(ib, ref, value) {
+  var attrs = {}, store = '', info = [], size = null, cols = [], sel = [];
+  eachMeta(ref.meta['Реквизиты'], function (f) { var n = String(f['Имя']); attrs[n] = 1; if (!store && /хранилищ/i.test(n)) store = n; });
+  each(['Расширение', 'ТипХраненияФайла'], function (n) { if (attrs[n]) { cols.push(n); sel.push('Ф.' + n); } });
+  if (cols.length) query(ib, 'ВЫБРАТЬ ' + sel.join(', ') + ' ИЗ ' + ref.name + ' КАК Ф ГДЕ Ф.Ссылка = &Файл', { 'Файл': value },
+    function (r) { each(cols, function (n, i) { info.push((n === 'Расширение' ? 'формат ' : 'хранение ') + txt(ib, r(i))); }); });
+  // БП 2.0: байты прямо в справочнике
+  if (store) query(ib, 'ВЫБРАТЬ Ф.' + store + ' ИЗ ' + ref.name + ' КАК Ф ГДЕ Ф.Ссылка = &Файл', { 'Файл': value }, function (r) { size = blobSize(r(0)); });
+  // БП 3.0: байты в регистре сведений «файл → двоичные данные»
+  if (size === null) eachMeta(ib['Метаданные']['РегистрыСведений'], function (reg) {
+    if (size !== null) return;
+    var dim = '', res = '';
+    eachMeta(reg['Измерения'], function (f) { each(fieldRefs(ib, f), function (x) { if (x.name === ref.name) dim = String(f['Имя']); }); });
+    if (!dim) return;
+    eachMeta(reg['Ресурсы'], function (f) { if (!res && /двоичн|хранилищ/i.test(f['Имя'])) res = String(f['Имя']); });
+    if (!res) return;
+    query(ib, 'ВЫБРАТЬ Р.' + res + ' ИЗ РегистрСведений.' + reg['Имя'] + ' КАК Р ГДЕ Р.' + dim + ' = &Файл', { 'Файл': value }, function (r) { size = blobSize(r(0)); });
+    if (size !== null) info.push('лежит в регистре ' + reg['Имя']);
+  });
+  info.push(size !== null ? 'первая картинка читается, ' + Math.round(size / 1024) + ' КБ' : 'байты первой картинки в базе не нашёл, возможно, она в томе на диске');
+  return info.join(', ');
+}
+
+/** Есть ли в 1С картинки у товаров и читаются ли → строки для пункта 1. Ошибка здесь ничему не мешает */
+function readPhotos(ib, src) {
+  var lines = [];
+  try {
+    var cat = ib['Метаданные']['НайтиПоПолномуИмени']('Справочник.' + src.items), fields = [], taken = {};
+    eachMeta(cat['Реквизиты'], function (f) {
+      var name = String(f['Имя']);
+      each(fieldRefs(ib, f), function (r) {
+        if (taken[name]) return;
+        if (/картин|изображ|фото/i.test(name) || /присоединенн[а-яё]*файл|хранилищедополнительн/i.test(r.name)) { taken[name] = 1; fields.push({ field: name, ref: r }); }
+      });
+    });
+    if (!fields.length) lines.push('Картинки: в карточке товара (справочник ' + src.items + ') нет поля с картинкой.');
+    each(fields, function (f) {
+      var n = 0, first = null, names = [];
+      query(ib, 'ВЫБРАТЬ Тов.Наименование, Тов.' + f.field + ' ИЗ Справочник.' + src.items + ' КАК Тов ГДЕ НЕ Тов.ЭтоГруппа И НЕ Тов.ПометкаУдаления И НЕ Тов.' +
+        f.field + ' = ЗНАЧЕНИЕ(' + f.ref.name + '.ПустаяСсылка)', {},
+        function (r) { n++; if (names.length < 5) names.push(trim(r(0))); if (!first) first = r(1); });
+      var line = 'Картинки: поле «' + f.field + '» (' + f.ref.name + ') заполнено у ' + n + ' товаров' + (names.length ? ', например: ' + names.join('; ') : '');
+      if (first) { try { line += '. ' + photoProbe(ib, f.ref, first); } catch (e) { line += '. Саму картинку прочитать не вышло: ' + errText(e); } }
+      lines.push(line);
+    });
+    // Присоединённые к карточкам файлы: картинка может лежать там, не будучи основной
+    var files = 'Справочник.' + src.items + 'ПрисоединенныеФайлы';
+    if (ib['Метаданные']['НайтиПоПолномуИмени'](files)) {
+      var by = [];
+      query(ib, 'ВЫБРАТЬ Ф.Расширение, КОЛИЧЕСТВО(*), КОЛИЧЕСТВО(РАЗЛИЧНЫЕ Ф.ВладелецФайла) ИЗ ' + files + ' КАК Ф ГДЕ НЕ Ф.ПометкаУдаления СГРУППИРОВАТЬ ПО Ф.Расширение', {},
+        function (r) { by.push((trim(r(0)) || 'без расширения') + ' — ' + r(1) + ' у ' + r(2) + ' товаров'); });
+      lines.push('Присоединённые файлы товаров: ' + (by.join('; ') || 'нет'));
+    }
+  } catch (e) { lines.push('Картинки не прочитались, остальному это не мешает: ' + errText(e)); }
+  return lines;
+}
+
 // ── Запуск ──────────────────────────────────────────────────────────────────
 
 /** mode: check — только прочитать 1С; try — пробная отправка; send — отправить; auto — то же без человека; plan — файл расписания. → код выхода */
@@ -904,6 +974,7 @@ function run(mode) {
         }
       }
       lines = lines.concat(prices.lines);
+      each(readPhotos(ib, got.src), function (l) { lines.push('  ' + l); });
       lines.push('Права отдельному пользователю 1С, только эти: ' + got.rights.concat(units.rights, prices.rights).join('; '));
       lines.push('На сайт ничего не отправлено. Копия для сверки: ' + COPY);
       say(lines.join('\n'));
