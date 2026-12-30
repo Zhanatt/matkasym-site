@@ -1,5 +1,6 @@
 /**
- * Убранные страницы: «Поступления товаров» и «Фронтмены и дизайнеры» (28.12.2026).
+ * Убранные страницы: «Поступления товаров» и «Фронтмены и дизайнеры» (28.12.2026),
+ * «Заявки на техлист» (30.12.2026).
  * Без базы и пакетов: node --test server/tests/removedPages.test.js
  */
 const test   = require('node:test');
@@ -41,4 +42,16 @@ test('права людей от записей о закреплении за �
 test('покупатели по-прежнему не видят товары, ждущие приёмки', () => {
   assert.match(read('server/routes/admin.js'), /filter\.pendingReceive = \{ \$ne: true \}/);
   assert.match(read('server/lib/catalogFiles.js'), /pendingReceive: \{ \$ne: true \}/);
+});
+
+test('«Заявки на техлист» убраны, старый адрес ведёт на заявки из Telegram', () => {
+  for (const f of live) {
+    const s = read(f);
+    assert.doesNotMatch(s, /TechRequest|tech_requests|AdminRequestsLayout/, f);
+    if (f !== 'client/src/AdminRoutes.jsx') assert.doesNotMatch(s, /tech-requests/, f);
+  }
+  const r = read('client/src/AdminRoutes.jsx');
+  for (const p of ['tech-requests', 'tech-requests/*']) assert.ok(r.includes(`path="${p}" element={<Navigate to="/admin/shop-requests" replace />}`), p);
+  // Записи остаются в базе
+  assert.ok(fs.existsSync(path.join(ROOT, 'server/models/TechRequest.js')));
 });

@@ -105,12 +105,6 @@ export const adminCatalogPdf    = (data)        => api.post('/admin/pdf/catalog'
 export const adminTZPdf         = (id, type)    => api.get(`/admin/pdf/tz/${id}/${type}`, { responseType: 'blob' });
 
 // Tech Requests — заявки на техлист от навигаторов
-export const adminGetTechRequests     = (params)   => api.get('/admin/tech-requests', { params });
-export const adminGetTechRequestCount = ()         => api.get('/admin/tech-requests/count');
-export const adminGetTechRequest      = (id)       => api.get(`/admin/tech-requests/${id}`);
-export const adminCreateTechRequest   = (data)     => api.post('/admin/tech-requests', data);
-export const adminUpdateTechRequest   = (id, data) => api.patch(`/admin/tech-requests/${id}`, data);
-export const adminDeleteTechRequest   = (id)       => api.delete(`/admin/tech-requests/${id}`);
 
 export const adminGetProductImprovements = (id)     => api.get(`/admin/products/${id}/improvements`);
 export const adminUploadPrices  = (file, type, base, onProgress)  => {

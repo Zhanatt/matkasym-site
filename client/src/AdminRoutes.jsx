@@ -18,9 +18,6 @@ import AdminSuppliers     from './pages/admin/AdminSuppliers';
 import AdminOutOfStock    from './pages/admin/AdminOutOfStock';
 import AdminBufferStock   from './pages/admin/AdminBufferStock';
 import AdminNomenclature  from './pages/admin/AdminNomenclature';
-import AdminTechRequests     from './pages/admin/AdminTechRequests';
-import AdminTechRequestForm  from './pages/admin/AdminTechRequestForm';
-import AdminTechRequestDetail from './pages/admin/AdminTechRequestDetail';
 import AdminAllCatalog    from './pages/admin/AdminAllCatalog';
 import AdminNews         from './pages/admin/AdminNews';
 import AdminNewsCreate   from './pages/admin/AdminNewsCreate';
@@ -28,7 +25,6 @@ import AdminCatalogLayout from './pages/admin/AdminCatalogLayout';
 import AdminNoSet from './pages/admin/AdminNoSet';
 import AdminSalesLayout from './pages/admin/AdminSalesLayout';
 import AdminSupplyLayout, { SupplyHome } from './pages/admin/AdminSupplyLayout';
-import AdminRequestsLayout from './pages/admin/AdminRequestsLayout';
 import AdminReceiveAlerts from './pages/admin/AdminReceiveAlerts';
 import AdminStockFeed     from './pages/admin/AdminStockFeed';
 import AdminOldPrices     from './pages/admin/AdminOldPrices';
@@ -95,12 +91,10 @@ export default function AdminRoutes() {
         </Route>
         <Route path="news" element={<AdminNews />} />
         <Route path="news/create" element={<AdminNewsCreate />} />
-        <Route element={<AdminRequestsLayout />}>
-          <Route path="shop-requests"     element={<AdminShopRequests />} />
-          <Route path="tech-requests"     element={<AdminTechRequests />} />
-          <Route path="tech-requests/new" element={<AdminTechRequestForm />} />
-          <Route path="tech-requests/:id" element={<AdminTechRequestDetail />} />
-        </Route>
+        <Route path="shop-requests" element={<AdminShopRequests />} />
+        {/* «Заявки на техлист» убраны 30.12.2026, старые адреса ведут на заявки из Telegram */}
+        <Route path="tech-requests" element={<Navigate to="/admin/shop-requests" replace />} />
+        <Route path="tech-requests/*" element={<Navigate to="/admin/shop-requests" replace />} />
         {/* Приёмка, наличие и поставщики — вкладки одного раздела. Маршрут без
             своего пути: адреса остаются прежними, меняется только обрамление. */}
         <Route path="pending-receive" element={<SupplyHome />} />
