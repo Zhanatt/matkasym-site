@@ -8,7 +8,6 @@ import AdminTabsLayout from './AdminTabsLayout';
 // Права у вкладок разные, поэтому пункт меню ведёт не на одну и ту же вкладку,
 // а на ту, что открыта роли (supplyHome в constants/roles.js).
 const TABS = [
-  { to: '/admin/receive-alerts',  label: 'Оповещения о приёмке' },
   { to: '/admin/out-of-stock',    label: 'Нет в наличии' },
   { to: '/admin/buffer-stock',    label: 'Буферный запас',
     roles: ['owner', 'editor', 'designer'] },

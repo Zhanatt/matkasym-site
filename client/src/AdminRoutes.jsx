@@ -25,7 +25,6 @@ import AdminCatalogLayout from './pages/admin/AdminCatalogLayout';
 import AdminNoSet from './pages/admin/AdminNoSet';
 import AdminSalesLayout from './pages/admin/AdminSalesLayout';
 import AdminSupplyLayout, { SupplyHome } from './pages/admin/AdminSupplyLayout';
-import AdminReceiveAlerts from './pages/admin/AdminReceiveAlerts';
 import AdminStockFeed     from './pages/admin/AdminStockFeed';
 import AdminOldPrices     from './pages/admin/AdminOldPrices';
 import AdminStockRaw      from './pages/admin/AdminStockRaw';
@@ -98,8 +97,9 @@ export default function AdminRoutes() {
         {/* Приёмка, наличие и поставщики — вкладки одного раздела. Маршрут без
             своего пути: адреса остаются прежними, меняется только обрамление. */}
         <Route path="pending-receive" element={<SupplyHome />} />
+        {/* «Оповещения о приёмке» убраны 30.12.2026 */}
+        <Route path="receive-alerts" element={<SupplyHome />} />
         <Route element={<AdminSupplyLayout />}>
-          <Route path="receive-alerts"  element={<AdminReceiveAlerts />} />
           <Route path="out-of-stock"    element={<AdminOutOfStock />} />
           <Route path="buffer-stock"    element={<AdminBufferStock />} />
           <Route path="suppliers"       element={<AdminSuppliers />} />

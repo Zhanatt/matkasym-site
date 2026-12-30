@@ -1,7 +1,7 @@
 import { useState, useEffect, useRef } from 'react';
 import { NavLink, Outlet, useNavigate, useLocation, Navigate } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
-import { adminStats, adminGetNewsUnread, adminGetTelegramLink, adminUnlinkTelegram, adminGetReceiveAlertsCount, adminStockFeedWaiting } from '../../api';
+import { adminStats, adminGetNewsUnread, adminGetTelegramLink, adminUnlinkTelegram, adminStockFeedWaiting } from '../../api';
 import { ADMIN_ROLES, canEnterAdmin, KONSTRUKTOR, DRAWING_ROLES, STOCK_FEED_ROLES, SORT_ROLES, AD_REPORT_ROLES, STOCK_RAW_ROLES, VIDEO_ROLES, canOpenStockFeed, konstruktorCanOpen, supplyHome } from '../../constants/roles';
 import './Admin.css';
 
@@ -41,7 +41,6 @@ export default function AdminLayout() {
   const [sidebarOpen,  setSidebarOpen]  = useState(false);
   const [pendingCount, setPendingCount] = useState(0);
   const [newsUnread,   setNewsUnread]   = useState(0);
-  const [alertsCount,  setAlertsCount]  = useState(0);
   const [feedCount,    setFeedCount]    = useState(0);
   const [tgLink,       setTgLink]       = useState('');
   const [tgConnected,  setTgConnected]  = useState(false);
@@ -60,7 +59,6 @@ export default function AdminLayout() {
     const load = () => {
       adminStats().then(r => setPendingCount(r.data.pending || 0)).catch(() => {});
       adminGetNewsUnread().then(r => setNewsUnread(r.data.count || 0)).catch(() => {});
-      adminGetReceiveAlertsCount().then(r => setAlertsCount(r.data.count || 0)).catch(() => {});
       if (canOpenStockFeed(user.role)) adminStockFeedWaiting().then(r => setFeedCount(r.data.count || 0)).catch(() => {});
     };
     load();
@@ -159,7 +157,7 @@ export default function AdminLayout() {
             return n.roles.includes(user.role);
           }).map(n => {
             const to = typeof n.to === 'function' ? n.to(user.role) : n.to;
-            const badgeCount = n.badge === 'pending' ? pendingCount : n.badge === 'news' ? newsUnread : n.badge === 'alerts' ? alertsCount : n.badge === 'stock_feed' ? feedCount : 0;
+            const badgeCount = n.badge === 'pending' ? pendingCount : n.badge === 'news' ? newsUnread : n.badge === 'stock_feed' ? feedCount : 0;
             return (
               <NavLink
                 key={to}

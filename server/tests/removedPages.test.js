@@ -1,6 +1,6 @@
 /**
  * Убранные страницы: «Поступления товаров» и «Фронтмены и дизайнеры» (28.12.2026),
- * «Заявки на техлист» (30.12.2026).
+ * «Заявки на техлист» и «Оповещения о приёмке» (30.12.2026).
  * Без базы и пакетов: node --test server/tests/removedPages.test.js
  */
 const test   = require('node:test');
@@ -28,11 +28,21 @@ test('старые адреса ведут на живые страницы', ()
   for (const p of ['sets/frontmen', 'frontmen']) assert.ok(s.includes(`path="${p}" element={<Navigate to="/admin/sets" replace />}`), p);
 });
 
-test('«Склад» открывает каждой роли вкладку, на которую у неё есть право', async () => {
+test('«Склад» открывается на «Нет в наличии» у каждой роли', async () => {
   const src = read('client/src/constants/roles.js');
   const { ADMIN_ROLES, supplyHome } = await import(`data:text/javascript,${encodeURIComponent(src)}`);
-  const editors = read('server/middleware/auth.js').match(/exports\.editor = [\s\S]*?\[(.*?)\]/)[1].match(/\w+/g);
-  for (const r of ADMIN_ROLES) assert.equal(supplyHome(r), editors.includes(r) ? '/admin/receive-alerts' : '/admin/out-of-stock', r);
+  for (const r of ADMIN_ROLES) assert.equal(supplyHome(r), '/admin/out-of-stock', r);
+});
+
+test('«Оповещения о приёмке» убраны, приёмка пишет только в историю', () => {
+  for (const f of live) {
+    const s = read(f);
+    assert.doesNotMatch(s, /\bReceiveAlert\b|adminGetReceiveAlerts|alertsCount/, f);
+    if (f !== 'client/src/AdminRoutes.jsx') assert.doesNotMatch(s, /receive-alerts/, f);
+  }
+  assert.match(read('client/src/AdminRoutes.jsx'), /path="receive-alerts" element=\{<SupplyHome \/>\}/);
+  assert.match(read('server/routes/admin.js'), /Принято на склад: \$\{actualQty\} шт\./);
+  assert.ok(fs.existsSync(path.join(ROOT, 'server/models/ReceiveAlert.js')));
 });
 
 test('права людей от записей о закреплении за сетами не зависят', () => {

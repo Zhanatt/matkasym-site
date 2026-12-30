@@ -11,7 +11,6 @@ const ProductLog   = require('../models/ProductLog');
 const CategorySpec = require('../models/CategorySpec');
 const Supplier     = require('../models/Supplier');
 const PhotoLog     = require('../models/PhotoLog');
-const ReceiveAlert = require('../models/ReceiveAlert');
 const LoginLog     = require('../models/LoginLog');
 const SalesRecord  = require('../models/SalesRecord');
 const SalesDoc     = require('../models/SalesDoc');
@@ -1435,67 +1434,12 @@ router.post('/products/:id/receive', protect, canReceiveStock, async (req, res) 
       changedBy:   { id: req.user._id, name: req.user.name, email: req.user.email },
     });
 
-    // Если есть проблема — создаём алерт для админа
-    if (alertType && alertType !== 'ok') {
-      await ReceiveAlert.create({
-        product: product._id,
-        productName: product.fullName || product.name,
-        productSku: product.sku,
-        expectedQty,
-        receivedQty: actualQty,
-        alertType,
-        comment: comment || '',
-        receivedBy: req.user._id,
-        receivedByName: req.user.name,
-      });
-    }
-
     res.json({
       ok: true,
       message: `Принято ${actualQty} шт.`,
       product
     });
   } catch (e) { res.status(500).json({ error: mongoErr(e) }); }
-});
-
-// GET /api/admin/receive-alerts — уведомления о проблемах при приёме (для owner/editor)
-router.get('/receive-alerts', protect, editor, async (req, res) => {
-  try {
-    const { status = 'pending' } = req.query;
-    const filter = status === 'all' ? {} : { status };
-    const alerts = await ReceiveAlert.find(filter)
-      .sort({ createdAt: -1 })
-      .limit(100)
-      .lean();
-    res.json(alerts);
-  } catch (e) { res.status(500).json({ error: e.message }); }
-});
-
-// GET /api/admin/receive-alerts/count — количество непросмотренных алертов
-router.get('/receive-alerts/count', protect, editor, async (req, res) => {
-  try {
-    const count = await ReceiveAlert.countDocuments({ status: 'pending' });
-    res.json({ count });
-  } catch (e) { res.status(500).json({ error: e.message }); }
-});
-
-// PUT /api/admin/receive-alerts/:id — обновить статус алерта
-router.put('/receive-alerts/:id', protect, editor, async (req, res) => {
-  try {
-    const { status, resolvedComment } = req.body;
-    const alert = await ReceiveAlert.findByIdAndUpdate(
-      req.params.id,
-      {
-        status,
-        resolvedBy: req.user._id,
-        resolvedAt: new Date(),
-        resolvedComment: resolvedComment || '',
-      },
-      { new: true }
-    );
-    if (!alert) return res.status(404).json({ error: 'Не найдено' });
-    res.json(alert);
-  } catch (e) { res.status(500).json({ error: e.message }); }
 });
 
 // POST /api/admin/products/:id/add-stock — добавить остатки (для склада)

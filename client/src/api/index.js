@@ -247,9 +247,6 @@ export const adminReceiveProduct   = (id, data)    => api.post(`/admin/products/
 export const adminAddStock         = (id, data)    => api.post(`/admin/products/${id}/add-stock`, data);
 
 // Receive Alerts (уведомления о приёме)
-export const adminGetReceiveAlerts      = (status) => api.get('/admin/receive-alerts', { params: { status } });
-export const adminGetReceiveAlertsCount = ()       => api.get('/admin/receive-alerts/count');
-export const adminUpdateReceiveAlert    = (id, data) => api.put(`/admin/receive-alerts/${id}`, data);
 
 
 // Порядок категорий в сете — настройка витрины, правится из панели сета
