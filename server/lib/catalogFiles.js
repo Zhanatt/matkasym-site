@@ -57,8 +57,9 @@ const db = () => mongoose.connection.db;
 
 async function fingerprintSet(meta) {
   const fields = [...CONTENT, 'price', 'priceWholesale', 'description'];
-  const rows = await db().collection('products').find({ set: { $in: meta.deps }, isDraft: { $ne: true }, mergedInto: null, offSite: null }).project(Object.fromEntries(fields.map(f => [f, 1]))).sort({ _id: 1 }).toArray();
-  return sha([LAYOUT_REV, codeRev(SET_CODE(meta.script)), meta.name, rows.map(p => [String(p._id), pick(p, fields)])]);
+  // Зачёркнутая цена (№43) входит в отпечаток, только если заполнена: каталоги без акций не пересобираются зря
+  const rows = await db().collection('products').find({ set: { $in: meta.deps }, isDraft: { $ne: true }, mergedInto: null, offSite: null }).project({ ...Object.fromEntries(fields.map(f => [f, 1])), priceStrike: 1 }).sort({ _id: 1 }).toArray();
+  return sha([LAYOUT_REV, codeRev(SET_CODE(meta.script)), meta.name, rows.map(p => [String(p._id), pick(p, fields), ...(p.priceStrike ? [p.priceStrike] : [])])]);
 }
 
 async function fingerprintBrand(brand, priceType) {
