@@ -16,6 +16,32 @@ const hook = express.Router();
 // Ответ — готовый текст, скрипт печатает его в окно и журнал. Ключ проверяем до чтения тела.
 const text = (res, code, status, body) => res.status(code).set('X-Feed-Status', status).type('text/plain; charset=utf-8').send(body);
 
+const photos = require('../lib/stockPhotos');
+
+// Ключ — до чтения тела, как у остатков
+const byKey = async (req, res, next) => {
+  try {
+    req.feed = await feed.checkKey(req.params.base, req.get('x-feed-key'));
+    if (!req.feed) return text(res, 401, 'denied', 'Сайт не принял ключ. Создайте новый в админке и впишите его в настройки скрипта.');
+    next();
+  } catch (e) { console.error('[stockFeed] key:', e.message); text(res, 500, 'error', 'Сайт не смог проверить ключ.'); }
+};
+const parsed = buf => { try { return JSON.parse(buf.toString('utf8')); } catch { return null; } };
+
+// Картинки справочника 1С (lib/stockPhotos.js). Первая строка ответа — для скрипта, вторая — человеку
+hook.post('/:base/photos/plan', byKey, express.raw({ type: 'application/octet-stream', limit: '15mb' }), async (req, res) => {
+  try {
+    const r = await photos.plan(req.params.base, parsed(req.body));
+    text(res, 200, 'photos', `${r.need.join(',')}\nКартинок в 1С: ${r.total}, прислать: ${r.need.length}` + (r.gone ? `, убрал пропавших из 1С: ${r.gone}` : ''));
+  } catch (e) { console.error('[stockPhotos] plan:', e.message); text(res, 400, 'error', `\nКартинки не приняты: ${e.message}`); }
+});
+hook.post('/:base/photos', byKey, express.raw({ type: 'application/octet-stream', limit: '15mb' }), async (req, res) => {
+  try {
+    const r = await photos.accept(req.params.base, parsed(req.body));
+    text(res, 200, 'photos', `${r.saved}\nСохранено картинок: ${r.saved}` + (r.failed.length ? `, не вышло: ${r.failed.length} (${r.failed.slice(0, 3).join('; ')})` : ''));
+  } catch (e) { console.error('[stockPhotos] send:', e.message); text(res, 400, 'error', `0\nКартинки не приняты: ${e.message}`); }
+});
+
 hook.post('/:base', async (req, res, next) => {
   try {
     req.feed = await feed.checkKey(req.params.base, req.get('x-feed-key'));

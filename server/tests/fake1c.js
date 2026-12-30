@@ -31,10 +31,10 @@ const field = (name, ...refs) => ({ 'Имя': name, 'Тип': { 'Типы': () =
 const CURRENCY = metaObj('Справочник.Валюты');
 const ITEMS = metaObj('Справочник.Номенклатура');
 const unitFields = w => w.units?.fields || { ЕдиницаИзмерения: 'Справочник.КлассификаторЕдиницИзмерения' };
-// photos: { field, catalog, reg?, old?, files: { название товара: { ext, size } }, attached?: [[расширение, файлов, товаров]] } — картинки в карточке.
+// photos: { field, catalog, reg?, old?, noVersion?, files: { название товара: { ext, size, ver?, bytes? } }, attached?: [[расширение, файлов, товаров]] } — картинки в карточке.
 // old — как в УТ 10 и БП 2.0: в справочнике поле Хранилище, в нём Картинка
 const filesMeta = w => metaObj(w.photos.catalog, w.photos.old ? [field('Объект'), field('ВидДанных'), field('Хранилище')] : [field('Расширение'), field('ТипХраненияФайла')]);
-const blob = (f, store) => ({ 'Размер': () => f.size, 'Записать': path => { store[path] = 'картинка ' + f.size; } });
+const blob = (f, store) => ({ 'Размер': () => f.size, bytes: f.bytes || 'картинка ' + f.size, 'Записать': path => { store[path] = 'картинка ' + f.size; } });
 const itemsMeta = w => metaObj('Справочник.Номенклатура', Object.entries(unitFields(w)).map(([n, c]) => field(n, ...(c ? [metaObj(c)] : [])))
   .concat(w.photos ? [field(w.photos.field, filesMeta(w))] : []));
 function answerPhotos(world, text, params) {
@@ -45,6 +45,13 @@ function answerPhotos(world, text, params) {
     const f = p.files[it.name], obj = { 'Хранилище': { 'Получить': () => ({ kind: 'Картинка', 'Формат': () => ({ name: f.ext.toUpperCase() }), 'ПолучитьДвоичныеДанные': () => blob(f, world.store) }) } };
     return [it.name, { file: it.name, ...(p.old === 'object' ? { 'ПолучитьОбъект': () => obj } : {}) }];
   });
+  // Выгрузка: код, название, ссылка на файл и её версия (ver — без ВерсияДанных, как у старой платформы)
+  const sync = new RegExp(`^ВЫБРАТЬ Тов\\.Код, Тов\\.Наименование, Тов\\.${p.field}(, Тов\\.${p.field}\\.ВерсияДанных)? ИЗ Справочник\\.Номенклатура КАК Тов ГДЕ НЕ Тов\\.ЭтоГруппа И НЕ Тов\\.ПометкаУдаления И НЕ Тов\\.${p.field} = ЗНАЧЕНИЕ\\(${p.catalog.replace('.', '\\.')}\\.ПустаяСсылка\\)$`).exec(text);
+  if (sync) {
+    if (sync[1] && p.noVersion) throw new Error('Поле не найдено ВерсияДанных');
+    return world.items.filter(it => p.files[it.name] && !it.deleted).map(it => [it.code, it.name,
+      { file: it.name, 'УникальныйИдентификатор': () => ({ name: 'uid-' + it.code }) }, ...(sync[1] ? [p.files[it.name].ver || 'v1'] : [])]);
+  }
   const f = params['Файл'] && p.files[params['Файл'].file];
   if (text === `ВЫБРАТЬ Ф.Расширение, Ф.ТипХраненияФайла ИЗ ${p.catalog} КАК Ф ГДЕ Ф.Ссылка = &Файл`) return [[f.ext, { name: 'ВИнформационнойБазе' }]];
   if (p.reg && text === `ВЫБРАТЬ Р.ДвоичныеДанныеФайла ИЗ РегистрСведений.${p.reg} КАК Р ГДЕ Р.Файл = &Файл`) return [[{ 'Получить': () => ({ kind: 'Двоичные данные', ...blob(f, world.store) }) }]];
@@ -160,6 +167,8 @@ function runScript({ mode, last = false, retry = false, pc = {}, input = '', wor
       'РегистрыСведений': priceMeta(world), 'НайтиПоПолномуИмени': n => (n === 'Справочник.Номенклатура' ? itemsMeta(world) : world.photos && n === world.photos.catalog ? filesMeta(world) : undefined), 'НайтиПоТипу': t => (t === 'Число' ? undefined : t) },
     'String': r => r.name,
     'ТипЗнч': v => ({ name: v.kind || 'Число' }),
+    // С переносами строк, как у 1С
+    'Base64Строка': dd => Buffer.from(dd.bytes).toString('base64').replace(/(.{8})/g, '$1\r\n'),
     NewObject(kind) {
       if (kind === 'Массив') return { 'Добавить'() {} };
       if (kind !== 'Запрос') throw new Error('Неизвестный объект ' + kind);

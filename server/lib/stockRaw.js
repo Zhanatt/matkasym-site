@@ -9,9 +9,11 @@
  *   goods       — товар ли это для раздела «Связи с 1С» (не сырьё, не услуга, не деталь)
  *   retail, wholesale, dealer — цены 1С в сомах, 0 — цены этого типа нет
  *   other       — остальные типы цен того же регистра 1С (закупочная и др.), в порядке otherTypes; нет ни одной — поля нет
+ *   photo       — в поиске: картинка из 1С (lib/stockPhotos.js), нет — поля нет
  */
 const StockRaw = require('../models/StockRaw');
 const { NOT_GOODS, PART_NAME } = require('./stockDirectory');
+const { urls: photoUrls, keyOf } = require('./stockPhotos');
 
 const RAW_BASES = ['matkasym'];
 const KEYS = ['retail', 'wholesale', 'dealer'];        // порядок цен в строке посылки: [номер товара, розн., опт., дилер.]
@@ -90,8 +92,11 @@ async function search(q, { base = 'matkasym', limit = 50 } = {}) {
   if (!d) return { at: null, pricesAt: null, pricesNote: '', otherTypes: [], otherNote: '', warehouses: [], total: 0, items: [] };
   const list = words(q);
   const found = d.items.filter(i => list.every(w => flat(`${i.name} ${i.code} ${i.folder}`).includes(w)));
+  const shown = found.slice(0, Math.min(Math.max(1, Number(limit) || 50), 500));
+  const pics = await photoUrls(base).catch(() => ({}));
+  const items = shown.map(i => (pics[keyOf(i.code, i.name)] ? { ...i, photo: pics[keyOf(i.code, i.name)] } : i));
   return { at: d.at, readAt: d.readAt, pricesAt: d.pricesAt, pricesNote: d.pricesNote, otherTypes: d.otherTypes || [], otherNote: d.otherNote || '', warehouses: d.warehouses,
-    total: found.length, items: found.slice(0, Math.min(Math.max(1, Number(limit) || 50), 500)) };
+    total: found.length, photos: Object.keys(pics).length, items };
 }
 
 module.exports = { RAW_BASES, save, search, toRows, pricesOf, otherOf };
