@@ -7,13 +7,21 @@ import { cloudinaryOpt } from '../../utils/drive';
 import './StockFeed.css';
 import './StockRaw.css';
 
-// «Справочник 1С»: весь справочник Matkasym из последней посылки — сырьё, крепёж и товары,
+// «Справочник 1С»: справочник Matkasym из последней посылки — сырьё, крепёж и детали, без готовой продукции,
 // с картинкой, остатком, тремя ценами 1С и остальными её типами цен (server/lib/stockRaw.js, stockPhotos.js). Только смотреть. Видят владелец, дизайнеры и конструкторы,
 // все со всеми ценами. Ссылка на «Обмен с 1С» — тем, кому он открыт (конструктору нет).
 
 const when = d => (d ? new Date(d).toLocaleString('ru', { day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit' }) : '—');
 const som  = n => (n ? `${n.toLocaleString('ru')} сом` : '—');
 const cost = (n, t) => `${n.toLocaleString('ru')} ${t.som !== false ? 'сом' : t.currency || ''}`.trim();
+
+// Только заполненные цены, по одной на строку блока: пустые «—» мешали читать
+function pricesOf(r, types = []) {
+  const list = [['розн.', r.retail && som(r.retail)], ['опт.', r.wholesale && som(r.wholesale)], ['дил.', r.dealer && som(r.dealer)],
+    ...types.map((t, k) => [t.name.toLowerCase(), r.other?.[k] > 0 && cost(r.other[k], t)])].filter(([, v]) => v);
+  if (!list.length) return <span className="raw-none">цен в 1С нет</span>;
+  return list.map(([k, v]) => <span key={k}>{k} <b>{v}</b></span>);
+}
 
 export default function AdminStockRaw() {
   const { user } = useAuth();
@@ -40,9 +48,9 @@ function Page({ feed }) {
       <div className="admin-page-header"><h1 className="admin-page-title">Справочник 1С Matkasym</h1></div>
 
       <div className="feed-card feed-line">
-        <span className="feed-grow"><b>Сырьё, крепёж и товары</b>
+        <span className="feed-grow"><b>Сырьё, крепёж и детали</b>
           <small>Посылка: {when(data?.at)} · цены из посылки: {when(data?.pricesAt)}{data?.pricesNote ? ` · ${data.pricesNote}` : ''}</small>
-          <small>Остаток — сумма складов: {(data?.warehouses || []).join(', ') || '—'}. На сайт отсюда ничего не пишется.</small>
+          <small>Готовая продукция здесь не показана. Остаток — сумма складов: {(data?.warehouses || []).join(', ') || '—'}. На сайт отсюда ничего не пишется.</small>
           <small>Картинки из 1С: {data?.photos || 0}. Новые и изменённые приходят с каждой выгрузкой.</small>
           <small>Другие типы цен 1С: {data?.otherTypes?.length ? data.otherTypes.map(t => `${t.name} (${t.count})`).join(', ') : '—'}{data?.otherNote ? ` · ${data.otherNote}` : ''}</small></span>
         {data && <span className="feed-n">{data.total}</span>}
@@ -65,11 +73,11 @@ function Page({ feed }) {
                 : <span className="raw-photo raw-nophoto" aria-hidden="true" />}
               <span className="raw-name">
                 <b>{r.name}</b>
-                <small>код {r.code || '—'} · {r.folder || 'без папки'}{r.goods ? '' : ' · сырьё/деталь'}</small>
-                <small>Остаток {r.stock} {r.unit} · розн. {som(r.retail)} · опт. {som(r.wholesale)} · дил. {som(r.dealer)}</small>
-                {r.other && (data.otherTypes || []).some((t, k) => r.other[k] > 0) && (
-                  <small>{(data.otherTypes || []).map((t, k) => (r.other[k] > 0 ? `${t.name.toLowerCase()} ${cost(r.other[k], t)}` : null)).filter(Boolean).join(' · ')}</small>
-                )}
+                <small>код {r.code || '—'} · {r.folder || 'без папки'}</small>
+                <span className="raw-nums">
+                  <span className="raw-stock">Остаток <b>{r.stock.toLocaleString('ru')} {r.unit}</b></span>
+                  <span className="raw-prices">{pricesOf(r, data.otherTypes)}</span>
+                </span>
               </span>
             </div>
           ))}

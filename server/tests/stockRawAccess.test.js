@@ -13,7 +13,10 @@ const DOC = {
   base: 'matkasym', at: new Date(), readAt: new Date(), pricesAt: new Date(), pricesNote: 'секрет-цен', warehouses: ['9 ГП', 'Склад сырья'],
   otherTypes: [{ name: 'Закупочная', som: true, count: 1 }, { name: 'Себестоимость', som: true, count: 1 }], otherNote: 'секрет-других',
   items: [{ code: '0001', name: 'Болт М8', folder: 'Крепеж', unit: 'шт', stock: 5, byWarehouse: [5, 0], goods: false,
-    retail: 10, wholesale: 777001, dealer: 777002, other: [777003, 777004] }],
+    retail: 10, wholesale: 777001, dealer: 777002, other: [777003, 777004] },
+    { code: '0002', name: 'Вешалка MURAS', folder: '1 Готовая продукция/1640 / ХОУМ', unit: 'шт', stock: 9, byWarehouse: [9, 0], goods: true, retail: 0, wholesale: 980, dealer: 900 },
+    { code: '0003', name: 'Покраска вешалки', folder: '1 Готовая продукция/1640 / ХОУМ', unit: 'шт', stock: 1, byWarehouse: [1, 0], goods: false, retail: 0, wholesale: 0, dealer: 0 },
+    { code: '0004', name: 'Рециркулятор', folder: '0 К удалению/ устаревшие', unit: 'шт', stock: 3, byWarehouse: [3, 0], goods: false, retail: 0, wholesale: 0, dealer: 0 }],
 };
 const lean = v => ({ lean: async () => v });
 const models = {
@@ -82,4 +85,13 @@ test('списки ролей на сервере и клиенте совпад
   assert.deepEqual(client, STOCK_RAW_ROLES);
   assert.deepEqual(STOCK_RAW_ROLES, ['owner', 'designer', 'konstruktor']);
   assert.ok(/'\/admin\/stock-raw'/.test(src.match(/KONSTRUKTOR_PATHS = \[[^\]]*\]/)[0]));
+});
+
+test('готовой продукции в справочнике нет, только сырьё и детали', async () => {
+  const d = JSON.parse((await ask('owner')).text);
+  assert.deepEqual(d.items.map(i => i.code), ['0001', '0004']);
+  assert.equal(d.total, 2);
+  const { isProduct } = require('../lib/stockRaw');
+  assert.equal(isProduct({ goods: false, folder: '1 Готовая продукция/1640' }), true);
+  assert.equal(isProduct({ goods: false, folder: '3 Основные материалы /сырье 1620 / 3 КРЕПЕЖИ' }), false);
 });

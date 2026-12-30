@@ -86,12 +86,17 @@ async function save(batch, raw, rawOther) {
 const words = q => String(q || '').toLowerCase().replace(/ё/g, 'е').split(/\s+/).filter(Boolean);
 const flat  = s => String(s || '').toLowerCase().replace(/ё/g, 'е');
 
-/** Поиск по названию, коду или папке. → { at, pricesAt, pricesNote, warehouses, total, items } */
+/** Готовая продукция: в справочнике её не показываем, только сырьё и детали (решение Жаната 30.12.2026).
+ *  Продукция — это и товар по признаку goods, и всё из папки «… Готовая продукция …», даже деталь по названию */
+const PRODUCT_FOLDER = /^\s*\d*\s*готов/i;
+const isProduct = i => i.goods === true || PRODUCT_FOLDER.test(i.folder || '');
+
+/** Поиск по названию, коду или папке, без готовой продукции. → { at, pricesAt, pricesNote, warehouses, total, items } */
 async function search(q, { base = 'matkasym', limit = 50 } = {}) {
   const d = await StockRaw.findOne({ base }).lean();
   if (!d) return { at: null, pricesAt: null, pricesNote: '', otherTypes: [], otherNote: '', warehouses: [], total: 0, items: [] };
   const list = words(q);
-  const found = d.items.filter(i => list.every(w => flat(`${i.name} ${i.code} ${i.folder}`).includes(w)));
+  const found = d.items.filter(i => !isProduct(i) && list.every(w => flat(`${i.name} ${i.code} ${i.folder}`).includes(w)));
   const shown = found.slice(0, Math.min(Math.max(1, Number(limit) || 50), 500));
   const pics = await photoUrls(base).catch(() => ({}));
   const items = shown.map(i => (pics[keyOf(i.code, i.name)] ? { ...i, photo: pics[keyOf(i.code, i.name)] } : i));
@@ -112,4 +117,4 @@ function forRole(data, user) {
   return { ...pick(data, SHARED_TOP), items: (data.items || []).map(i => pick(i, SHARED_ROW)) };
 }
 
-module.exports = { RAW_BASES, SHARED_ROW, save, search, forRole, toRows, pricesOf, otherOf };
+module.exports = { RAW_BASES, SHARED_ROW, isProduct, save, search, forRole, toRows, pricesOf, otherOf };
