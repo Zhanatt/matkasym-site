@@ -31,8 +31,10 @@ const field = (name, ...refs) => ({ 'Имя': name, 'Тип': { 'Типы': () =
 const CURRENCY = metaObj('Справочник.Валюты');
 const ITEMS = metaObj('Справочник.Номенклатура');
 const unitFields = w => w.units?.fields || { ЕдиницаИзмерения: 'Справочник.КлассификаторЕдиницИзмерения' };
-// photos: { field, catalog, reg?, files: { название товара: { ext, size } }, attached?: [[расширение, файлов, товаров]] } — картинки в карточке
-const filesMeta = w => metaObj(w.photos.catalog, [field('Расширение'), field('ТипХраненияФайла')]);
+// photos: { field, catalog, reg?, old?, files: { название товара: { ext, size } }, attached?: [[расширение, файлов, товаров]] } — картинки в карточке.
+// old — как в УТ 10 и БП 2.0: в справочнике поле Хранилище, в нём Картинка
+const filesMeta = w => metaObj(w.photos.catalog, w.photos.old ? [field('Объект'), field('ВидДанных'), field('Хранилище')] : [field('Расширение'), field('ТипХраненияФайла')]);
+const blob = (f, store) => ({ 'Размер': () => f.size, 'Записать': path => { store[path] = 'картинка ' + f.size; } });
 const itemsMeta = w => metaObj('Справочник.Номенклатура', Object.entries(unitFields(w)).map(([n, c]) => field(n, ...(c ? [metaObj(c)] : [])))
   .concat(w.photos ? [field(w.photos.field, filesMeta(w))] : []));
 function answerPhotos(world, text, params) {
@@ -40,14 +42,12 @@ function answerPhotos(world, text, params) {
   if (!p) return null;
   const list = new RegExp(`^ВЫБРАТЬ Тов\\.Наименование, Тов\\.${p.field} ИЗ Справочник\\.Номенклатура КАК Тов ГДЕ НЕ Тов\\.ЭтоГруппа И НЕ Тов\\.ПометкаУдаления И НЕ Тов\\.${p.field} = ЗНАЧЕНИЕ\\(${p.catalog.replace('.', '\\.')}\\.ПустаяСсылка\\)$`);
   if (list.test(text)) return world.items.filter(it => p.files[it.name] && !it.deleted).map(it => [it.name, { file: it.name }]);
-  if (text === `ВЫБРАТЬ Ф.Расширение, Ф.ТипХраненияФайла ИЗ ${p.catalog} КАК Ф ГДЕ Ф.Ссылка = &Файл`) {
-    const f = p.files[params['Файл'].file];
-    return [[f.ext, { name: 'ВИнформационнойБазе' }]];
-  }
-  if (p.reg && text === `ВЫБРАТЬ Р.ДвоичныеДанныеФайла ИЗ РегистрСведений.${p.reg} КАК Р ГДЕ Р.Файл = &Файл`) {
-    const f = p.files[params['Файл'].file];
-    return [[{ 'Получить': () => ({ 'Размер': () => f.size }) }]];
-  }
+  const f = params['Файл'] && p.files[params['Файл'].file];
+  if (text === `ВЫБРАТЬ Ф.Расширение, Ф.ТипХраненияФайла ИЗ ${p.catalog} КАК Ф ГДЕ Ф.Ссылка = &Файл`) return [[f.ext, { name: 'ВИнформационнойБазе' }]];
+  if (p.reg && text === `ВЫБРАТЬ Р.ДвоичныеДанныеФайла ИЗ РегистрСведений.${p.reg} КАК Р ГДЕ Р.Файл = &Файл`) return [[{ 'Получить': () => ({ kind: 'Двоичные данные', ...blob(f, world.store) }) }]];
+  if (p.old && text === `ВЫБРАТЬ Ф.ВидДанных ИЗ ${p.catalog} КАК Ф ГДЕ Ф.Ссылка = &Файл`) return [[{ name: 'Изображение' }]];
+  if (p.old && text === `ВЫБРАТЬ Ф.Хранилище ИЗ ${p.catalog} КАК Ф ГДЕ Ф.Ссылка = &Файл`)
+    return [[{ 'Получить': () => ({ kind: 'Картинка', 'Формат': () => ({ name: f.ext.toUpperCase() }), 'ПолучитьДвоичныеДанные': () => blob(f, world.store) }) }]];
   if (text === `ВЫБРАТЬ Ф.Расширение, КОЛИЧЕСТВО(*), КОЛИЧЕСТВО(РАЗЛИЧНЫЕ Ф.ВладелецФайла) ИЗ Справочник.НоменклатураПрисоединенныеФайлы КАК Ф ГДЕ НЕ Ф.ПометкаУдаления СГРУППИРОВАТЬ ПО Ф.Расширение`)
     return p.attached || [];
   return null;
@@ -136,6 +136,7 @@ function runScript({ mode, last = false, retry = false, pc = {}, input = '', wor
     for (const k in all) if (all[k] === undefined) delete all[k];      // строки нет в файле, как у настроек прежней версии
     store[SETTINGS_FILE] = 'Подсказка\r\n' + Object.entries(all).map(([k, v]) => `${k} = ${v}`).join('\r\n');
   }
+  world = { ...world, store };
   const deny = f => { if (readOnly && f.startsWith(readOnly)) throw new Error('Permission denied'); return f; };
   const stream = name => ({ WriteLine(t) { store[name] = (store[name] || '') + t + '\r\n'; }, Write(t) { store[name] = (store[name] || '') + t; },
     ReadAll: () => store[name], get AtEndOfStream() { return !store[name]; }, Close() {} });
@@ -153,6 +154,7 @@ function runScript({ mode, last = false, retry = false, pc = {}, input = '', wor
     'Метаданные': { 'РегистрыБухгалтерии': metaList([{ 'Имя': 'Хозрасчетный', 'ПланСчетов': { 'Имя': 'Хозрасчетный' } }]),
       'РегистрыСведений': priceMeta(world), 'НайтиПоПолномуИмени': n => (n === 'Справочник.Номенклатура' ? itemsMeta(world) : world.photos && n === world.photos.catalog ? filesMeta(world) : undefined), 'НайтиПоТипу': t => (t === 'Число' ? undefined : t) },
     'String': r => r.name,
+    'ТипЗнч': v => ({ name: v.kind || 'Число' }),
     NewObject(kind) {
       if (kind === 'Массив') return { 'Добавить'() {} };
       if (kind !== 'Запрос') throw new Error('Неизвестный объект ' + kind);

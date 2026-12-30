@@ -860,34 +860,69 @@ function schedule(s, now) {
 /** Значение из 1С строкой: числа и строки как есть, остальное (перечисления) — через Строка() самой 1С */
 function txt(ib, v) { return typeof v === 'number' || typeof v === 'string' ? String(v) : trim(ib['String'](v)); }
 
-/** ХранилищеЗначения или ДвоичныеДанные → размер в байтах; null — пусто или не двоичные данные */
-function blobSize(v) {
+var PHOTO_SAMPLE = DIR + 'foto-proba';    // + расширение: первая картинка, чтобы увидеть её глазами
+
+/**
+ * Что лежит в хранилище: { size, ext, data, kind }. В старых конфигурациях (УТ 10, БП 2.0) там Картинка,
+ * байты у неё — ПолучитьДвоичныеДанные(); в новых — сразу ДвоичныеДанные. null — пусто.
+ */
+function blobInfo(ib, v) {
   if (v === null || v === undefined) return null;
-  try { var d = v['Получить'] ? v['Получить']() : v; return d && d['Размер'] ? Number(d['Размер']()) : null; }
-  catch (e) { return null; }
+  var d = v, kind = '';
+  try { if (v['Получить']) d = v['Получить'](); } catch (e) {}
+  if (d === null || d === undefined) return null;
+  try { kind = trim(ib['String'](ib['ТипЗнч'](d))); } catch (e) {}
+  var ext = '';
+  try {
+    if (d['ПолучитьДвоичныеДанные']) {
+      try { var f = trim(ib['String'](d['Формат']())); ext = /png/i.test(f) ? 'png' : /gif/i.test(f) ? 'gif' : /bmp/i.test(f) ? 'bmp' : /jpe?g/i.test(f) ? 'jpg' : ''; } catch (e2) {}
+      d = d['ПолучитьДвоичныеДанные']();
+    }
+    if (d && d['Размер']) return { size: Number(d['Размер']()), ext: ext, data: d, kind: kind };
+  } catch (e) {}
+  return { size: null, kind: kind || 'неизвестно что' };
 }
 
 /** Где лежат байты одной картинки и читаются ли. ref — справочник файлов { name, meta }, value — ссылка на файл */
 function photoProbe(ib, ref, value) {
-  var attrs = {}, store = '', info = [], size = null, cols = [], sel = [];
-  eachMeta(ref.meta['Реквизиты'], function (f) { var n = String(f['Имя']); attrs[n] = 1; if (!store && /хранилищ/i.test(n)) store = n; });
-  each(['Расширение', 'ТипХраненияФайла'], function (n) { if (attrs[n]) { cols.push(n); sel.push('Ф.' + n); } });
+  var attrs = {}, stores = [], all = [], info = [], got = null, inside = [], cols = [], sel = [];
+  eachMeta(ref.meta['Реквизиты'], function (f) {
+    var n = String(f['Имя']); attrs[n] = 1; all.push(n);
+    if (/хранилищ|изображ|картин|двоичн/i.test(n) && !fieldRefs(ib, f).length) stores.push(n);
+  });
+  each(['Расширение', 'ТипХраненияФайла', 'ВидДанных'], function (n) { if (attrs[n]) { cols.push(n); sel.push('Ф.' + n); } });
   if (cols.length) query(ib, 'ВЫБРАТЬ ' + sel.join(', ') + ' ИЗ ' + ref.name + ' КАК Ф ГДЕ Ф.Ссылка = &Файл', { 'Файл': value },
-    function (r) { each(cols, function (n, i) { info.push((n === 'Расширение' ? 'формат ' : 'хранение ') + txt(ib, r(i))); }); });
-  // БП 2.0: байты прямо в справочнике
-  if (store) query(ib, 'ВЫБРАТЬ Ф.' + store + ' ИЗ ' + ref.name + ' КАК Ф ГДЕ Ф.Ссылка = &Файл', { 'Файл': value }, function (r) { size = blobSize(r(0)); });
+    function (r) { each(cols, function (n, i) { info.push((n === 'Расширение' ? 'формат ' : n === 'ВидДанных' ? 'вид ' : 'хранение ') + txt(ib, r(i))); }); });
+  // УТ 10, БП 2.0: байты прямо в справочнике
+  each(stores, function (n) {
+    if (got && got.size) return;
+    query(ib, 'ВЫБРАТЬ Ф.' + n + ' ИЗ ' + ref.name + ' КАК Ф ГДЕ Ф.Ссылка = &Файл', { 'Файл': value }, function (r) {
+      var b = blobInfo(ib, r(0));
+      inside.push(n + ': ' + (b ? b.kind + (b.size ? ', ' + Math.round(b.size / 1024) + ' КБ' : '') : 'пусто'));
+      if (b && b.size) got = b;
+    });
+  });
   // БП 3.0: байты в регистре сведений «файл → двоичные данные»
-  if (size === null) eachMeta(ib['Метаданные']['РегистрыСведений'], function (reg) {
-    if (size !== null) return;
+  if (!got) eachMeta(ib['Метаданные']['РегистрыСведений'], function (reg) {
+    if (got) return;
     var dim = '', res = '';
     eachMeta(reg['Измерения'], function (f) { each(fieldRefs(ib, f), function (x) { if (x.name === ref.name) dim = String(f['Имя']); }); });
     if (!dim) return;
     eachMeta(reg['Ресурсы'], function (f) { if (!res && /двоичн|хранилищ/i.test(f['Имя'])) res = String(f['Имя']); });
     if (!res) return;
-    query(ib, 'ВЫБРАТЬ Р.' + res + ' ИЗ РегистрСведений.' + reg['Имя'] + ' КАК Р ГДЕ Р.' + dim + ' = &Файл', { 'Файл': value }, function (r) { size = blobSize(r(0)); });
-    if (size !== null) info.push('лежит в регистре ' + reg['Имя']);
+    query(ib, 'ВЫБРАТЬ Р.' + res + ' ИЗ РегистрСведений.' + reg['Имя'] + ' КАК Р ГДЕ Р.' + dim + ' = &Файл', { 'Файл': value }, function (r) {
+      var b = blobInfo(ib, r(0));
+      if (b && b.size) { got = b; info.push('лежит в регистре ' + reg['Имя']); }
+    });
   });
-  info.push(size !== null ? 'первая картинка читается, ' + Math.round(size / 1024) + ' КБ' : 'байты первой картинки в базе не нашёл, возможно, она в томе на диске');
+  if (!got) {
+    info.push('байты первой картинки не нашёл. ' + (inside.length ? 'В полях: ' + inside.join('; ') : 'Поля справочника: ' + all.join(', ')));
+    return info.join(', ');
+  }
+  var line = 'первая картинка читается, ' + (got.ext ? got.ext + ', ' : '') + Math.round(got.size / 1024) + ' КБ';
+  try { var path = PHOTO_SAMPLE + '.' + (got.ext || 'jpg'); got.data['Записать'](path); line += ', сохранил её: ' + path; }
+  catch (e) { line += ' (сохранить для просмотра не вышло: ' + errText(e) + ')'; }
+  info.push(line);
   return info.join(', ');
 }
 
