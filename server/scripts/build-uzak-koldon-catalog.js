@@ -84,7 +84,7 @@ const SERIES = {
 const SINGLES_WARDROBE = ['MKS-UK-W001-1', 'MKS-UK-W074', 'MKS-UK-001'];
 
 // ── Данные ─────────────────────────────────────────────────────────────────
-const { saleTag, wasText, SALE_CSS } = require('../lib/catalogLayout');
+const { saleTag, SALE_CSS } = require('../lib/catalogLayout');
 const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 const plural = (n, a, b, c) => { const m = n % 10, h = n % 100;
   return `${n} ${m === 1 && h !== 11 ? a : m >= 2 && m <= 4 && (h < 12 || h > 14) ? b : c}`; };

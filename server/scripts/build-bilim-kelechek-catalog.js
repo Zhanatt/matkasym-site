@@ -26,7 +26,7 @@ const asset = (id, w, trim = true) => `${CLOUD}/${trim ? 'e_trim:10/' : ''}f_jpg
 const fromUrl = (url, w) => url.replace('/upload/', `/upload/f_jpg,q_auto:good,w_${w},c_limit/`);
 const LOGO = `${CLOUD}/matkasym/catalog-assets/logo-main.jpg`;
 
-const { saleTag, wasText, SALE_CSS } = require('../lib/catalogLayout');
+const { saleTag, rowPrice, SALE_CSS } = require('../lib/catalogLayout');
 const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 const money = n => n > 0 ? `${n.toLocaleString('ru-RU').replace(/ |,/g, ' ')} сом` : 'по запросу';
 const tag = (n, label, was) => `<div class="price">${label && n > 0 ? `<span>${label}</span>` : ''}${was > n && n > 0 ? saleTag(n, was) : `<b class="tag">${money(n)}</b>`}</div>`;
@@ -37,7 +37,7 @@ const page = (body, cls = '') => {
   return `<section class="page ${cls}">${body}
     <footer class="foot"><span class="foot-l"><img src="${LOGO}" alt="MATKASYM"><i>BILIM KELECHEK</i></span><span>${String(pageNo).padStart(2, '0')}</span></footer></section>`;
 };
-const dl = rows => `<dl class="dl">${rows.filter(r => r[1]).map(([k, v, wasHtml = '']) => `<dt>${esc(k)}</dt><dd>${wasHtml}${esc(v)}</dd>`).join('')}</dl>`;
+const dl = rows => `<dl class="dl">${rows.filter(r => r[1]).map(([k, v, html]) => `<dt>${esc(k)}</dt><dd>${html || esc(v)}</dd>`).join('')}</dl>`;
 
 // Полоса товара: шапка, большое фото, снизу — второе фото и характеристики
 function productPage({ n, kind, title, lead, hero, second, rows, price, was, priceLabel, extra = '' }) {
@@ -166,7 +166,7 @@ h2 { font-family:Montserrat, Helvetica, sans-serif; font-weight:700; font-size:2
     hero: deskHero, second: chairPic,
     price: desk.price || 0, was: desk.priceStrike, priceLabel: 'розничная цена, парта + 2 стула',  // цена карточки — это уже комплект (сказал пользователь 30.11)
     rows: [['Столешница', '120 × 45 см, под дерево'], ['Каркас', 'металлический, оранжевый'], ['Передняя панель', 'белая, горы и волны'],
-      ['Стул', 'белый перфорированный пластик'], ['Комплект', 'парта + 2 стула'], ['Стул отдельно', fmt(chair.price || 0), wasText(chair.price, chair.priceStrike)]],
+      ['Стул', 'белый перфорированный пластик'], ['Комплект', 'парта + 2 стула'], ['Стул отдельно', fmt(chair.price || 0), chair.price > 0 && rowPrice(chair.price, chair.priceStrike)]],
   }));
 
   // 4. Стол I 1 R + как заказать
