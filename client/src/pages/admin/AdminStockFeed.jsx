@@ -115,7 +115,7 @@ function Page({ owner }) {
       {!rows.length && !fresh && !nameCount && !links && !stats?.unsorted && !oldPrices && <div className="feed-card">✅ Всё разобрано</div>}
       {rows}
       {oldPrices > 0 && <Row title="Старые цены" n={oldPrices} text="внести в 1С" button="Открыть" to="/admin/old-prices" />}
-      {owner && <Row title="Справочник 1С" text="сырьё, крепёж и товары Matkasym: остаток и 3 цены" button="Открыть" to="/admin/stock-raw" />}
+      <Row title="Справочник 1С" text="сырьё, крепёж и товары Matkasym: остаток и все цены" button="Открыть" to="/admin/stock-raw" />
       {links > 0 && <Row title="Связи с 1С" n={links} button="Разобрать" to="/admin/stock-links" />}
       {fresh > 0 && <Row title="Новые товары" n={fresh} button="Разобрать" to="/admin/sort?tab=new" />}
       {nameCount > 0 && (

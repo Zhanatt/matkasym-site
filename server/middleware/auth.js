@@ -79,13 +79,13 @@ exports.drawings = (req, res, next) => {
   next();
 };
 
-// «Справочник 1С» (сырьё, крепёж и товары из 1С) — владелец и конструкторы. Конструктору сервер
-// не отдаёт оптовую, дилерскую и остальные типы цен 1С (lib/stockRaw.js → forRole).
+// «Справочник 1С» (сырьё, крепёж и товары из 1С) — только владелец, дизайнеры и конструкторы, все со всеми
+// ценами 1С, закупочной и себестоимостью тоже (решение Жаната 30.12.2026). Остальным ролям закрыт.
 // Список ДОЛЖЕН совпадать с client/src/constants/roles.js → STOCK_RAW_ROLES.
-const STOCK_RAW_ROLES = ['owner', 'konstruktor'];
+const STOCK_RAW_ROLES = ['owner', 'designer', 'konstruktor'];
 exports.STOCK_RAW_ROLES = STOCK_RAW_ROLES;
 exports.stockRaw = (req, res, next) => {
-  if (!STOCK_RAW_ROLES.includes(req.user?.role)) return res.status(403).json({ message: 'Справочник 1С открыт только владельцу и конструкторам' });
+  if (!STOCK_RAW_ROLES.includes(req.user?.role)) return res.status(403).json({ message: 'Справочник 1С открыт только владельцу, дизайнерам и конструкторам' });
   next();
 };
 

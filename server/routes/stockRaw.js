@@ -1,5 +1,5 @@
-/** /api/admin/stock-raw — весь справочник 1С Matkasym с остатками и ценами, сырьё тоже. Владелец и конструктор
- *  (STOCK_RAW_ROLES). Конструктору — без оптовой, дилерской и остальных цен 1С (lib/stockRaw.js → forRole) */
+/** /api/admin/stock-raw — весь справочник 1С Matkasym с остатками и ценами, сырьё тоже. Владелец, дизайнер и
+ *  конструктор (STOCK_RAW_ROLES), все видят все цены 1С (lib/stockRaw.js → forRole) */
 const router = require('express').Router();
 const { protect, stockRaw } = require('../middleware/auth');
 const raw = require('../lib/stockRaw');

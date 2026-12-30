@@ -48,24 +48,30 @@ test('владелец видит все цены', async () => {
   for (const s of ['777001', '777002', '777003', 'Закупочная', 'секрет-цен']) assert.ok(r.text.includes(s), s);
 });
 
-test('конструктор видит остаток и розничную, без оптовой, дилерской и других цен', async () => {
-  const r = await ask('konstruktor');
-  assert.equal(r.status, 200);
-  const d = JSON.parse(r.text);
-  assert.equal(d.items[0].name, 'Болт М8');
+test('конструктор и дизайнер видят все цены, как владелец', async () => {
+  const full = (await ask('owner')).text;
+  for (const role of ['konstruktor', 'designer']) {
+    const r = await ask(role);
+    assert.equal(r.status, 200, role);
+    assert.equal(r.text, full, role);
+    for (const s of ['777001', '777002', '777003', '777004', 'Закупочная', 'Себестоимость']) assert.ok(r.text.includes(s), role + s);
+  }
+});
+
+test('без полной роли forRole отдаёт строки без цен', () => {
+  const { forRole } = require('../lib/stockRaw');
+  const d = forRole({ ...DOC, total: 1 }, { role: 'editor' });
+  assert.doesNotMatch(JSON.stringify(d), /77700|Закупочная|секрет|retail|wholesale|dealer|other/);
   assert.equal(d.items[0].stock, 5);
-  assert.equal(d.items[0].retail, 10);
-  for (const s of ['777001', '777002', '777003', '777004', 'Закупочная', 'Себестоимость', 'секрет-цен', 'секрет-других', 'wholesale', 'dealer', 'other'])
-    assert.ok(!r.text.includes(s), s);
 });
 
 test('остальные роли и гость — нет', async () => {
-  for (const role of ['designer', 'editor', 'viewer', 'navigator', 'warehouse', 'purchaser', 'user']) assert.equal((await ask(role)).status, 403, role);
+  for (const role of ['editor', 'viewer', 'navigator', 'warehouse', 'purchaser', 'user']) assert.equal((await ask(role)).status, 403, role);
   assert.equal((await ask(null)).status, 401);
 });
 
-test('поля конструктора без цен, кроме розничной', () => {
-  assert.deepEqual(SHARED_ROW.filter(k => /price|wholesale|dealer|other|cost/i.test(k)), []);
+test('урезанные строки без цен', () => {
+  assert.deepEqual(SHARED_ROW.filter(k => /price|retail|wholesale|dealer|other|cost/i.test(k)), []);
 });
 
 test('списки ролей на сервере и клиенте совпадают', () => {
@@ -74,5 +80,6 @@ test('списки ролей на сервере и клиенте совпад
   const m = src.match(/STOCK_RAW_ROLES = \[([^\]]*)\]/);
   const client = m[1].split(',').map(s => s.trim().replace(/['"]/g, '')).map(s => (s === 'KONSTRUKTOR' ? 'konstruktor' : s));
   assert.deepEqual(client, STOCK_RAW_ROLES);
+  assert.deepEqual(STOCK_RAW_ROLES, ['owner', 'designer', 'konstruktor']);
   assert.ok(/'\/admin\/stock-raw'/.test(src.match(/KONSTRUKTOR_PATHS = \[[^\]]*\]/)[0]));
 });

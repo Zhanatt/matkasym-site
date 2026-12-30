@@ -100,15 +100,15 @@ async function search(q, { base = 'matkasym', limit = 50 } = {}) {
 }
 
 /**
- * Что из поиска видит не владелец (конструктор, STOCK_RAW_ROLES в middleware/auth.js). Поля берём поимённо:
- * новое поле справочника само к нему не попадёт. Оптовую, дилерскую и все остальные типы цен 1С
- * (закупочная, себестоимость, цена для Маткасым, услуги производства и др.) не отдаём вовсе.
+ * Справочник целиком, со всеми ценами 1С, видят владелец, дизайнеры и конструкторы (STOCK_RAW_ROLES в middleware/auth.js,
+ * решение Жаната 30.12.2026). Другим ролям маршрут закрыт; на случай, если откроют, им — только без цен.
  */
-const SHARED_ROW = ['code', 'name', 'folder', 'unit', 'stock', 'byWarehouse', 'goods', 'retail', 'photo'];
+const SHARED_ROW = ['code', 'name', 'folder', 'unit', 'stock', 'byWarehouse', 'goods', 'photo'];
 const SHARED_TOP = ['at', 'readAt', 'warehouses', 'total', 'photos'];
+const FULL_ROLES = ['owner', 'designer', 'konstruktor'];
 const pick = (o, keys) => Object.fromEntries(keys.filter(k => o[k] !== undefined).map(k => [k, o[k]]));
 function forRole(data, user) {
-  if (user?.role === 'owner') return data;
+  if (FULL_ROLES.includes(user?.role)) return data;
   return { ...pick(data, SHARED_TOP), items: (data.items || []).map(i => pick(i, SHARED_ROW)) };
 }
 

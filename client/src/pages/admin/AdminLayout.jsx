@@ -16,7 +16,7 @@ const NAV_ALL = [
   // Посылки 1С и их разбор: владелец и дизайнер
   { to: '/admin/stock-feed', label: 'Обмен с 1С', icon: '🔄', roles: STOCK_FEED_ROLES, badge: 'stock_feed' },
   { to: '/admin/stock-links', label: 'Связи с 1С', icon: '🧩', roles: STOCK_FEED_ROLES },
-  // Весь справочник 1С: сырьё, крепёж и товары. Конструктору без оптовой, дилерской и остальных цен
+  // Весь справочник 1С: сырьё, крепёж и товары со всеми ценами 1С. Владелец, дизайнеры и конструкторы
   { to: '/admin/stock-raw', label: 'Справочник 1С', icon: '📚', roles: STOCK_RAW_ROLES },
   // Короткие ссылки для био Instagram со счётчиком переходов
   { to: '/admin/links',    label: 'Ссылки',              icon: '🔗', roles: ['owner','editor','designer'] },

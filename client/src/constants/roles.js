@@ -34,10 +34,9 @@ export const VIDEO_ROLES = ADMIN_ROLES.filter(r => r !== KONSTRUKTOR);
 export const DRAWING_ROLES = ['owner', KONSTRUKTOR];
 
 /**
- * «Справочник 1С» видят владелец и конструкторы (server: STOCK_RAW_ROLES). Конструктору сервер
- * не отдаёт оптовую, дилерскую и остальные цены 1С (закупочную, себестоимость и др.).
+ * «Справочник 1С» видят только владелец, дизайнеры и конструкторы (server: STOCK_RAW_ROLES), все со всеми ценами 1С.
  */
-export const STOCK_RAW_ROLES = ['owner', KONSTRUKTOR];
+export const STOCK_RAW_ROLES = ['owner', 'designer', KONSTRUKTOR];
 export const canOpenStockRaw = role => STOCK_RAW_ROLES.includes(role);
 
 /**
