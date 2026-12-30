@@ -16,12 +16,12 @@ export const ADMIN_ROLES = ['owner', 'editor', 'viewer', 'navigator', 'warehouse
 export const canEnterAdmin = role => ADMIN_ROLES.includes(role);
 
 /**
- * Конструктор видит в Продакт матрице только «Каталог» (на чтение), «Видео» и «Чертежи».
+ * Конструктор видит в Продакт матрице только «Каталог» (на чтение), «Видео», «Справочник 1С» и «Чертежи».
  * Остальные страницы AdminLayout ему не открывает.
  */
 export const KONSTRUKTOR = 'konstruktor';
 export const KONSTRUKTOR_PATHS = [
-  '/admin/drawings', '/admin/video', '/admin/sets', '/admin/all-catalog', '/admin/no-set', '/admin/nomenclature',
+  '/admin/drawings', '/admin/video', '/admin/stock-raw', '/admin/sets', '/admin/all-catalog', '/admin/no-set', '/admin/nomenclature',
 ];
 export const konstruktorCanOpen = path =>
   KONSTRUKTOR_PATHS.some(p => path === p || path.startsWith(p + '/')) ||
@@ -29,6 +29,13 @@ export const konstruktorCanOpen = path =>
 
 /** Чертежи видят только конструкторы и владелец (server: DRAWING_ROLES). */
 export const DRAWING_ROLES = ['owner', KONSTRUKTOR];
+
+/**
+ * «Справочник 1С» видят владелец и конструкторы (server: STOCK_RAW_ROLES). Конструктору сервер
+ * не отдаёт оптовую, дилерскую и остальные цены 1С (закупочную, себестоимость и др.).
+ */
+export const STOCK_RAW_ROLES = ['owner', KONSTRUKTOR];
+export const canOpenStockRaw = role => STOCK_RAW_ROLES.includes(role);
 
 /**
  * «Обмен с 1С» видят только владелец и дизайнер (server: STOCK_FEED_ROLES).

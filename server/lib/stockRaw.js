@@ -99,4 +99,17 @@ async function search(q, { base = 'matkasym', limit = 50 } = {}) {
     total: found.length, photos: Object.keys(pics).length, items };
 }
 
-module.exports = { RAW_BASES, save, search, toRows, pricesOf, otherOf };
+/**
+ * Что из поиска видит не владелец (конструктор, STOCK_RAW_ROLES в middleware/auth.js). Поля берём поимённо:
+ * новое поле справочника само к нему не попадёт. Оптовую, дилерскую и все остальные типы цен 1С
+ * (закупочная, себестоимость, цена для Маткасым, услуги производства и др.) не отдаём вовсе.
+ */
+const SHARED_ROW = ['code', 'name', 'folder', 'unit', 'stock', 'byWarehouse', 'goods', 'retail', 'photo'];
+const SHARED_TOP = ['at', 'readAt', 'warehouses', 'total', 'photos'];
+const pick = (o, keys) => Object.fromEntries(keys.filter(k => o[k] !== undefined).map(k => [k, o[k]]));
+function forRole(data, user) {
+  if (user?.role === 'owner') return data;
+  return { ...pick(data, SHARED_TOP), items: (data.items || []).map(i => pick(i, SHARED_ROW)) };
+}
+
+module.exports = { RAW_BASES, SHARED_ROW, save, search, forRole, toRows, pricesOf, otherOf };

@@ -62,11 +62,21 @@ exports.ADMIN_ROLES = ADMIN_ROLES;
 
 // Чертежи — только владелец и конструкторы. Остальные роли админки их не видят.
 // Конструктор при этом в ADMIN_ROLES: ему нужен каталог на чтение (править товары
-// не даёт middleware editor), а в меню у него только «Каталог» и «Чертежи».
+// не даёт middleware editor), а в меню у него «Каталог», «Видео», «Справочник 1С» и «Чертежи».
 const DRAWING_ROLES = ['owner', 'konstruktor'];
 exports.DRAWING_ROLES = DRAWING_ROLES;
 exports.drawings = (req, res, next) => {
   if (!DRAWING_ROLES.includes(req.user?.role)) return res.status(403).json({ message: 'Чертежи доступны только конструкторам' });
+  next();
+};
+
+// «Справочник 1С» (сырьё, крепёж и товары из 1С) — владелец и конструкторы. Конструктору сервер
+// не отдаёт оптовую, дилерскую и остальные типы цен 1С (lib/stockRaw.js → forRole).
+// Список ДОЛЖЕН совпадать с client/src/constants/roles.js → STOCK_RAW_ROLES.
+const STOCK_RAW_ROLES = ['owner', 'konstruktor'];
+exports.STOCK_RAW_ROLES = STOCK_RAW_ROLES;
+exports.stockRaw = (req, res, next) => {
+  if (!STOCK_RAW_ROLES.includes(req.user?.role)) return res.status(403).json({ message: 'Справочник 1С открыт только владельцу и конструкторам' });
   next();
 };
 

@@ -2,7 +2,7 @@ import { useState, useEffect, useRef } from 'react';
 import { NavLink, Outlet, useNavigate, useLocation, Navigate } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
 import { adminStats, adminGetNewsUnread, adminGetTelegramLink, adminUnlinkTelegram, adminGetReceiveAlertsCount, adminGetTechRequestCount, adminStockFeedWaiting } from '../../api';
-import { ADMIN_ROLES, canEnterAdmin, KONSTRUKTOR, DRAWING_ROLES, STOCK_FEED_ROLES, SORT_ROLES, AD_REPORT_ROLES, canOpenStockFeed, konstruktorCanOpen, supplyHome } from '../../constants/roles';
+import { ADMIN_ROLES, canEnterAdmin, KONSTRUKTOR, DRAWING_ROLES, STOCK_FEED_ROLES, SORT_ROLES, AD_REPORT_ROLES, STOCK_RAW_ROLES, canOpenStockFeed, konstruktorCanOpen, supplyHome } from '../../constants/roles';
 import './Admin.css';
 
 const NAV_ALL = [
@@ -16,6 +16,8 @@ const NAV_ALL = [
   // Посылки 1С и их разбор: владелец и дизайнер
   { to: '/admin/stock-feed', label: 'Обмен с 1С', icon: '🔄', roles: STOCK_FEED_ROLES, badge: 'stock_feed' },
   { to: '/admin/stock-links', label: 'Связи с 1С', icon: '🧩', roles: STOCK_FEED_ROLES },
+  // Весь справочник 1С: сырьё, крепёж и товары. Конструктору без оптовой, дилерской и остальных цен
+  { to: '/admin/stock-raw', label: 'Справочник 1С', icon: '📚', roles: STOCK_RAW_ROLES },
   // Короткие ссылки для био Instagram со счётчиком переходов
   { to: '/admin/links',    label: 'Ссылки',              icon: '🔗', roles: ['owner','editor','designer'] },
   { to: '/admin/shop-requests', label: 'Заявки', icon: '🛍', roles: ['owner','editor','viewer','navigator','designer'], badge: 'tech_requests' },
@@ -122,7 +124,7 @@ export default function AdminLayout() {
     return <Navigate to="/admin/login" replace />;
   }
 
-  // Конструктору открыты только «Каталог» (просмотр), «Видео» и «Чертежи» — с остального туда
+  // Конструктору открыты только «Каталог» (просмотр), «Видео», «Справочник 1С» и «Чертежи» — с остального туда
   if (user.role === KONSTRUKTOR && !konstruktorCanOpen(location.pathname)) {
     return <Navigate to="/admin/drawings" replace />;
   }
@@ -152,7 +154,7 @@ export default function AdminLayout() {
 
         <nav className="admin-nav">
           {NAV_ALL.filter(n => {
-            if (user.role === KONSTRUKTOR) return n.roles.includes(user.role); // у конструктора только каталог, видео и чертежи
+            if (user.role === KONSTRUKTOR) return n.roles.includes(user.role); // у конструктора только каталог, видео, справочник 1С и чертежи
             if (n.to === '/admin/buffer-stock') return true;     // обзор буфера виден всем в админке
             if (n.to === '/admin/users' && user.canViewUsers) return true;
             if (n.to === '/admin/lalafo' && user.canExportLalafo) return true;
