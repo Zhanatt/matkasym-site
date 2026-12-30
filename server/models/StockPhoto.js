@@ -14,6 +14,7 @@ const stockPhotoSchema = new Schema({
   ver:  { type: String, default: '' },
   url:  { type: String, default: '' },        // R2: .../full.jpg, превью рядом (lib/media.js). Пусто — это не картинка
   error: { type: String, default: '' },       // почему не сохранили: тогда эту версию снова не просим
+  dec:  { type: Number, default: 0 },         // stockPhotos.DECODER на момент неудачи: научили новому формату — попросим ещё раз
 }, { timestamps: true });
 stockPhotoSchema.index({ base: 1, code: 1, name: 1 }, { unique: true });
 

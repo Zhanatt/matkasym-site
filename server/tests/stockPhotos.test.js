@@ -96,3 +96,63 @@ test('сайт просит новые и изменённые, забывает
   await assert.rejects(photos.plan('makein', { have: [] }, { Photo }), /только для Matkasym/);
   await assert.rejects(photos.plan('matkasym', { have: [['1']] }, { Photo }), /испорчен/);
 });
+
+test('старые неудачи просим ещё раз, когда сайт научился новому формату', async () => {
+  const Photo = fakeModel();
+  Photo.rows.push({ _id: 1, base: 'matkasym', code: '9', name: 'Винт', ver: 'u9:v1', url: '', error: 'Input buffer contains unsupported image format' });   // до BMP, без dec
+  Photo.rows.push({ _id: 2, base: 'matkasym', code: '8', name: 'Гайка', ver: 'u8:v1', url: '', error: 'формат WMF', dec: photos.DECODER });
+  const p = await photos.plan('matkasym', { have: [['9', 'Винт', 'u9:v1'], ['8', 'Гайка', 'u8:v1']] }, { Photo });
+  assert.deepEqual(p.need, [0]);
+});
+
+// ── Форматы, которые sharp сам не читает ────────────────────────────────────
+
+const { decodeBmp, formatOf, readable } = require('../lib/imageFormats');
+
+function bmp24(w, h, px, { topDown = false } = {}) {   // px(x, y) → [r, g, b]
+  const stride = Math.floor((w * 24 + 31) / 32) * 4, size = 54 + stride * h, b = Buffer.alloc(size);
+  b.write('BM', 0, 'latin1'); b.writeUInt32LE(size, 2); b.writeUInt32LE(54, 10); b.writeUInt32LE(40, 14);
+  b.writeInt32LE(w, 18); b.writeInt32LE(topDown ? -h : h, 22); b.writeUInt16LE(1, 26); b.writeUInt16LE(24, 28);
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+    const [r, g, bl] = px(x, y), o = 54 + (topDown ? y : h - 1 - y) * stride + x * 3;
+    b[o] = bl; b[o + 1] = g; b[o + 2] = r;
+  }
+  return b;
+}
+function bmp8(w, h, idx, pal) {
+  const stride = Math.floor((w * 8 + 31) / 32) * 4, off = 54 + pal.length * 4, size = off + stride * h, b = Buffer.alloc(size);
+  b.write('BM', 0, 'latin1'); b.writeUInt32LE(size, 2); b.writeUInt32LE(off, 10); b.writeUInt32LE(40, 14);
+  b.writeInt32LE(w, 18); b.writeInt32LE(h, 22); b.writeUInt16LE(1, 26); b.writeUInt16LE(8, 28); b.writeUInt32LE(pal.length, 46);
+  pal.forEach(([r, g, bl], i) => { b[54 + i * 4] = bl; b[55 + i * 4] = g; b[56 + i * 4] = r; });
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) b[off + (h - 1 - y) * stride + x] = idx(x, y);
+  return b;
+}
+
+test('BMP читаем сами: 24 бит снизу вверх и сверху вниз, 8 бит с палитрой; sharp получает PNG', async () => {
+  const px = (x, y) => [x * 50, y * 80, 7];
+  for (const topDown of [false, true]) {
+    const { data, width, height } = decodeBmp(bmp24(3, 2, px, { topDown }));
+    assert.deepEqual([width, height], [3, 2]);
+    assert.deepEqual([...data.slice((1 * 3 + 2) * 4, (1 * 3 + 2) * 4 + 4)], [100, 80, 7, 255]);   // x=2, y=1
+  }
+  const pal = decodeBmp(bmp8(2, 2, (x, y) => (x + y) % 2, [[255, 0, 0], [0, 0, 255]]));
+  assert.deepEqual([...pal.data.slice(0, 8)], [255, 0, 0, 255, 0, 0, 255, 255]);
+
+  const png = await readable(bmp24(5, 4, px));
+  assert.equal(formatOf(png), 'PNG');
+  const meta = await require('sharp')(png).metadata();
+  assert.deepEqual([meta.width, meta.height], [5, 4]);
+  const jpg = Buffer.from([0xff, 0xd8, 0xff, 0xe0]);
+  assert.equal(await readable(jpg), jpg);
+});
+
+test('WMF/EMF не читаем, но говорим, что это за формат; непонятное — с началом файла', async () => {
+  const wmf = Buffer.alloc(40); wmf.writeUInt32LE(0x9ac6cdd7, 0);
+  await assert.rejects(readable(wmf), /формат WMF/);
+  const Photo = fakeModel();
+  const saveImage = async () => { throw new Error('Input buffer contains unsupported image format'); };
+  const r = await photos.accept('matkasym', { photos: [['1', 'A', 'v', 'emf', wmf.toString('base64')], ['2', 'B', 'v', 'jpg', Buffer.from('XYZ!').toString('base64')]] }, { Photo, saveImage });
+  assert.match(r.failed[0], /^A: формат WMF/);
+  assert.match(r.failed[1], /^B: Input buffer contains unsupported image format \(начало файла 58595a21\)/);
+  assert.deepEqual(Photo.rows.map(x => x.dec), [photos.DECODER, photos.DECODER]);
+});
