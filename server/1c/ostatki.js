@@ -855,6 +855,268 @@ function schedule(s, now) {
   return 0;
 }
 
+// ── Картинки товаров: пока только проверка (пункт 1), на сайт не идут ─────────
+
+/** Значение из 1С строкой: числа и строки как есть, остальное (перечисления) — через Строка() самой 1С */
+function txt(ib, v) { return typeof v === 'number' || typeof v === 'string' ? String(v) : trim(ib['String'](v)); }
+
+var PHOTO_SAMPLE = DIR + 'foto-proba';    // + расширение: первая картинка, чтобы увидеть её глазами
+
+/** Вызвать метод COM-объекта; не вышло — null и строка в log. Свойство без вызова у 1С проверять нельзя: падает */
+function tryCall(log, what, fn) {
+  try { var v = fn(); if (v === null || v === undefined) log.push(what + ': пусто'); return v === undefined ? null : v; }
+  catch (e) { log.push(what + ': ' + (trim(e.description || e.message) || 'ошибка').slice(0, 80)); return null; }
+}
+
+/** Байты в файл через Base64: последний способ, если Записать() у 1С не сработал */
+function saveBase64(text, path) {
+  var el = new ActiveXObject('Msxml2.DOMDocument.6.0')['createElement']('b');
+  el.dataType = 'bin.base64';
+  el.text = text;
+  var st = new ActiveXObject('ADODB.Stream');
+  st.Type = 1; st.Open(); st.Write(el.nodeTypedValue); st.SaveToFile(path, 2); st.Close();
+}
+
+/**
+ * Что лежит в хранилище и как достать байты. Перебирает все способы за один прогон: в старых
+ * конфигурациях (УТ 10, БП 2.0) в ХранилищеЗначения лежит Картинка, в новых — ДвоичныеДанные.
+ * → { size, ext, saved, log }; size null — не достали, в log — что пробовали
+ */
+function blobInfo(ib, v, path) {
+  var log = [], out = { size: null, ext: '', saved: '', log: log };
+  if (v === null || v === undefined) { log.push('пусто'); return out; }
+  var got = tryCall(log, 'Получить()', function () { return v['Получить'](); });
+  var cands = got !== null ? [got, v] : [v];
+  for (var i = 0; i < cands.length && out.size === null; i++) {
+    var c = cands[i], dd = null, pic = null;
+    var kind = tryCall(log, 'ТипЗнч', function () { return trim(ib['String'](ib['ТипЗнч'](c))); });
+    if (kind) log.push('тип ' + kind);
+    // Картинка → ДвоичныеДанные
+    var bin = tryCall(log, 'ПолучитьДвоичныеДанные()', function () { return c['ПолучитьДвоичныеДанные'](); });
+    if (bin !== null) { pic = c; dd = bin; }
+    else if (tryCall(log, 'Размер()', function () { return c['Размер'](); }) !== null) dd = c;
+    if (!dd) continue;
+    out.dd = dd;
+    out.size = Number(tryCall(log, 'Размер байтов', function () { return dd['Размер'](); })) || null;
+    if (pic) {
+      var f = tryCall(log, 'Формат()', function () { return trim(ib['String'](pic['Формат']())); }) || '';
+      out.ext = /png/i.test(f) ? 'png' : /gif/i.test(f) ? 'gif' : /bmp/i.test(f) ? 'bmp' : /jpe?g/i.test(f) ? 'jpg' : /tif/i.test(f) ? 'tif' : /emf|wmf/i.test(f) ? 'emf' : '';
+    }
+    if (!path) break;
+    var file = path + '.' + (out.ext || 'jpg');
+    if (tryCall(log, 'Записать()', function () { dd['Записать'](file); return 1; })) out.saved = file;
+    else if (pic && tryCall(log, 'Картинка.Записать()', function () { pic['Записать'](file); return 1; })) out.saved = file;
+    else {
+      var b64 = tryCall(log, 'Base64Строка()', function () { return String(ib['Base64Строка'](dd)); });
+      if (b64 && tryCall(log, 'запись Base64', function () { saveBase64(b64, file); return 1; })) out.saved = file;
+    }
+  }
+  return out;
+}
+
+/** Поля справочника файлов, где может лежать картинка. Один раз на справочник */
+function storesOf(ib, ref) {
+  if (ref.stores) return ref.stores;
+  var attrs = {}, stores = [], all = [];
+  eachMeta(ref.meta['Реквизиты'], function (f) {
+    var n = String(f['Имя']); attrs[n] = 1; all.push(n);
+    if (/хранилищ|изображ|картин|двоичн/i.test(n) && !fieldRefs(ib, f).length) stores.push(n);
+  });
+  ref.attrs = attrs; ref.all = all; ref.stores = stores;
+  return stores;
+}
+
+/**
+ * Байты одной картинки. ref — справочник файлов { name, meta }, value — ссылка на файл, path — куда сохранить
+ * копию (или null). Способ, который сработал, запоминаем в ref.way: следующие картинки — сразу им.
+ * → { got: { size, ext, saved, dd, log } или null, tried: [что пробовали], where }
+ */
+function findBlob(ib, ref, value, path) {
+  var got = null, inside = [], where = '';
+  // УТ 10, БП 2.0: байты прямо в справочнике. Читаем тремя путями: запросом, через ссылку, через объект
+  each(storesOf(ib, ref), function (n) {
+    if (got) return;
+    var tries = [], viaRef = [];
+    if (!ref.way || ref.way === 'запрос')
+      query(ib, 'ВЫБРАТЬ Ф.' + n + ' ИЗ ' + ref.name + ' КАК Ф ГДЕ Ф.Ссылка = &Файл', { 'Файл': value }, function (r) { tries.push(['запрос', r(0)]); });
+    if (!ref.way || ref.way === 'ссылка') {
+      var a = tryCall(viaRef, 'ссылка.' + n, function () { return value[n]; });
+      if (a !== null) tries.push(['ссылка', a]);
+    }
+    if (!ref.way || ref.way === 'объект') {
+      var obj = tryCall(viaRef, 'ПолучитьОбъект()', function () { return value['ПолучитьОбъект'](); });
+      var o = obj !== null ? tryCall(viaRef, 'объект.' + n, function () { return obj[n]; }) : null;
+      if (o !== null) tries.push(['объект', o]);
+    }
+    if (viaRef.length) inside.push(viaRef.join('; '));
+    each(tries, function (t) {
+      if (got) return;
+      var r = blobInfo(ib, t[1], path);
+      inside.push(n + ' (' + t[0] + '): ' + r.log.join('; '));
+      if (r.size) { got = r; ref.way = t[0]; }
+    });
+  });
+  // БП 3.0: байты в регистре сведений «файл → двоичные данные»
+  if (!got && (!ref.way || ref.way === 'регистр')) eachMeta(ib['Метаданные']['РегистрыСведений'], function (reg) {
+    if (got) return;
+    var dim = '', res = '';
+    eachMeta(reg['Измерения'], function (f) { each(fieldRefs(ib, f), function (x) { if (x.name === ref.name) dim = String(f['Имя']); }); });
+    if (!dim) return;
+    eachMeta(reg['Ресурсы'], function (f) { if (!res && /двоичн|хранилищ/i.test(f['Имя'])) res = String(f['Имя']); });
+    if (!res) return;
+    query(ib, 'ВЫБРАТЬ Р.' + res + ' ИЗ РегистрСведений.' + reg['Имя'] + ' КАК Р ГДЕ Р.' + dim + ' = &Файл', { 'Файл': value }, function (r) {
+      var b = blobInfo(ib, r(0), path);
+      if (b.size) { got = b; ref.way = 'регистр'; where = 'лежит в регистре ' + reg['Имя']; }
+    });
+  });
+  return { got: got, tried: inside, where: where };
+}
+
+/** Где лежат байты одной картинки и читаются ли — строка для пункта 1 */
+function photoProbe(ib, ref, value) {
+  var info = [], cols = [], sel = [];
+  storesOf(ib, ref);
+  each(['Расширение', 'ТипХраненияФайла', 'ВидДанных'], function (n) { if (ref.attrs[n]) { cols.push(n); sel.push('Ф.' + n); } });
+  if (cols.length) query(ib, 'ВЫБРАТЬ ' + sel.join(', ') + ' ИЗ ' + ref.name + ' КАК Ф ГДЕ Ф.Ссылка = &Файл', { 'Файл': value },
+    function (r) { each(cols, function (n, i) { info.push((n === 'Расширение' ? 'формат ' : n === 'ВидДанных' ? 'вид ' : 'хранение ') + txt(ib, r(i))); }); });
+  var f = findBlob(ib, ref, value, PHOTO_SAMPLE), got = f.got;
+  if (f.where) info.push(f.where);
+  if (!got) {
+    info.push('байты первой картинки не нашёл. ' + (f.tried.length ? 'Пробовал: ' + f.tried.join(' | ') : 'Поля справочника: ' + ref.all.join(', ')));
+    return info.join(', ');
+  }
+  info.push('первая картинка читается, ' + (got.ext ? got.ext + ', ' : '') + Math.round(got.size / 1024) + ' КБ' +
+    (got.saved ? ', сохранил её: ' + got.saved : ' (сохранить для просмотра не вышло: ' + got.log.join('; ') + ')'));
+  return info.join(', ');
+}
+
+/** Поля карточки товара со ссылкой на картинку → [{ field, ref: { name, meta } }] */
+function photoFields(ib, src) {
+  var cat = ib['Метаданные']['НайтиПоПолномуИмени']('Справочник.' + src.items), fields = [], taken = {};
+  eachMeta(cat['Реквизиты'], function (f) {
+    var name = String(f['Имя']);
+    each(fieldRefs(ib, f), function (r) {
+      if (taken[name]) return;
+      if (/картин|изображ|фото/i.test(name) || /присоединенн[а-яё]*файл|хранилищедополнительн/i.test(r.name)) { taken[name] = 1; fields.push({ field: name, ref: r }); }
+    });
+  });
+  return fields;
+}
+
+/** Есть ли в 1С картинки у товаров и читаются ли → строки для пункта 1. Ошибка здесь ничему не мешает */
+function readPhotos(ib, src) {
+  var lines = [];
+  try {
+    var fields = photoFields(ib, src);
+    if (!fields.length) lines.push('Картинки: в карточке товара (справочник ' + src.items + ') нет поля с картинкой.');
+    each(fields, function (f) {
+      var n = 0, first = null, names = [];
+      query(ib, 'ВЫБРАТЬ Тов.Наименование, Тов.' + f.field + ' ИЗ Справочник.' + src.items + ' КАК Тов ГДЕ НЕ Тов.ЭтоГруппа И НЕ Тов.ПометкаУдаления И НЕ Тов.' +
+        f.field + ' = ЗНАЧЕНИЕ(' + f.ref.name + '.ПустаяСсылка)', {},
+        function (r) { n++; if (names.length < 5) names.push(trim(r(0))); if (!first) first = r(1); });
+      var line = 'Картинки: поле «' + f.field + '» (' + f.ref.name + ') заполнено у ' + n + ' товаров' + (names.length ? ', например: ' + names.join('; ') : '');
+      if (first) { try { line += '. ' + photoProbe(ib, f.ref, first); } catch (e) { line += '. Саму картинку прочитать не вышло: ' + errText(e); } }
+      lines.push(line);
+    });
+    // Присоединённые к карточкам файлы: картинка может лежать там, не будучи основной
+    var files = 'Справочник.' + src.items + 'ПрисоединенныеФайлы';
+    if (ib['Метаданные']['НайтиПоПолномуИмени'](files)) {
+      var by = [];
+      query(ib, 'ВЫБРАТЬ Ф.Расширение, КОЛИЧЕСТВО(*), КОЛИЧЕСТВО(РАЗЛИЧНЫЕ Ф.ВладелецФайла) ИЗ ' + files + ' КАК Ф ГДЕ НЕ Ф.ПометкаУдаления СГРУППИРОВАТЬ ПО Ф.Расширение', {},
+        function (r) { by.push((trim(r(0)) || 'без расширения') + ' — ' + r(1) + ' у ' + r(2) + ' товаров'); });
+      lines.push('Присоединённые файлы товаров: ' + (by.join('; ') || 'нет'));
+    }
+  } catch (e) { lines.push('Картинки не прочитались, остальному это не мешает: ' + errText(e)); }
+  return lines;
+}
+
+var PHOTO_FOLDERS = 'Картинки из папок', PHOTO_FOLDERS_DEF = 'крепеж';   // строка в nastroiki.txt: чьи картинки слать, по части названия папки
+var PHOTO_RUN_MAX = 400;                 // картинок за запуск: первая выгрузка растянется на несколько запусков
+var PHOTO_PACK    = 3 * 1024 * 1024;     // base64 в одной посылке
+
+/** ДвоичныеДанные → base64 без переносов. Base64Строка() есть не везде: тогда через файл */
+function base64Of(ib, dd) {
+  var t = '';
+  try { t = String(ib['Base64Строка'](dd)); } catch (e) {}
+  if (!t) {
+    var tmp = DIR + 'foto-tmp.bin';
+    dd['Записать'](tmp);
+    var st = new ActiveXObject('ADODB.Stream');
+    st.Type = 1; st.Open(); st.LoadFromFile(tmp);
+    var el = new ActiveXObject('Msxml2.DOMDocument.6.0')['createElement']('b');
+    el.dataType = 'bin.base64'; el.nodeTypedValue = st.Read(); st.Close();
+    try { fso.DeleteFile(tmp); } catch (e) {}
+    t = String(el.text);
+  }
+  return t.replace(/\s+/g, '');
+}
+
+function photoPost(s, site, base, path, body) {
+  var h = http('POST', site + '/api/stock-feed/' + base + path, { 'Content-Type': 'application/octet-stream', 'x-feed-key': s['Ключ сайта'] }, json(body), 900);
+  var status = '';
+  try { status = h.GetResponseHeader('X-Feed-Status'); } catch (e) {}
+  var text = String(h.ResponseText || ''), at = text.indexOf('\n');
+  if (status !== 'photos') throw fail(at >= 0 ? trim(text.slice(at + 1)) || 'сайт ответил непонятно' : status === 'denied' ? text : 'сайт картинки пока не принимает (код ' + h.Status + ')');
+  return { head: at >= 0 ? text.slice(0, at) : text, text: trim(at >= 0 ? text.slice(at + 1) : '') };
+}
+
+/**
+ * Основные картинки товаров — на сайт, только новые и изменённые. Сначала список «у кого есть картинка
+ * и какой версии», сайт отвечает, какие прислать. Шлём кусками, не больше PHOTO_RUN_MAX за запуск.
+ * Только читает 1С. Ошибка здесь остаткам и ценам не мешает. → строка для окна и журнала
+ */
+function syncPhotos(ib, s, src, batch) {
+  var site = s['Адрес сайта'].replace(/\/+$/, ''), base = s[BASE];
+  if (base !== 'matkasym') return '';
+  try {
+    var fields = photoFields(ib, src);
+    if (!fields.length) return 'Картинки: в карточке товара нет поля с картинкой.';
+    var f = fields[0], have = [], refs = [], only = {}, words = list(s[PHOTO_FOLDERS] || PHOTO_FOLDERS_DEF);
+    var low = function (x) { return trim(x).toLowerCase().replace(/ё/g, 'е'); };
+    each(batch.items, function (it) {
+      var path = it[2] >= 0 ? batch.folders[it[2]].join(' / ') : '', ok = false;
+      each(words, function (w) { if (low(path).indexOf(low(w)) >= 0) ok = true; });
+      if (ok) only[it[0] + '\u0001' + it[1]] = 1;
+    });
+    var from = ' ИЗ Справочник.' + src.items + ' КАК Тов ГДЕ НЕ Тов.ЭтоГруппа И НЕ Тов.ПометкаУдаления И НЕ Тов.' + f.field + ' = ЗНАЧЕНИЕ(' + f.ref.name + '.ПустаяСсылка)';
+    var add = function (r, ver) {
+      if (!trim(r(1)) || !only[trim(r(0)) + '\u0001' + trim(r(1))]) return;
+      var id = tryCall([], 'УИД', function () { return trim(ib['String'](r(2)['УникальныйИдентификатор']())); }) || '';
+      have.push([trim(r(0)), trim(r(1)), id + (ver ? ':' + ver : '')]);
+      refs.push(r(2));
+    };
+    // ВерсияДанных меняется, когда картинку в 1С заменили. Старые версии платформы её в запросе не дают — тогда по самой ссылке
+    try { query(ib, 'ВЫБРАТЬ Тов.Код, Тов.Наименование, Тов.' + f.field + ', Тов.' + f.field + '.ВерсияДанных' + from, {}, function (r) { add(r, trim(r(3))); }); }
+    catch (e) { have = []; refs = []; query(ib, 'ВЫБРАТЬ Тов.Код, Тов.Наименование, Тов.' + f.field + from, {}, function (r) { add(r, ''); }); }
+
+    var plan = photoPost(s, site, base, '/photos/plan', { have: have });
+    var need = plan.head ? plan.head.split(',') : [];
+    var lines = [plan.text], sent = 0, saved = 0, skipped = [], pack = [], size = 0;
+    var flush = function () {
+      if (!pack.length) return;
+      var r = photoPost(s, site, base, '/photos', { photos: pack });
+      saved += Number(r.head) || 0;
+      if (/не вышло/.test(r.text)) lines.push(r.text);
+      pack = []; size = 0;
+    };
+    for (var i = 0; i < need.length && sent < PHOTO_RUN_MAX; i++) {
+      var k = Number(need[i]), row = have[k];
+      if (!row) continue;
+      var b = findBlob(ib, f.ref, refs[k], null).got, b64 = '';
+      if (b && b.dd) b64 = tryCall([], 'base64', function () { return base64Of(ib, b.dd); }) || '';
+      if (!b64) { if (skipped.length < 5) skipped.push(row[1]); continue; }
+      pack.push([row[0], row[1], row[2], b.ext || '', b64]);
+      size += b64.length; sent++;
+      if (size >= PHOTO_PACK) flush();
+    }
+    flush();
+    var left = need.length - sent - skipped.length;
+    lines.push('Отправлено картинок: ' + sent + ', сайт сохранил: ' + saved + (left > 0 ? ', остальные ' + left + ' — в следующие запуски' : ''));
+    if (skipped.length) lines.push('Не прочитались в 1С: ' + skipped.join('; '));
+    return 'Картинки (папки: ' + words.join(', ') + '): ' + lines.join('. ');
+  } catch (e) { return 'Картинки не отправлены, остаткам и ценам это не мешает: ' + errText(e); }
+}
+
 // ── Запуск ──────────────────────────────────────────────────────────────────
 
 /** mode: check — только прочитать 1С; try — пробная отправка; send — отправить; auto — то же без человека; plan — файл расписания. → код выхода */
@@ -904,6 +1166,7 @@ function run(mode) {
         }
       }
       lines = lines.concat(prices.lines);
+      each(readPhotos(ib, got.src), function (l) { lines.push('  ' + l); });
       lines.push('Права отдельному пользователю 1С, только эти: ' + got.rights.concat(units.rights, prices.rights).join('; '));
       lines.push('На сайт ничего не отправлено. Копия для сверки: ' + COPY);
       say(lines.join('\n'));
@@ -911,6 +1174,8 @@ function run(mode) {
     }
     say(lines.concat(prices.lines).join('\n') + '\nОтправляю на сайт...');
     var ok = deliver(s, b, mode).ok;
+    if (ok && mode !== 'try') { var pl = syncPhotos(ib, s, got.src, b); if (pl) say(pl); }
+    else if (mode === 'try') say('Картинки уходят только при отправке (пункт 3) и по расписанию.');
     if (!tubes) return ok ? 0 : 1;
     say(tubes.lines.join('\n'));
     if (!tubes.batch) return 1;

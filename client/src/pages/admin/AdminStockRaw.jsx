@@ -2,11 +2,12 @@ import { useState, useEffect } from 'react';
 import { Link, Navigate } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
 import { adminStockRaw } from '../../api';
+import { cloudinaryOpt } from '../../utils/drive';
 import './StockFeed.css';
 import './StockRaw.css';
 
 // «Справочник 1С»: весь справочник Matkasym из последней посылки — сырьё, крепёж и товары,
-// с остатком, тремя ценами 1С и остальными её типами цен (server/lib/stockRaw.js). Только смотреть. Видит только владелец.
+// с картинкой, остатком, тремя ценами 1С и остальными её типами цен (server/lib/stockRaw.js, stockPhotos.js). Только смотреть. Видит только владелец.
 
 const when = d => (d ? new Date(d).toLocaleString('ru', { day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit' }) : '—');
 const som  = n => (n ? `${n.toLocaleString('ru')} сом` : '—');
@@ -40,6 +41,7 @@ function Page() {
         <span className="feed-grow"><b>Сырьё, крепёж и товары</b>
           <small>Посылка: {when(data?.at)} · цены из посылки: {when(data?.pricesAt)}{data?.pricesNote ? ` · ${data.pricesNote}` : ''}</small>
           <small>Остаток — сумма складов: {(data?.warehouses || []).join(', ') || '—'}. На сайт отсюда ничего не пишется.</small>
+          <small>Картинки из 1С: {data?.photos || 0}. Новые и изменённые приходят с каждой выгрузкой.</small>
           <small>Другие типы цен 1С: {data?.otherTypes?.length ? data.otherTypes.map(t => `${t.name} (${t.count})`).join(', ') : '—'}{data?.otherNote ? ` · ${data.otherNote}` : ''}</small></span>
         {data && <span className="feed-n">{data.total}</span>}
       </div>
@@ -56,6 +58,9 @@ function Page() {
           {!data.items.length && <div className="feed-item">Ничего не нашлось</div>}
           {data.items.map(r => (
             <div key={`${r.code}|${r.name}`} className="feed-item">
+              {r.photo
+                ? <a href={r.photo} target="_blank" rel="noreferrer" className="raw-photo"><img src={cloudinaryOpt(r.photo, 200)} alt="" loading="lazy" /></a>
+                : <span className="raw-photo raw-nophoto" aria-hidden="true" />}
               <span className="raw-name">
                 <b>{r.name}</b>
                 <small>код {r.code || '—'} · {r.folder || 'без папки'}{r.goods ? '' : ' · сырьё/деталь'}</small>
