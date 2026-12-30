@@ -31,17 +31,21 @@ export default function AdminStockRaw() {
 
 function Page({ feed }) {
   const [q, setQ]       = useState('');
-  const [folder, setFolder] = useState('');
+  const [cat, setCat]   = useState(null);   // null — все категории, '' — «Без папки»
+  const [sub, setSub]   = useState('');
   const [data, setData] = useState(null);
   const [error, setError] = useState('');
 
   useEffect(() => {
     let live = true;
-    const t = setTimeout(() => adminStockRaw(q.trim(), 300, folder)
+    const t = setTimeout(() => adminStockRaw(q.trim(), 300, cat, sub)
       .then(r => { if (live) { setData(r.data); setError(''); } })
       .catch(() => { if (live) setError('Не загрузилось. Обновите страницу.'); }), 300);
     return () => { live = false; clearTimeout(t); };
-  }, [q, folder]);
+  }, [q, cat, sub]);
+
+  const pickCat = k => { setCat(k); setSub(''); };
+  const current = data?.categories?.find(c => c.key === cat);
 
   return (
     <div className="feed-page">
@@ -61,12 +65,23 @@ function Page({ feed }) {
       <div className="raw-tools">
         <input type="search" value={q} onChange={e => setQ(e.target.value)} placeholder="Название, код или папка" aria-label="Поиск" />
       </div>
-      {data?.folders?.length > 0 && (
-        <div className="raw-tools">
-          <select value={folder} onChange={e => setFolder(e.target.value)} aria-label="Папка">
-            <option value="">Все папки</option>
-            {data.folders.map(f => <option key={f.name} value={f.name}>{f.name || 'без папки'} ({f.count})</option>)}
-          </select>
+      {data?.categories?.length > 0 && (
+        <div className="raw-chips" role="tablist" aria-label="Категории">
+          <button type="button" role="tab" aria-selected={cat === null} className={cat === null ? 'is-on' : ''} onClick={() => pickCat(null)}>
+            Все <span>{data.categories.reduce((n, c) => n + c.count, 0)}</span></button>
+          {data.categories.map(c => (
+            <button key={c.key} type="button" role="tab" aria-selected={cat === c.key} className={cat === c.key ? 'is-on' : ''} onClick={() => pickCat(c.key)}>
+              {c.label} <span>{c.count}</span></button>
+          ))}
+        </div>
+      )}
+      {current?.subs?.length > 1 && (
+        <div className="raw-chips raw-subs" role="tablist" aria-label="Подкатегории">
+          <button type="button" role="tab" aria-selected={!sub} className={!sub ? 'is-on' : ''} onClick={() => setSub('')}>Все в «{current.label}»</button>
+          {current.subs.map(s => (
+            <button key={s.key} type="button" role="tab" aria-selected={sub === s.key} className={sub === s.key ? 'is-on' : ''} onClick={() => setSub(s.key)}>
+              {s.label} <span>{s.count}</span></button>
+          ))}
         </div>
       )}
 

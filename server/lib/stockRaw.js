@@ -92,28 +92,58 @@ const flat  = s => String(s || '').toLowerCase().replace(/ё/g, 'е');
 const PRODUCT_FOLDER = /^\s*\d*\s*готов/i;
 const isProduct = i => PRODUCT_FOLDER.test(i.folder || '');
 
-/** Папки справочника со счётом строк, по алфавиту: экран показывает их списком, чтобы найти раздел без поиска */
-function foldersOf(items) {
-  const n = new Map();
-  for (const i of items) n.set(i.folder || '', (n.get(i.folder || '') || 0) + 1);
-  return [...n].map(([name, count]) => ({ name, count })).sort((a, b) => a.name.localeCompare(b.name, 'ru', { numeric: true }));
+/**
+ * Категории сырья для кнопок вверху экрана — из папок 1С. Папка-группа «… Основные материалы / сырьё …» сама
+ * не категория: категория — следующая папка в ней («КРЕПЕЖИ и КЛЮЧИ», «КРАСКИ…»). Остальные — по верхней папке
+ * («металлы лист», «0 К удалению…»). Следующий уровень — подкатегория. Ключи — пути папок, подписи — без номеров.
+ */
+const GROUP = /сырь|материал/i;
+const segs = i => (i.folder ? i.folder.split(' / ') : []);
+function catOf(i) {
+  const s = segs(i);
+  const n = GROUP.test(s[0] || '') && s.length > 1 ? 2 : 1;
+  return { cat: s.slice(0, n).join(' / '), sub: s.length > n ? s.slice(0, n + 1).join(' / ') : '' };
+}
+/** «3 КРЕПЕЖИ и КЛЮЧИ» → «Крепежи и ключи» */
+function labelOf(key) {
+  const last = String(key || '').split(' / ').pop().replace(/^\s*\d+[.)]?\s*/, '').trim();
+  if (!last) return 'Без папки';
+  const up = (last.match(/[A-ZА-ЯЁ]/g) || []).length, low = (last.match(/[a-zа-яё]/g) || []).length;
+  const t = up > low ? last.toLowerCase() : last;
+  return t.charAt(0).toUpperCase() + t.slice(1);
+}
+const byKey = (a, b) => a.key.localeCompare(b.key, 'ru', { numeric: true });
+/** → [{ key, label, count, subs: [{ key, label, count }] }] по порядку номеров папок 1С */
+function categoriesOf(items) {
+  const cats = new Map();
+  for (const i of items) {
+    const { cat, sub } = catOf(i);
+    if (!cats.has(cat)) cats.set(cat, { key: cat, label: labelOf(cat), count: 0, subs: new Map() });
+    const c = cats.get(cat);
+    c.count += 1;
+    if (sub) c.subs.set(sub, (c.subs.get(sub) || 0) + 1);
+  }
+  return [...cats.values()].sort(byKey).map(c => ({ ...c,
+    subs: [...c.subs].map(([key, count]) => ({ key, label: labelOf(key), count })).sort(byKey) }));
 }
 
-/** Поиск по названию, коду или папке, без готовой продукции. folder — показать только эту папку и вложенные в неё.
- *  → { at, pricesAt, pricesNote, warehouses, folders, total, items } */
-async function search(q, { base = 'matkasym', limit = 50, folder = '' } = {}) {
+/** Поиск по названию, коду или папке, без готовой продукции. cat, sub — ключи категории и подкатегории.
+ *  Счёт в категориях — по найденному поиском, без учёта выбранной категории.
+ *  → { at, pricesAt, pricesNote, warehouses, categories, total, items } */
+async function search(q, { base = 'matkasym', limit = 50, cat = null, sub = null } = {}) {
   const d = await StockRaw.findOne({ base }).lean();
-  if (!d) return { at: null, pricesAt: null, pricesNote: '', otherTypes: [], otherNote: '', warehouses: [], folders: [], total: 0, items: [] };
+  if (!d) return { at: null, pricesAt: null, pricesNote: '', otherTypes: [], otherNote: '', warehouses: [], categories: [], total: 0, items: [] };
   const list = words(q);
-  const raw = d.items.filter(i => !isProduct(i));
-  const f = String(folder || '');
-  const inFolder = i => !f || i.folder === f || (i.folder || '').startsWith(`${f} / `);
-  const found = raw.filter(i => inFolder(i) && list.every(w => flat(`${i.name} ${i.code} ${i.folder}`).includes(w)));
+  const matched = d.items.filter(i => !isProduct(i) && list.every(w => flat(`${i.name} ${i.code} ${i.folder}`).includes(w)));
+  const found = matched.filter(i => {
+    const c = catOf(i);
+    return (cat == null || c.cat === String(cat)) && (!sub || c.sub === String(sub));   // cat '' — «Без папки»
+  });
   const shown = found.slice(0, Math.min(Math.max(1, Number(limit) || 50), 500));
   const pics = await photoUrls(base).catch(() => ({}));
   const items = shown.map(i => (pics[keyOf(i.code, i.name)] ? { ...i, photo: pics[keyOf(i.code, i.name)] } : i));
   return { at: d.at, readAt: d.readAt, pricesAt: d.pricesAt, pricesNote: d.pricesNote, otherTypes: d.otherTypes || [], otherNote: d.otherNote || '', warehouses: d.warehouses,
-    folders: foldersOf(raw), total: found.length, photos: Object.keys(pics).length, items };
+    categories: categoriesOf(matched), total: found.length, photos: Object.keys(pics).length, items };
 }
 
 /**
@@ -121,7 +151,7 @@ async function search(q, { base = 'matkasym', limit = 50, folder = '' } = {}) {
  * решение Жаната 30.12.2026). Другим ролям маршрут закрыт; на случай, если откроют, им — только без цен.
  */
 const SHARED_ROW = ['code', 'name', 'folder', 'unit', 'stock', 'byWarehouse', 'goods', 'photo'];
-const SHARED_TOP = ['at', 'readAt', 'warehouses', 'folders', 'total', 'photos'];
+const SHARED_TOP = ['at', 'readAt', 'warehouses', 'categories', 'total', 'photos'];
 const FULL_ROLES = ['owner', 'designer', 'konstruktor'];
 const pick = (o, keys) => Object.fromEntries(keys.filter(k => o[k] !== undefined).map(k => [k, o[k]]));
 function forRole(data, user) {
@@ -129,4 +159,4 @@ function forRole(data, user) {
   return { ...pick(data, SHARED_TOP), items: (data.items || []).map(i => pick(i, SHARED_ROW)) };
 }
 
-module.exports = { RAW_BASES, SHARED_ROW, isProduct, save, search, forRole, toRows, pricesOf, otherOf };
+module.exports = { RAW_BASES, SHARED_ROW, isProduct, catOf, labelOf, categoriesOf, save, search, forRole, toRows, pricesOf, otherOf };
