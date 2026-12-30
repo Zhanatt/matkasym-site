@@ -70,9 +70,10 @@ const BLOCKS = {
 };
 
 // ── Данные ─────────────────────────────────────────────────────────────────
+const { saleTag, wasText, SALE_CSS } = require('../lib/catalogLayout');
 const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 const money = n => n > 0 ? `${n.toLocaleString('ru-RU').replace(/ |,/g, ' ')} сом` : 'индивидуальный';
-const tag = n => `<span class="tag">${money(n)}</span>`;
+const tag = (n, was) => (was > n && n > 0 ? saleTag(n, was) : `<span class="tag">${money(n)}</span>`);
 const spec = (p, re) => (p.specs || []).find(s => re.test(s.key || ''))?.value || '';
 // «80x35x95» / «150х50х200» → «80 × 35 × 95»
 // Размеры в базе — «ширина × глубина × высота»; в каталоге пишем каждое отдельно, иначе непонятно, где что
@@ -90,7 +91,7 @@ function modelData(m, bySku) {
     desc: [shelves ? `${shelves} ${shelves === 3 ? 'полки' : shelves === 4 ? 'полки' : 'полок'}` : '',
       /есть/i.test(spec(p, /колёс/i)) ? 'на колёсах' : ''].filter(Boolean).join(' · '),
     dims: dimsArr(p.dimensions), load: spec(p, /нагрузк/i), shelves,
-    colors: items.map(x => ({ c: colorOf(x), price: x.price })),
+    colors: items.map(x => ({ c: colorOf(x), price: x.price, was: x.priceStrike })),
   };
 }
 
@@ -114,7 +115,7 @@ function modelCol(m) {
     <dl class="m-dl">
       <dt${m.load ? '' : ' class="ghost"'}>На полку</dt><dd${m.load ? '' : ' class="ghost"'}>${esc(m.load) || '—'}</dd>
     </dl>
-    <div class="m-prices">${m.colors.map(c => `<div class="m-pr"><span><i style="background:${SW[c.c] || '#ccc'}"></i>${esc(c.c)}</span>${tag(c.price)}</div>`).join('')}</div>
+    <div class="m-prices">${m.colors.map(c => `<div class="m-pr"><span><i style="background:${SW[c.c] || '#ccc'}"></i>${esc(c.c)}</span>${tag(c.price, c.was)}</div>`).join('')}</div>
   </div>`;
 }
 const block = b => `<article class="series">${head(b)}<div class="mdls" style="--n:${b.items.length}">${b.items.map(modelCol).join('')}</div></article>`;
@@ -192,6 +193,10 @@ const { FONT_CSS, LIGHT_META } = require('../lib/catalogFonts');
 
 const CSS = `
 ${FONT_CSS}
+${SALE_CSS}
+/* колонки и таблицы узкие — цена по акции крупнее обычной, но не во весь размер */
+.tag.tag--sale { font-size:11pt; padding:1.6mm 2.4mm; }
+.m-pr:has(.sale) { padding-top:1.2mm; }
 @page { size: A4; margin: 0; }
 * { box-sizing: border-box; margin: 0; padding: 0; }
 :root { --ink:#000; --text:#4d4d4d; --mute:#7d96a0; --metal:#7d96a0; --line:#dfe5e7; --red:#e10523; --pad:16mm; }
@@ -446,11 +451,11 @@ h2 { font-family:Montserrat, Helvetica, sans-serif; font-weight:600; font-size:1
   pages.push(page(`${secHead('04')}
     ${wide({ kind: 'Промышленный стеллаж', title: 'ADIK STORAGE LIGHT', photo: cut(light.images[0], 1400), extra: ownRoom('room-light', 1000),
       lead: 'Усиленная рама с раскосами для гаража, мастерской и склада. Чёрный порошковый окрас.',
-      dims: dimsArr(light.name), rows: [...dimRows(dimsArr(light.name)), ['Цена', tag(light.price)]] })}
+      dims: dimsArr(light.name), rows: [...dimRows(dimsArr(light.name)), ['Цена', tag(light.price, light.priceStrike)]] })}
     ${wide({ kind: 'Промышленный стеллаж', title: 'ADIK STORAGE MEDIUM', photo: cut(medium.images[0], 1400), extra: ownRoom('room-medium', 1000),
       lead: 'Синие стойки и серые полки шириной 2 метра. К основной секции можно пристроить дополнительную на общей стойке.',
-      dims: dimsArr(medium.name), rows: [...dimRows(dimsArr(medium.name)), ['Основная секция', tag(medium.price)],
-        ...(mediumSub ? [['Дополнительная секция', tag(mediumSub.price)]] : [])] })}`));
+      dims: dimsArr(medium.name), rows: [...dimRows(dimsArr(medium.name)), ['Основная секция', tag(medium.price, medium.priceStrike)],
+        ...(mediumSub ? [['Дополнительная секция', tag(mediumSub.price, mediumSub.priceStrike)]] : [])] })}`));
   // 7. Под заказ
   pages.push(page(`
     <div class="s-head"><div><div class="s-kind">Проект под ваш склад</div><h2>Складские системы</h2></div>

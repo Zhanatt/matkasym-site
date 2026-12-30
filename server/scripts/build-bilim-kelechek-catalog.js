@@ -26,9 +26,10 @@ const asset = (id, w, trim = true) => `${CLOUD}/${trim ? 'e_trim:10/' : ''}f_jpg
 const fromUrl = (url, w) => url.replace('/upload/', `/upload/f_jpg,q_auto:good,w_${w},c_limit/`);
 const LOGO = `${CLOUD}/matkasym/catalog-assets/logo-main.jpg`;
 
+const { saleTag, wasText, SALE_CSS } = require('../lib/catalogLayout');
 const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 const money = n => n > 0 ? `${n.toLocaleString('ru-RU').replace(/ |,/g, ' ')} сом` : 'по запросу';
-const tag = (n, label) => `<div class="price">${label && n > 0 ? `<span>${label}</span>` : ''}<b class="tag">${money(n)}</b></div>`;
+const tag = (n, label, was) => `<div class="price">${label && n > 0 ? `<span>${label}</span>` : ''}${was > n && n > 0 ? saleTag(n, was) : `<b class="tag">${money(n)}</b>`}</div>`;
 
 let pageNo = 0;
 const page = (body, cls = '') => {
@@ -36,14 +37,14 @@ const page = (body, cls = '') => {
   return `<section class="page ${cls}">${body}
     <footer class="foot"><span class="foot-l"><img src="${LOGO}" alt="MATKASYM"><i>BILIM KELECHEK</i></span><span>${String(pageNo).padStart(2, '0')}</span></footer></section>`;
 };
-const dl = rows => `<dl class="dl">${rows.filter(r => r[1]).map(([k, v]) => `<dt>${esc(k)}</dt><dd>${esc(v)}</dd>`).join('')}</dl>`;
+const dl = rows => `<dl class="dl">${rows.filter(r => r[1]).map(([k, v, wasHtml = '']) => `<dt>${esc(k)}</dt><dd>${wasHtml}${esc(v)}</dd>`).join('')}</dl>`;
 
 // Полоса товара: шапка, большое фото, снизу — второе фото и характеристики
-function productPage({ n, kind, title, lead, hero, second, rows, price, priceLabel, extra = '' }) {
+function productPage({ n, kind, title, lead, hero, second, rows, price, was, priceLabel, extra = '' }) {
   return page(`
     <div class="p-head">
       <div><div class="kind"><span class="num">${n}</span>${esc(kind)}</div><h2>${esc(title)}</h2></div>
-      <div class="p-lead"><p>${esc(lead)}</p>${tag(price, priceLabel)}</div>
+      <div class="p-lead"><p>${esc(lead)}</p>${tag(price, priceLabel, was)}</div>
     </div>
     <div class="hero"><img src="${hero}" alt=""></div>
     <div class="p-foot${second ? '' : ' p-foot--one'}">
@@ -54,6 +55,7 @@ function productPage({ n, kind, title, lead, hero, second, rows, price, priceLab
 
 const CSS = `
 ${FONT_CSS}
+${SALE_CSS}
 @page { size: A4; margin: 0; }
 * { box-sizing: border-box; margin: 0; padding: 0; }
 /* брендбук MATKASYM 2024: красный — акцент, металлический серый — линии, чёрный — заголовки, #4d4d4d — текст */
@@ -77,7 +79,7 @@ h2 { font-family:Montserrat, Helvetica, sans-serif; font-weight:700; font-size:2
 .kind .num { color:var(--red); font-family:Montserrat, Helvetica, sans-serif; font-weight:600; }
 .p-lead { display:flex; flex-direction:column; gap:4mm; align-items:flex-start; }
 .p-lead p { color:var(--text); font-size:9.6pt; line-height:1.5; }
-.price span { display:block; font-size:6.8pt; letter-spacing:.1em; text-transform:uppercase; color:var(--mute); margin-bottom:1.2mm; }
+.price > span:not(.sale) { display:block; font-size:6.8pt; letter-spacing:.1em; text-transform:uppercase; color:var(--mute); margin-bottom:1.2mm; }
 .tag { display:inline-block; background:var(--red); color:#fff; font-weight:500; font-size:12pt; line-height:1; padding:2mm 3.2mm; border-radius:.8mm; white-space:nowrap; }
 .hero { flex:1 1 0; min-height:0; display:flex; align-items:center; justify-content:center; }
 .hero img { max-height:100%; max-width:100%; width:auto; object-fit:contain; }
@@ -162,16 +164,16 @@ h2 { font-family:Montserrat, Helvetica, sans-serif; font-weight:700; font-size:2
     n: '02', kind: 'Школьная парта', title: 'Парта двухместная',
     lead: 'Двухместная парта и два стула. На передней панели вырезан силуэт гор Ала-Тоо и волны, сбоку — крючки для рюкзаков.',
     hero: deskHero, second: chairPic,
-    price: desk.price || 0, priceLabel: 'розничная цена, парта + 2 стула',  // цена карточки — это уже комплект (сказал пользователь 30.11)
+    price: desk.price || 0, was: desk.priceStrike, priceLabel: 'розничная цена, парта + 2 стула',  // цена карточки — это уже комплект (сказал пользователь 30.11)
     rows: [['Столешница', '120 × 45 см, под дерево'], ['Каркас', 'металлический, оранжевый'], ['Передняя панель', 'белая, горы и волны'],
-      ['Стул', 'белый перфорированный пластик'], ['Комплект', 'парта + 2 стула'], ['Стул отдельно', fmt(chair.price || 0)]],
+      ['Стул', 'белый перфорированный пластик'], ['Комплект', 'парта + 2 стула'], ['Стул отдельно', fmt(chair.price || 0), wasText(chair.price, chair.priceStrike)]],
   }));
 
   // 4. Стол I 1 R + как заказать
   pages.push(productPage({
     n: '03', kind: 'Складной стол', title: 'Стол I 1 R',
     lead: 'Стол со складной столешницей на колёсах — для классов, переговорных и учебных центров. После занятий столы складывают и ставят к стене.',
-    hero: fromUrl(i1r.images[0], 2000).replace('/upload/', '/upload/e_trim:10/'), price: i1r.price, priceLabel: 'розничная цена',
+    hero: fromUrl(i1r.images[0], 2000).replace('/upload/', '/upload/e_trim:10/'), price: i1r.price, was: i1r.priceStrike, priceLabel: 'розничная цена',
     rows: [['Размеры', `${dims(i1r.dimensions)} см`], ['Столешница', 'белая, складная'], ['Опоры', 'на колёсах'], ['Экран', 'чёрный, перфорированный']],
     extra: `
     <div class="order">

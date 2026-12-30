@@ -23,9 +23,10 @@ fs.mkdirSync(OUT, { recursive: true });
 const SITE = 'https://matkasym-site.onrender.com';
 const CLOUD = 'https://res.cloudinary.com/dnbg21ef8/image/upload';
 const cut = (url, w) => url.replace('/upload/', `/upload/b_white/e_trim:10/f_jpg,q_auto:good,w_${w},c_limit/`);
+const { saleTag, wasText, SALE_CSS } = require('../lib/catalogLayout');
 const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 const money = n => n > 0 ? `${n.toLocaleString('ru-RU').replace(/ |,/g, ' ')} сом` : 'индивидуальный';
-const tag = n => `<span class="tag">${money(n)}</span>`;
+const tag = (n, was) => (was > n && n > 0 ? saleTag(n, was) : `<span class="tag">${money(n)}</span>`);
 
 const SECTIONS = [
   { n: '01', title: 'IP-щиты', note: 'Электрощиты IP31, ЩМП IP54, газовые' },
@@ -59,6 +60,9 @@ const sizeText = s => s ? s.join(' × ') : '—';
 
 const CSS = `
 ${FONT_CSS}
+${SALE_CSS}
+/* колонки и таблицы узкие — цена по акции крупнее обычной, но не во весь размер */
+.tag.tag--sale { font-size:11pt; padding:1.6mm 2.4mm; }
 @page { size: A4; margin: 0; }
 * { box-sizing: border-box; margin: 0; padding: 0; }
 :root { --ink:#000; --text:#4d4d4d; --mute:#7d96a0; --metal:#7d96a0; --line:#dfe5e7; --red:#e10523; --pad:16mm; }
@@ -300,14 +304,15 @@ const FAMILIES = {
       used.add(p._id);
       const v = f.variant(p.nm), k = s.join('x') + '|' + v;
       const r = map.get(k) || { s, v, price: 0 };
-      r.price = Math.max(r.price, p.price || 0); map.set(k, r);
+      if ((p.price || 0) > r.price) { r.price = p.price; r.was = p.priceStrike; }   // зачёркнутая — от той же карточки, что и цена
+      map.set(k, r);
     }
     return [...map.values()].sort((a, b) => (+a.s[0].replace(',', '.') * +a.s[1].replace(',', '.')) - (+b.s[0].replace(',', '.') * +b.s[1].replace(',', '.')));
   }
   const R = {}; for (const k of Object.keys(FAMILIES)) R[k] = rows(k);
 
   const table = (rs, { variant = true } = {}) => `<table class="tbl kz-tbl"><thead><tr><th>В × Ш × Г, см</th>${variant ? '<th>Исполнение</th>' : ''}<th class="r">Цена</th></tr></thead>
-    <tbody>${rs.map(r => `<tr><td class="b">${sizeText(r.s)}</td>${variant ? `<td>${esc(r.v)}</td>` : ''}<td class="r">${money(r.price)}</td></tr>`).join('')}</tbody></table>`;
+    <tbody>${rs.map(r => `<tr><td class="b">${sizeText(r.s)}</td>${variant ? `<td>${esc(r.v)}</td>` : ''}<td class="r">${wasText(r.price, r.was)}${money(r.price)}</td></tr>`).join('')}</tbody></table>`;
   const specs = list => `<dl class="dl">${list.map(([k, v]) => `<dt>${esc(k)}</dt><dd>${v}</dd>`).join('')}</dl>`;
   const gost = t => `<div class="gost"><b>ГОСТ</b><span>${t}</span></div>`;
 
@@ -436,20 +441,20 @@ const FAMILIES = {
     <article class="mini mini--vru"><div class="mini-photo"><img src="${ph('vru', 500)}" alt=""></div>
       <div><div class="s-kind">Готовое решение</div><h3 class="kb-h">ВРУ GGD 2200 × 800 × 600</h3>
         <p class="m-desc">Сборный напольный шкаф, 130 кг, сталь с покрытием.</p></div>
-      <div class="mini-price">${tag(vru?.price || 0)}</div></article>`));
+      <div class="mini-price">${tag(vru?.price || 0, vru?.priceStrike)}</div></article>`));
 
   // 12. Модульные боксы IP40 и люки
-  const boxRow = p => [(p.nm.match(/(\d+)\s*(цеп|контур)/i) || [])[1] + ' модулей', /наружн/i.test(p.nm) ? 'накладной' : 'встраиваемый', p.price];
+  const boxRow = p => [(p.nm.match(/(\d+)\s*(цеп|контур)/i) || [])[1] + ' модулей', /наружн/i.test(p.nm) ? 'накладной' : 'встраиваемый', p.price, p.priceStrike];
   pages.push(page(`<div class="duo2">
     <article class="fam">${head('Модульные боксы', 'Распределительные IP40', 'Металлопластиковые боксы под автоматы, 1–2 ряда.')}
       <div class="fam-photo fam-photo--b"><img src="${ph('box2', 900)}" alt=""></div>
       <table class="tbl kz-tbl"><thead><tr><th>Модулей</th><th>Монтаж</th><th class="r">Цена</th></tr></thead><tbody>
-      ${box.map(boxRow).sort((a, b) => parseInt(a[0]) - parseInt(b[0]) || a[1].localeCompare(b[1])).map(r => `<tr><td class="b">${r[0]}</td><td>${r[1]}</td><td class="r">${money(r[2])}</td></tr>`).join('')}</tbody></table></article>
+      ${box.map(boxRow).sort((a, b) => parseInt(a[0]) - parseInt(b[0]) || a[1].localeCompare(b[1])).map(r => `<tr><td class="b">${r[0]}</td><td>${r[1]}</td><td class="r">${wasText(r[2], r[3])}${money(r[2])}</td></tr>`).join('')}</tbody></table></article>
     <article class="fam">${head('Ревизионные', 'Люки потолочные', 'Магнитные люки для доступа к коммуникациям в потолке и стенах.')}
       <div class="fam-photo fam-photo--b"><img src="${ph('luk', 900)}" alt=""></div>
       ${specs([['Материал', 'сталь х/к 1 мм'], ['Фиксация', 'магнит, петли со стопором'], ['Цвет', 'серый RAL 7037']])}
       <table class="tbl kz-tbl"><thead><tr><th>Размер, см</th><th class="r">Цена</th></tr></thead><tbody>
-      ${luk.map(p => `<tr><td class="b">${sizeText(sizeOf(p.nm))}</td><td class="r">${money(p.price)}</td></tr>`).join('')}</tbody></table></article>
+      ${luk.map(p => `<tr><td class="b">${sizeText(sizeOf(p.nm))}</td><td class="r">${wasText(p.price, p.priceStrike)}${money(p.price)}</td></tr>`).join('')}</tbody></table></article>
   </div>`));
 
   // 13. Под заказ по проекту — типы с NAS отдела разработки

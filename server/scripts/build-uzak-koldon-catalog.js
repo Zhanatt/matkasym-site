@@ -84,11 +84,12 @@ const SERIES = {
 const SINGLES_WARDROBE = ['MKS-UK-W001-1', 'MKS-UK-W074', 'MKS-UK-001'];
 
 // ── Данные ─────────────────────────────────────────────────────────────────
+const { saleTag, wasText, SALE_CSS } = require('../lib/catalogLayout');
 const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 const plural = (n, a, b, c) => { const m = n % 10, h = n % 100;
   return `${n} ${m === 1 && h !== 11 ? a : m >= 2 && m <= 4 && (h < 12 || h > 14) ? b : c}`; };
 const money = n => n > 0 ? `${n.toLocaleString('ru-RU').replace(/ |,/g, ' ')} сом` : 'по запросу';
-const tag = p => `<span class="tag">${money(p.price)}</span>`;
+const tag = p => (p.priceStrike > p.price && p.price > 0 ? saleTag(p.price, p.priceStrike) : `<span class="tag">${money(p.price)}</span>`);
 const spec = (p, re) => (p.specs || []).find(s => re.test(s.key || ''))?.value || '';
 
 // Размеры: «H1850*W900*D500» в поле или в номенклатуре 1С → [В, Ш, Г] в см
@@ -201,6 +202,9 @@ function singleWide(p, title, kind, desc, dimText) {
 
 const CSS = `
 ${FONT_CSS}
+${SALE_CSS}
+/* колонки и таблицы узкие — цена по акции крупнее обычной, но не во весь размер */
+.tag.tag--sale { font-size:11pt; padding:1.6mm 2.4mm; }
 @page { size: A4; margin: 0; }
 * { box-sizing: border-box; margin: 0; padding: 0; }
 /* брендбук MATKASYM 2024: красный — акцент, металлический серый — заполнение/линии,

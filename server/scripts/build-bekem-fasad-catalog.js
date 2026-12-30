@@ -14,7 +14,7 @@ const path = require('path');
 const mongoose = require('mongoose');
 const MONGO_URI = require('../lib/atlas');
 const L = require('../lib/catalogLayout');
-const { esc, tag, studio, room, makePage, secHead, orderPage, coverPage } = L;
+const { esc, tag, saleTag, studio, room, makePage, secHead, orderPage, coverPage } = L;
 
 const OUT = process.argv[2];
 if (!OUT) { console.error('Укажите папку вывода'); process.exit(1); }
@@ -72,6 +72,10 @@ const EXTRA = `
 .rc-text { display:flex; flex-direction:column; justify-content:center; min-width:0; }
 .rc-text p { color:var(--text); margin-top:2mm; }
 .rc-price { margin-top:4mm; }
+.rc-price:has(.sale) { margin-top:1.6mm; }
+.rc-text:has(.sale) .dl dt, .rc-text:has(.sale) .dl dd { padding-top:1.6mm; padding-bottom:1.6mm; }
+/* колонки и таблицы узкие — цена по акции крупнее обычной, но не во весь размер */
+.tag.tag--sale { font-size:11pt; padding:1.6mm 2.4mm; }
 .duo { display:grid; grid-template-columns:1fr 1fr; gap:4mm; flex:0 0 auto; }
 .duo img { width:100%; height:100%; object-fit:cover; }
 .tbl { width:100%; border-collapse:collapse; font-size:9pt; }
@@ -89,7 +93,7 @@ const EXTRA = `
     const d = rows.find(r => String(r._id).endsWith(p.id));
     if (!d) throw new Error('нет товара ' + p.v);
     if (!p.noPhoto && !d.images?.length) throw new Error('нет фото ' + p.v);
-    M[k] = { ...p, doc: d, price: d.price || 0 };
+    M[k] = { ...p, doc: d, price: d.price || 0, was: d.priceStrike || 0 };
   }
   const pic = (k, i, w = 1400) => { const u = M[k].doc.images?.[i]; if (!u) throw new Error(`нет кадра ${k} #${i}`); return room(u, w); };
   const photo = m => m.cut ? studio(m.doc.images[m.img || 0], 1400) : pic(Object.keys(M).find(k => M[k] === m), m.img || 0, 1500);
@@ -97,7 +101,7 @@ const EXTRA = `
       <div class="rc-photo${m.cut ? ' rc-photo--cut' : ''}"><img src="${photo(m)}" alt=""></div>
       <div class="rc-text"><div class="s-kind">${esc(m.kind)}</div><h2>${esc(m.v)}</h2><p>${esc(m.desc)}</p>
         <dl class="dl">${m.rows.map(([a, b]) => `<dt>${esc(a)}</dt><dd>${esc(b)}</dd>`).join('')}</dl>
-        <div class="rc-price">${tag(m.price)}</div></div>
+        <div class="rc-price">${saleTag(m.price, m.was)}</div></div>
     </article>`;
   const cards = (...keys) => `<div class="rows">${keys.map(k => card(M[k])).join('')}</div>`;
 
@@ -117,9 +121,9 @@ const EXTRA = `
       <p class="s-lead">Крепят наружный блок кондиционера к стене здания. Цифра в названии — мощность блока.</p></div>
     <div class="duo" style="flex:1 1 0;min-height:0"><div style="min-height:0;overflow:hidden"><img src="${pic('max', 0)}" alt=""></div><div style="min-height:0;overflow:hidden"><img src="${studio(M.max.doc.images[1], 1200)}" style="object-fit:contain" alt=""></div></div>
     <table class="tbl"><thead><tr><th>Модель</th><th>Ш × В × Г, мм</th><th>Толщина</th><th>Вес</th><th class="r">Цена</th></tr></thead><tbody>
-      ${b.map(m => `<tr><td class="b">${esc(m.v)}</td>${spec[m.v].map(x => `<td>${x}</td>`).join('')}<td class="r">${tag(m.price)}</td></tr>`).join('')}
-      <tr><td class="b">${esc(M.maxGray.v)}</td><td>${spec['MAX 18'][0]}</td><td>${spec['MAX 18'][1]}</td><td>${spec['MAX 18'][2]}</td><td class="r">${tag(M.maxGray.price)}</td></tr>
-      <tr><td class="b">${esc(M.maxDark.v)}</td><td>${spec['MAX 18'][0]}</td><td>${spec['MAX 18'][1]}</td><td>${spec['MAX 18'][2]}</td><td class="r">${tag(M.maxDark.price)}</td></tr>
+      ${b.map(m => `<tr><td class="b">${esc(m.v)}</td>${spec[m.v].map(x => `<td>${x}</td>`).join('')}<td class="r">${saleTag(m.price, m.was)}</td></tr>`).join('')}
+      <tr><td class="b">${esc(M.maxGray.v)}</td><td>${spec['MAX 18'][0]}</td><td>${spec['MAX 18'][1]}</td><td>${spec['MAX 18'][2]}</td><td class="r">${saleTag(M.maxGray.price, M.maxGray.was)}</td></tr>
+      <tr><td class="b">${esc(M.maxDark.v)}</td><td>${spec['MAX 18'][0]}</td><td>${spec['MAX 18'][1]}</td><td>${spec['MAX 18'][2]}</td><td class="r">${saleTag(M.maxDark.price, M.maxDark.was)}</td></tr>
     </tbody></table>
     `));
   body.push(page(`${S('04')}
