@@ -54,7 +54,8 @@ const BOT     = { name: 'Автообмен с 1С', email: '' };
  *     items: [[код, название, номер папки | -1, [остаток по складам], единица]],   — единицу сайт сверяет только у труб, остальным она для посредника
  *     check: { items, totals: [сумма по складам] },
  *     every?, at?, awaitBy?: из запуска по расписанию — раз в сколько часов ждать посылку, в какое время её шлют и к какому сроку ждать следующую,
- *     prices?: { types: [{ key, name, currency }], rows: [[номер товара, розн., опт., дилер.]], counts } | { error } }
+ *     prices?: { types: [{ key, name, currency }], rows: [[номер товара, розн., опт., дилер.]], counts } | { error },
+ *     otherPrices?: { types: [{ name, currency, som, count }], rows: [[номер товара, цена1, ...]] } | { error } — только для справочника (lib/stockRaw.js) }
  * check скрипт считает отдельно при чтении: не сошлось — посылка неполная.
  */
 function parseBatch(raw, base) {
@@ -244,7 +245,7 @@ async function handle(feed, raw, dryRun) {
   // Весь список товаров — разделу «Связи с 1С»: дальше строки с нулём отсеются. Остаткам его ошибка не мешает
   if (!dryRun && BASES[base].matchBy !== 'tube') await stockDirectory.save(batch).catch(e => console.error('[stockDirectory]', e.message));
   // Весь справочник с ценами, сырьё тоже — для отдела разработки (lib/stockRaw.js). На посылку не влияет
-  if (!dryRun && BASES[base].matchBy !== 'tube') await stockRaw.save(batch, batch.rawPrices).catch(e => console.error('[stockRaw]', e.message));
+  if (!dryRun && BASES[base].matchBy !== 'tube') await stockRaw.save(batch, batch.rawPrices, batch.otherPrices).catch(e => console.error('[stockRaw]', e.message));
 
   const cards = await Product.find({ isKit: { $ne: true } }, '_id stockByBase codeByBase').lean();
   const owned = new Set(cards.map(p => String(p.codeByBase?.[base] || '').trim()).filter(Boolean));

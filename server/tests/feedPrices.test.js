@@ -17,6 +17,7 @@ const raw = { code: 'R', name: 'Сырьё', path: [], qty: { [RAW]: 1 }, price:
 const world = (items, prices = {}) => ({ items: [...items, raw], prices: { types: TYPES, ...prices } });
 const check = (w, settings = {}) => runScript({ mode: 'check', world: w, settings });
 const sentPrices = r => JSON.parse(r.files[DIR + 'ostatki-iz-1c.json']).prices;
+const sentBatch  = r => JSON.parse(r.files[DIR + 'ostatki-iz-1c.json']);
 
 const shaar = (id, name, code, price, last = {}, extra = {}) => card(id, name, { brand: 'matkasym-shaar', set: 'urny', price: 0, priceWholesale: 0, priceDealer: 0, ...price,
   codeByBase: { matkasym: code }, inBase: { matkasym: true }, stockByBase: { matkasym: 3 },
@@ -50,11 +51,14 @@ test('проверка печатает типы цен, валюту, скол�
     assert.match(r.out, /розничная: «Розничная KGS», валюта KGS, товаров с ценой 3/);
     assert.match(r.out, /оптовая: «Оптовая KGS», валюта KGS, товаров с ценой 2/);
     assert.match(r.out, /дилерская: «Дилерская KGS», валюта KGS, товаров с ценой 1/);
-    assert.match(r.out, /Другие типы цен, на сайт не идут: Закупочная KGS \(KGS\); Экспорт прайс лист \(USD\)/);
+    assert.match(r.out, /Другие типы цен, идут только в справочник 1С на сайте: Закупочная KGS \(KGS\); Экспорт прайс лист \(USD\)/);
     assert.match(r.out, /чтение регистра сведений ЦеныНоменклатуры; чтение Справочник\.ТипыЦенНоменклатуры; чтение Справочник\.Валюты/);
     const p = sentPrices(r);
     assert.deepEqual(p.rows[0].slice(1), [15000, 12000, 11000]);
     assert.ok(!JSON.stringify(p).includes('Закупочная'));
+    const o = sentBatch(r).otherPrices;
+    assert.deepEqual(o.types.map(t => [t.name, t.currency, t.som, t.count]), [['Закупочная KGS', 'KGS', 1, 2], ['Экспорт прайс лист', 'USD', 0, 2]]);
+    assert.deepEqual(o.rows.map(x => x.slice(1)), [[11, 5], [11, 5]]);
     assert.ok(!/15000|12000/.test(r.out), 'самих цен в окне и журнале нет');
     assert.ok(r.out.includes(`RUN icacls "${DIR}ostatki-iz-1c.json"`), 'копия с ценами закрыта от других');
   }
@@ -436,6 +440,9 @@ test('справочник 1С: сырьё без карточки хранит�
   assert.deepEqual([one('Шпингалет 80 мм').stock, one('Шпингалет 80 мм').retail, one('Шпингалет 80 мм').wholesale, one('Шпингалет 80 мм').dealer, one('Шпингалет 80 мм').goods], [120, 50, 40, 35, false]);
   assert.equal(one('Сырьё').retail, 7);
   assert.equal(one('Урна F1').wholesale, 12000);
+  assert.deepEqual(s.state.raw.matkasym.otherTypes.map(t => t.name), ['Закупочная KGS', 'Экспорт прайс лист']);
+  assert.deepEqual(one('Шпингалет 80 мм').other, undefined, 'у шпингалета других цен нет — поля нет');
+  assert.deepEqual(one('Урна F1').other, [11, 5]);
 
   const bad = w1();
   bad.items.push({ ...w.items.at(-1), qty: { [RAW]: 100 } });
@@ -443,5 +450,6 @@ test('справочник 1С: сырьё без карточки хранит�
   await s.exchange(bad);
   assert.equal(one('Шпингалет 80 мм').stock, 100, 'остаток новый');
   assert.equal(one('Шпингалет 80 мм').retail, 50, 'цена прошлая');
+  assert.deepEqual(one('Урна F1').other, [11, 5], 'другие цены прошлые');
   assert.ok(s.state.raw.matkasym.pricesNote);
 });

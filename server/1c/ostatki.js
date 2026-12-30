@@ -668,6 +668,33 @@ function pickTypes(types, s) {
   return { chosen: chosen, notes: notes };
 }
 
+/**
+ * Остальные типы цен того же регистра (закупочная и любые другие) — только для справочника 1С на сайте.
+ * Карточки и цены сайта их не видят. → { types: [{ name, currency, som, count }], rows: [[номер товара, цена1, цена2, ...]], clash }; som — 1 или 0, json() скрипта булевы не пишет
+ */
+function otherPrices(ib, r, src, indexOf, rest) {
+  var out = { types: [], rows: [], clash: 0 }, rows = {};
+  var item = 'ВЫРАЗИТЬ(Ц.' + r.item + ' КАК Справочник.' + src.items + ')';
+  each(rest, function (t, n) {
+    var params = { 'ТипЦены': t.ref }, count = 0;
+    if (t.curRef) params['Валюта'] = t.curRef;
+    query(ib, 'ВЫБРАТЬ ' + item + '.Код, ' + item + '.Наименование, МИНИМУМ(Ц.' + r.price + '), МАКСИМУМ(Ц.' + r.price + ') ИЗ ' + r.table + ' КАК Ц ' +
+      'ГДЕ Ц.' + r.type + ' = &ТипЦены И Ц.' + r.price + ' > 0' + (t.curRef ? ' И ' + r.cur + ' = &Валюта' : '') +
+      ' СГРУППИРОВАТЬ ПО ' + item + '.Код, ' + item + '.Наименование', params,
+      function (v) {
+        var i = indexOf(trim(v(0)), trim(v(1)));
+        if (i === undefined) return;
+        if (Number(v(2)) !== Number(v(3))) { out.clash++; return; }
+        if (!rows[i]) { rows[i] = [i]; for (var k = 0; k < rest.length; k++) rows[i].push(0); }
+        rows[i][n + 1] = round2(Number(v(2)));
+        count++;
+      });
+    out.types.push({ name: t.name, currency: t.currency, som: t.som ? 1 : 0, count: count });
+  });
+  for (var k in rows) out.rows.push(rows[k]);
+  return out;
+}
+
 /** Цены для посылки. Ошибка здесь остаткам не мешает: → { error } вместо цен */
 function readPrices(ib, s, src, indexOf, now) {
   var out = { lines: [], rights: [], data: null };
@@ -717,8 +744,11 @@ function readPrices(ib, s, src, indexOf, now) {
       out.lines.push('  ' + c.label + ': «' + c.t.name + '», валюта ' + (c.t.currency || 'в 1С не указана') + ', товаров с ценой ' + counts[c.key]);
     });
     each(r.pick.notes, function (x) { out.lines.push('  ' + x); });
-    each(r.types, function (t) { if (!used[t.name + '|' + t.currency]) others.push(t.name + (t.currency ? ' (' + t.currency + ')' : '')); });
-    if (others.length) out.lines.push('  Другие типы цен, на сайт не идут: ' + others.join('; '));
+    var rest = [];
+    each(r.types, function (t) { if (!used[t.name + '|' + t.currency]) { rest.push(t); others.push(t.name + (t.currency ? ' (' + t.currency + ')' : '')); } });
+    if (others.length) out.lines.push('  Другие типы цен, идут только в справочник 1С на сайте: ' + others.join('; '));
+    try { out.extra = otherPrices(ib, r, src, indexOf, rest); }
+    catch (e) { out.extra = { error: errText(e) }; out.lines.push('  Другие типы цен не прочитаны: ' + out.extra.error); }
     if (clash) out.lines.push('  Пропущено, у товара несколько разных цен одного типа: ' + clash);
     if (types.length) {
       out.data = { types: types, rows: [], counts: counts, clash: clash };
@@ -843,6 +873,7 @@ function run(mode) {
     var got = readStock(ib, s, new Date());
     var prices = readPrices(ib, s, got.src, got.indexOf, new Date());
     got.batch.prices = prices.data;
+    if (prices.extra) got.batch.otherPrices = prices.extra;
     var units = readUnits(ib, s, got.src, got.batch.items, got.stocked, got.indexOf);
     // По этому сайт знает, что посылки идут по расписанию и когда их хватиться
     var tubes = readTubes(ib, s, got, new Date());

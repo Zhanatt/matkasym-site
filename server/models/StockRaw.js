@@ -12,9 +12,11 @@ const stockRawSchema = new Schema({
   readAt:     { type: Date, default: null },     // когда скрипт прочитал 1С
   pricesAt:   { type: Date, default: null },     // посылка, из которой цены; цены не пришли — остаются прошлые
   pricesNote: { type: String, default: '' },     // почему цены этой посылки не взяли
+  otherTypes: { type: [Schema.Types.Mixed], default: [] },  // остальные типы цен 1С: [{ name, currency, som, count }]
+  otherNote:  { type: String, default: '' },     // почему остальные цены этой посылки не взяли
   warehouses: { type: [String], default: [] },
   items:      { type: [Schema.Types.Mixed], default: [] },
-  // { code, name, folder, unit, stock, byWarehouse: [остаток по складам посылки], goods, retail, wholesale, dealer }
+  // { code, name, folder, unit, stock, byWarehouse: [остаток по складам посылки], goods, retail, wholesale, dealer, other?: [цены по otherTypes] }
 }, { timestamps: true });
 
 module.exports = mongoose.model('StockRaw', stockRawSchema);
