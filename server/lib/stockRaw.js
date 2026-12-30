@@ -91,6 +91,9 @@ const flat  = s => String(s || '').toLowerCase().replace(/ё/g, 'е');
  *  без слов «сырьё», «материал» и т. п., и так из справочника пропадали металлические листы и картон */
 const PRODUCT_FOLDER = /^\s*\d*\s*готов/i;
 const isProduct = i => PRODUCT_FOLDER.test(i.folder || '');
+/** Верхняя папка «0 К удалению / устаревшие» тоже не показывается (решение Жаната 30.12.2026) */
+const OLD_FOLDER = /^\s*\d*\s*к\s+удалени/i;
+const isOld = i => OLD_FOLDER.test(i.folder || '');
 
 /**
  * Категории сырья для кнопок вверху экрана — из папок 1С. Папка-группа «… Основные материалы / сырьё …» сама
@@ -127,14 +130,14 @@ function categoriesOf(items) {
     subs: [...c.subs].map(([key, count]) => ({ key, label: labelOf(key), count })).sort(byKey) }));
 }
 
-/** Поиск по названию, коду или папке, без готовой продукции. cat, sub — ключи категории и подкатегории.
+/** Поиск по названию, коду или папке, без готовой продукции и папки «К удалению». cat, sub — ключи категории и подкатегории.
  *  Счёт в категориях — по найденному поиском, без учёта выбранной категории.
  *  → { at, pricesAt, pricesNote, warehouses, categories, total, items } */
 async function search(q, { base = 'matkasym', limit = 50, cat = null, sub = null } = {}) {
   const d = await StockRaw.findOne({ base }).lean();
   if (!d) return { at: null, pricesAt: null, pricesNote: '', otherTypes: [], otherNote: '', warehouses: [], categories: [], total: 0, items: [] };
   const list = words(q);
-  const matched = d.items.filter(i => !isProduct(i) && list.every(w => flat(`${i.name} ${i.code} ${i.folder}`).includes(w)));
+  const matched = d.items.filter(i => !isProduct(i) && !isOld(i) && list.every(w => flat(`${i.name} ${i.code} ${i.folder}`).includes(w)));
   const found = matched.filter(i => {
     const c = catOf(i);
     return (cat == null || c.cat === String(cat)) && (!sub || c.sub === String(sub));   // cat '' — «Без папки»
@@ -159,4 +162,4 @@ function forRole(data, user) {
   return { ...pick(data, SHARED_TOP), items: (data.items || []).map(i => pick(i, SHARED_ROW)) };
 }
 
-module.exports = { RAW_BASES, SHARED_ROW, isProduct, catOf, labelOf, categoriesOf, save, search, forRole, toRows, pricesOf, otherOf };
+module.exports = { RAW_BASES, SHARED_ROW, isProduct, isOld, catOf, labelOf, categoriesOf, save, search, forRole, toRows, pricesOf, otherOf };

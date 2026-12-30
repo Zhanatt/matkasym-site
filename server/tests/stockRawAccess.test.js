@@ -91,9 +91,9 @@ test('списки ролей на сервере и клиенте совпад
 
 test('готовой продукции в справочнике нет, только сырьё и детали', async () => {
   const d = JSON.parse((await ask('owner')).text);
-  assert.deepEqual(d.items.map(i => i.code), ['0001', '0004', '0005', '0006'], 'листы и картон на месте');
-  assert.equal(d.total, 4);
-  assert.deepEqual(d.categories.map(c => [c.label, c.count]), [['К удалению/ устаревшие', 1], ['Картон', 1], ['Крепеж', 1], ['Металлы лист', 1]]);
+  assert.deepEqual(d.items.map(i => i.code), ['0001', '0005', '0006'], 'листы и картон на месте, «К удалению» скрыта');
+  assert.equal(d.total, 3);
+  assert.deepEqual(d.categories.map(c => [c.label, c.count]), [['Картон', 1], ['Крепеж', 1], ['Металлы лист', 1]]);
   const { isProduct } = require('../lib/stockRaw');
   assert.equal(isProduct({ goods: false, folder: '1 Готовая продукция/1640' }), true);
   assert.equal(isProduct({ goods: false, folder: '3 Основные материалы /сырье 1620 / 3 КРЕПЕЖИ' }), false);
@@ -103,7 +103,7 @@ test('категория и подкатегория', async () => {
   const get = async qs => (await fetch(url + '/?' + qs, { headers: { Authorization: `Bearer ${jwt.sign({ id: 'konstruktor' }, 'test')}` } })).json();
   assert.deepEqual((await get('cat=' + encodeURIComponent('Картон'))).items.map(i => i.code), ['0006']);
   assert.deepEqual((await get('cat=' + encodeURIComponent('Картон') + '&sub=' + encodeURIComponent('Картон / гофра'))).items.map(i => i.code), ['0006']);
-  assert.equal((await get('cat=' + encodeURIComponent('Картон'))).categories.length, 4, 'кнопки всех категорий на месте');
+  assert.equal((await get('cat=' + encodeURIComponent('Картон'))).categories.length, 3, 'кнопки всех категорий на месте');
 });
 
 test('категории из папок 1С: группа сырья раскрывается на уровень ниже', () => {
