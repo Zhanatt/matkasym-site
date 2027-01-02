@@ -67,14 +67,19 @@ function indexOf(rows) {
   return { byCode, byName };
 }
 const codeAt = (p, b) => str(p.codeByBase?.[b], 100);
-/** Строка 1С этой карточки среди строк с фото. Под одним кодом или названием две разные — не угадываем */
-function rowOf(p, base, { byCode, byName }) {
+/**
+ * Строка 1С этой карточки среди строк с фото. Под одним кодом или названием две разные — не угадываем.
+ * Код в 1С бывает и у двух позиций, а фото есть только у одной, поэтому сверяем и название: nameByBase каждая
+ * посылка остатков обновляет сама. odd — сюда складываем строки, где код тот, а название другое
+ */
+function rowOf(p, base, { byCode, byName }, odd) {
   for (const b of CARD_BASES[base]) {
     const code = codeAt(p, b), was = normName(p.nameByBase?.[b] || '');
     if (code) {
       const list = byCode.get(code) || [];
-      const hit = list.length > 1 ? list.find(r => normName(r.name) === was) : list[0];
+      const hit = was ? list.find(r => normName(r.name) === was) : list.length === 1 ? list[0] : null;
       if (hit) return hit;
+      odd?.push(...list);
       continue;
     }
     for (const n of [normName(p.fullName || p.name || ''), was]) {
@@ -234,4 +239,17 @@ async function summary({ Photo = StockPhoto, State = StockPhotoState, Product = 
   return out;
 }
 
-module.exports = { PHOTO_BASES, DECODER, when, plan, accept, done, urls, keyOf, forCard, summary };
+/** Все пары «карточка → позиция 1С с фото» и отклонённые, где код совпал, а название другое: для проверки глазами */
+async function pairs({ Photo = StockPhoto, Product = require('../models/Product') } = {}) {
+  const cards = await Product.find({ isKit: { $ne: true } }, CARD_FIELDS).lean(), out = { pairs: [], odd: [] };
+  for (const base of PHOTO_BASES) {
+    const index = indexOf(await Photo.find({ base }, { code: 1, name: 1, url: 1 }).lean());
+    for (const p of cards) {
+      const odd = [], r = rowOf(p, base, index, odd), line = x => ({ id: String(p._id), card: p.fullName || p.name, base, code: x.code, row: x.name, url: x.url });
+      if (r) out.pairs.push(line(r)); else odd.forEach(x => out.odd.push({ ...line(x), was: p.nameByBase?.[base] || '' }));
+    }
+  }
+  return out;
+}
+
+module.exports = { PHOTO_BASES, DECODER, when, plan, accept, done, urls, keyOf, forCard, summary, pairs };

@@ -176,6 +176,9 @@ test('карточка: фото по коду, без кода по точно�
   assert.deepEqual(await get(card('Каракол', { matkasym: '7' }, { matkasym: 'Каракол G3' })), [[['Matkasym', 'k1']], '']);
   assert.match((await get(card('Каракол', { matkasym: '7' })))[1], /ещё не приходили/);
   assert.match((await get(card('Болт')))[1], /не связана/);
+  // Код тот же, а позиция в 1С другая (у своей фото нет): чужое фото не ставим
+  assert.deepEqual((await get(card('Стойка', { matkasym: '1' }, { matkasym: 'Стойка' })))[0], []);
+  assert.deepEqual((await get(card('Стойка', { matkasym: '1' }, { matkasym: 'УРНА, шт' })))[0], [['Matkasym', 'u1']]);
   assert.match((await get(card('Рисунок', { matkasym: '10' })))[1], /не смог его открыть/);
   assert.match((await get(card('Набор', {}, {}, { isKit: true })))[1], /У комплекта/);
   x.State.rows.push({ base: 'matkasym', doneAt: new Date() });
