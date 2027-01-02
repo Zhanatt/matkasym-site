@@ -11,6 +11,7 @@ import OldPrice from '../../components/OldPrice';
 import SalePrice from '../../components/SalePrice';
 import StoryLinks from '../../components/StoryLinks';
 import CommentWords from '../../components/CommentWords';
+import Photos1C from '../../components/Photos1C';
 import { dimensionLabel, dimensionAxes } from '../../utils/dimensions';
 
 const PRODUCT_STATUS_META = {
@@ -224,6 +225,8 @@ export default function AdminProductView() {
               ))}
             </div>
           )}
+
+          <div style={{ marginTop: 16 }}><Photos1C productId={product._id} /></div>
         </div>
 
         {/* ── Right: Info ── */}

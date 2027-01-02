@@ -28,19 +28,23 @@ const byKey = async (req, res, next) => {
 };
 const parsed = buf => { try { return JSON.parse(buf.toString('utf8')); } catch { return null; } };
 
-// Картинки справочника 1С (lib/stockPhotos.js). Первая строка ответа — для скрипта, вторая — человеку
-hook.post('/:base/photos/plan', byKey, express.raw({ type: 'application/octet-stream', limit: '15mb' }), async (req, res) => {
-  try {
-    const r = await photos.plan(req.params.base, parsed(req.body));
-    text(res, 200, 'photos', `${r.need.join(',')}\nКартинок в 1С: ${r.total}, прислать: ${r.need.length}` + (r.gone ? `, убрал пропавших из 1С: ${r.gone}` : ''));
-  } catch (e) { console.error('[stockPhotos] plan:', e.message); text(res, 400, 'error', `\nКартинки не приняты: ${e.message}`); }
+// Фото из 1С (lib/stockPhotos.js). Первая строка ответа — для скрипта, вторая — человеку
+const photoStep = (path, fn) => hook.post(`/:base/photos${path}`, byKey, express.raw({ type: 'application/octet-stream', limit: '15mb' }), async (req, res) => {
+  try { const [head, line] = await fn(req.params.base, parsed(req.body)); text(res, 200, 'photos', `${head}\n${line}`); }
+  catch (e) { console.error(`[stockPhotos] ${path || '/send'}:`, e.message); text(res, 400, 'error', `\nФото не приняты: ${e.message}`); }
 });
-hook.post('/:base/photos', byKey, express.raw({ type: 'application/octet-stream', limit: '15mb' }), async (req, res) => {
-  try {
-    const r = await photos.accept(req.params.base, parsed(req.body));
-    text(res, 200, 'photos', `${r.saved}\nСохранено картинок: ${r.saved}` + (r.failed.length ? `, не вышло: ${r.failed.length} (${r.failed.slice(0, 3).join('; ')})` : ''));
-  } catch (e) { console.error('[stockPhotos] send:', e.message); text(res, 400, 'error', `0\nКартинки не приняты: ${e.message}`); }
+photoStep('/when', async (base, body) => { const r = await photos.when(base, body); return [r.go ? 'go' : 'skip', r.text]; });
+photoStep('/plan', async (base, body) => {
+  const r = await photos.plan(base, body);
+  if (r.old) return ['', 'Фото теперь берёт новый скрипт, замените ostatki.cmd'];
+  return [r.need.join(','), `Фото в 1С: ${r.total}, прислать: ${r.need.length}` + (r.gone ? `, убрал пропавших из 1С: ${r.gone}` : '')
+    + (r.kept ? `. Из 1С разом пропало ${r.kept} фото, на сайте они пока оставлены` : '')];
 });
+photoStep('', async (base, body) => {
+  const r = await photos.accept(base, body);
+  return [r.saved, `Сохранено фото: ${r.saved}` + (r.failed.length ? `, не вышло: ${r.failed.length} (${r.failed.slice(0, 3).join('; ')})` : '')];
+});
+photoStep('/done', async (base, body) => { const r = await photos.done(base, body); return [r.ok ? 'ok' : 'more', r.ok ? 'Следующее обновление фото завтра утром' : 'Остальное придёт следующими запусками']; });
 
 hook.post('/:base', async (req, res, next) => {
   try {

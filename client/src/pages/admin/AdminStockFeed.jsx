@@ -9,7 +9,7 @@ import { StockPreviewModal, UploadResult, NamesPanel } from './StockUploadParts'
 import { useStockPreview, undoLastUpload, errorText, countNames, when } from './stockUpload';
 import {
   adminStockFeed, adminStockFeedMode, adminStockFeedKey, adminStockFeedFile, adminFeedPriceMode, adminUndoFeedPrices,
-  adminStockFeedWaiting, adminStockReview, adminDrafts, adminStats, adminLinksCount, adminOldPricesCount,
+  adminStockFeedWaiting, adminStockReview, adminDrafts, adminStats, adminLinksCount, adminOldPricesCount, adminStockPhotosSummary,
 } from '../../api';
 
 // «Обмен с 1С»: посылки, которые 1С шлёт сама, и всё, что после них решает человек.
@@ -29,6 +29,7 @@ function Page({ owner }) {
   const [stats, setStats]   = useState(null);
   const [links, setLinks]   = useState(0);        // карточки, которые ждут связи с 1С
   const [oldPrices, setOldPrices] = useState(0);  // старые цены, которых нет в 1С: видит только владелец
+  const [photos, setPhotos] = useState(null);     // фото из 1С: сколько карточек с фото
   const [result, setResult] = useState(null);     // итог последнего действия
   const [busy, setBusy]     = useState(false);
   const [key, setKey]       = useState(null);     // { base, key } — показываем один раз
@@ -43,6 +44,7 @@ function Page({ owner }) {
     adminStats().then(r => setStats(r.data)).catch(() => {});
     adminLinksCount().then(r => setLinks(r.data.count || 0)).catch(() => {});
     if (owner) adminOldPricesCount().then(r => setOldPrices(r.data.count || 0)).catch(() => {});
+    adminStockPhotosSummary().then(r => setPhotos(r.data)).catch(() => {});
     adminDrafts().then(r => setDrafts(r.data.length)).catch(() => {});
     adminStockFeedWaiting().then(r => window.dispatchEvent(new CustomEvent('stock-feed-waiting', { detail: r.data.count }))).catch(() => {});
   }, [owner]);
@@ -130,6 +132,8 @@ function Page({ owner }) {
       )}
       {stats?.unsorted > 0 && <Row title="Без сета и категории" n={stats.unsorted} button="Разложить" to="/admin/sort" />}
 
+      {photos && <PhotosLine data={photos} />}
+
       <h2 className="feed-h" style={{ marginTop: 24 }}>Базы</h2>
       {feeds.map(f => (
         <StockFeedPanel key={f.base} feed={f} owner={owner} busy={busy} newKey={key?.base === f.base ? key.key : ''}
@@ -143,6 +147,23 @@ function Page({ owner }) {
         <FeedPriceList runId={priceRun} onClose={() => { setPriceRun(null); load(); }}
           onDone={r => { setPriceRun(null); load(); show({ ok: true, msg: `✅ Записано цен: ${r.written}${r.cleared ? `, ушло в старые: ${r.cleared}` : ''}${r.kept ? `, осталась цена сайта: ${r.kept}` : ''}${r.skipped ? `. Пропущено, цену успели поменять: ${r.skipped}` : ''}` }); }} />
       )}
+    </div>
+  );
+}
+
+// Фото из 1С: скольким карточкам достались, скольким нет и почему, и когда обновились (server/lib/stockPhotos.js)
+function PhotosLine({ data: d }) {
+  const why = [[d.noPhoto, 'в 1С нет фото'], [d.notLinked, 'карточка не связана с 1С'], [d.waiting, 'ещё не приходили'], [d.unreadable, 'файл не открылся']].filter(([n]) => n > 0);
+  return (
+    <div className="feed-card feed-line">
+      <span className="feed-grow"><b>Фото из 1С на карточках</b>
+        {why.length > 0 && <small>Без фото: {why.map(([n, t]) => `${t} ${n}`).join(', ')}</small>}
+        {d.bases.map(b => (
+          <small key={b.base}>{b.label}: {b.doneAt ? `обновлено ${when(b.doneAt)}` : 'ещё не приходили'}
+            {b.left > 0 ? `, осталось прислать ${b.left}` : ''}{b.unread > 0 ? `, не прочиталось в 1С ${b.unread}` : ''}</small>
+        ))}
+        <small>Приходят сами раз в день, в 9 утра</small></span>
+      <span className="feed-n">{d.withPhoto} из {d.cards}</span>
     </div>
   );
 }

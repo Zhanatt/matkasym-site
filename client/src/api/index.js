@@ -133,6 +133,9 @@ export const adminOldPricesCount = () => api.get('/admin/old-prices/count');
 export const adminOldPricesBrief = () => api.get('/admin/old-prices/brief');
 export const adminOldPricesFile  = (params) => api.get('/admin/old-prices/file', { params, responseType: 'blob' });
 export const adminStockRaw       = (q, limit, cat, sub) => api.get('/admin/stock-raw', { params: { q, limit, cat: cat ?? undefined, sub: sub || undefined } });
+// Фото из 1С: у карточки и сводка, сколько карточек с фото
+export const adminStockPhotos        = (id) => api.get(`/admin/stock-photos/${id}`);
+export const adminStockPhotosSummary = () => api.get('/admin/stock-photos');
 // Автообмен с 1С: посылки, которые сервер 1С шлёт сам
 export const adminStockFeed     = () => api.get('/admin/stock-feed');
 export const adminStockFeedMode = (base, mode) => api.post(`/admin/stock-feed/${base}/mode`, { mode });

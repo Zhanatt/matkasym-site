@@ -56,7 +56,7 @@ function Page({ feed }) {
         <span className="feed-grow"><b>Сырьё, крепёж и детали</b>
           <small>Посылка: {when(data?.at)} · цены из посылки: {when(data?.pricesAt)}{data?.pricesNote ? ` · ${data.pricesNote}` : ''}</small>
           <small>Готовая продукция здесь не показана. Остаток — сумма складов: {(data?.warehouses || []).join(', ') || '—'}. На сайт отсюда ничего не пишется.</small>
-          <small>Картинки из 1С: {data?.photos || 0}. Новые и изменённые приходят с каждой выгрузкой.</small>
+          <small>Фото из 1С: {data?.photos || 0}, вместе с фото товаров. Новые и изменённые приходят раз в день, утром.</small>
           <small>Другие типы цен 1С: {data?.otherTypes?.length ? data.otherTypes.map(t => `${t.name} (${t.count})`).join(', ') : '—'}{data?.otherNote ? ` · ${data.otherNote}` : ''}</small></span>
         {data && <span className="feed-n">{data.total}</span>}
       </div>

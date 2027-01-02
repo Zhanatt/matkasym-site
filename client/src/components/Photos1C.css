@@ -1,0 +1,10 @@
+.p1c { background: #fff; border: 1px solid #e6ecf4; border-radius: 16px; box-shadow: 0 1px 2px rgba(16,24,40,.05); padding: 12px; }
+.p1c-title { font-size: 13px; font-weight: 800; color: #0f172a; }
+.p1c-note { font-size: 12.5px; color: #64748b; margin-top: 6px; line-height: 1.45; }
+.p1c-list { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 10px; }
+.p1c-item { display: block; width: 132px; padding: 0; border: none; background: none; text-align: left; cursor: zoom-in; font: inherit; }
+.p1c-item img { display: block; width: 132px; height: 132px; object-fit: contain; background: #f6f7f9; border: 1px solid #e6ecf4; border-radius: 12px; }
+.p1c-item b { display: block; margin-top: 6px; font-size: 12.5px; font-weight: 700; color: #0f172a; }
+.p1c-item small { display: block; font-size: 11.5px; color: #94a3b8; }
+.p1c-full { position: fixed; inset: 0; z-index: 9000; padding: 20px; background: rgba(15,23,42,.86); display: flex; align-items: center; justify-content: center; cursor: zoom-out; border: none; }
+.p1c-full img { max-width: 100%; max-height: 100%; object-fit: contain; border-radius: 10px; background: #fff; }

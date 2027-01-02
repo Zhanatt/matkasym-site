@@ -16,6 +16,7 @@ import SearchSelect from '../../components/SearchSelect';
 import { variantLabel } from '../../utils/variantKey';
 import StoryLinks from '../../components/StoryLinks';
 import CommentWords from '../../components/CommentWords';
+import Photos1C from '../../components/Photos1C';
 
 // Прайсы, которые комплект складывает по деталям. Порядок тот же, что в шапке.
 const KIT_TIERS = [
@@ -747,7 +748,8 @@ export default function AdminProductModal({ product, onClose, onDeleted, onSaved
               gridTemplateColumns: isMobile ? '1fr' : 'minmax(0, 440px) minmax(0, 1fr)',
             }}>
 
-              {/* Галерея */}
+              {/* Галерея, под ней отдельно фото из 1С */}
+              <div style={{ display: 'flex', flexDirection: 'column', gap: isMobile ? 12 : 16, minWidth: 0 }}>
               <div style={{ ...card, padding: isMobile ? 10 : 12 }}>
                 <div
                   onTouchStart={images.length > 1 ? onTouchStart : undefined}
@@ -934,6 +936,8 @@ export default function AdminProductModal({ product, onClose, onDeleted, onSaved
                     </span>
                   </div>
                 )}
+              </div>
+              {product._id && <Photos1C productId={product._id} />}
               </div>
 
               {/* Название, артикул, бейджи */}
