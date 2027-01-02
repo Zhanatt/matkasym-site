@@ -13,6 +13,7 @@
 import { adminGetCustomCategories, adminGetPdfDetails } from '../../api/index';
 import { CATEGORIES } from '../../config/categorySpecs';
 import { variantKey, variantLabel, variantTitle, coverOf } from '../../utils/variantKey';
+import { hasPhoto } from '../../utils/catalogFit.mjs';
 
 // ── Сетка полосы ──────────────────────────────────────────────────────────────
 const PAGE_W = 595, PAGE_H = 842;
@@ -158,7 +159,8 @@ const categoryLabel = category => {
  * Не берём:
  *  · детали зависимого комплекта (kit_part) — их продают в составе комплекта,
  *    а не порознь; парта и стул уже показаны карточкой «ALA-TOO парта, стул»;
- *  · товары «в пути»: на складе их ещё нет, продавать по каталогу нечего;
+ *  · у брендов по остатку (всех, кроме HOME) — товары без остатка и без
+ *    галочки «Под заказ». HOME с 02.01.2027 печатает всё, см. CATALOG_IGNORES_STOCK;
  *  · тестовые товары HOME — временно, см. HIDE_TEST_SALE ниже;
  *  · товары без фото (с 10.10.2026 — попросили не печатать «фото готовится»).
  *    Краска с кодом цвета («#F7F9EF») остаётся: её кадр заливается самим цветом,
@@ -166,28 +168,10 @@ const categoryLabel = category => {
  *  · товары с отметкой hideInPdf — их попросили не печатать поштучно
  *    (с 10.10.2026: парты и стулья сета bilim-kelechek).
  */
-// ВРЕМЕННО: тестовые товары HOME в PDF-каталог не идут. Попросили 18.09.2026
-// «пока не разрешу снова» — значит запрет снимается руками, поставьте false.
-// Остальных брендов это не касается: у SHAAR своих тестовых семнадцать, и их
-// просили не трогать.
-//
-// Держим отдельным флагом, а не правкой условия ниже: у тестовой продажи бывает
-// остаток, и «убрать test_sale из перечисления» её бы не отсекло — она прошла
-// бы по stock, как обычный товар.
-const HIDE_TEST_SALE = { 'matkasym-home': true };
+// Правило отбора вынесено в utils/catalogFit.mjs, чтобы его можно было проверить
+// тестом без браузера (server/tests/catalogFit.test.js).
+export { fitsCatalog } from '../../utils/catalogFit.mjs';
 
-const isTestSale = p => p.productStatus === 'test_sale';
-
-const hasPhoto = p => Boolean(p.images?.[0]) || /^#[0-9a-f]{6}$/i.test(String(p.color || '').trim());
-
-export const fitsCatalog = p =>
-  Boolean(p)
-  && p.productStatus !== 'kit_part'
-  // Цвет из pdfGroup печатается кружком на карточке группы — своё фото ему не нужно
-  && (hasPhoto(p) || Boolean(p.pdfGroup))
-  && !p.hideInPdf
-  && !(isTestSale(p) && HIDE_TEST_SALE[p.brand])
-  && (p.inStock || p.stock > 0 || p.isOnOrder || isTestSale(p));
 
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c =>
   ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
